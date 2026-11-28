@@ -170,3 +170,36 @@ def build_room_boundary_heat_loss(
             "Outdoor heat flow is marked partial where opaque exterior surfaces are missing, even if window UA is known.",
         ],
     }
+
+
+def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date: str, elapsed_seconds: float) -> dict:
+    """Integrate positive outward boundary heat flow into local-calendar-day kWh."""
+    ledger = history.setdefault("room_envelope_heat_loss_daily", {})
+    if ledger.get("date") != local_date:
+        ledger.clear()
+        ledger.update({"date": local_date, "rooms": {}})
+    seconds = max(0.0, _number(elapsed_seconds) or 0.0)
+    for room_id, room in ((room_heat_loss or {}).get("rooms") or {}).items():
+        entry = ledger.setdefault("rooms", {}).setdefault(room_id, {
+            "outdoor_kwh": 0.0, "attic_kwh": 0.0, "ground_kwh": 0.0,
+            "observed_seconds": {"outdoor": 0.0, "attic": 0.0, "ground": 0.0},
+        })
+        for boundary in ("outdoor", "attic", "ground"):
+            flow = _number((room.get(boundary) or {}).get("heat_flow_w"))
+            if flow is None:
+                continue
+            entry["observed_seconds"][boundary] += seconds
+            if flow > 0 and seconds > 0:
+                entry[f"{boundary}_kwh"] += flow * seconds / 3_600_000.0
+        room["daily_envelope_heat_loss"] = {
+            "total_kwh": round(sum(entry[f"{key}_kwh"] for key in ("outdoor", "attic", "ground")), 6),
+            "outdoor_kwh": round(entry["outdoor_kwh"], 6),
+            "attic_kwh": round(entry["attic_kwh"], 6),
+            "ground_kwh": round(entry["ground_kwh"], 6),
+            "observed_seconds": {key: round(value, 1) for key, value in entry["observed_seconds"].items()},
+            "coverage_complete": room.get("known_boundary_heat_flow_is_complete", False),
+            "missing_or_incomplete_boundaries": list(room.get("missing_or_incomplete_boundaries") or []),
+            "method": "Positive outward conductive heat flow integrated over coordinator sample intervals; inward flow is excluded",
+            "status": "complete" if room.get("known_boundary_heat_flow_is_complete", False) else "partial_boundary_coverage",
+        }
+    return room_heat_loss

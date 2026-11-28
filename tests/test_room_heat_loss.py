@@ -168,3 +168,33 @@ def test_heat_flow_is_unavailable_without_a_measured_room_temperature():
     assert result["outdoor"]["heat_flow_w"] is None
     assert result["attic"]["heat_flow_w"] is None
     assert result["known_boundary_heat_flow_w"] is None
+
+
+
+def test_daily_room_heat_loss_integrates_only_positive_outward_flow_and_tracks_boundaries():
+    room_heat_loss = {"rooms": {"living": {
+        "outdoor": {"heat_flow_w": 100.0}, "attic": {"heat_flow_w": -20.0},
+        "ground": {"heat_flow_w": 50.0}, "known_boundary_heat_flow_is_complete": False,
+        "missing_or_incomplete_boundaries": ["ground_temperature"],
+    }}}
+    history = {}
+    result = MODULE.update_daily_room_heat_loss(room_heat_loss, history, "2026-11-29", 10.0)
+    daily = result["rooms"]["living"]["daily_envelope_heat_loss"]
+    assert daily["outdoor_kwh"] == round(100 * 10 / 3_600_000, 6)
+    assert daily["attic_kwh"] == 0.0
+    assert daily["ground_kwh"] == round(50 * 10 / 3_600_000, 6)
+    assert daily["coverage_complete"] is False
+    assert daily["missing_or_incomplete_boundaries"] == ["ground_temperature"]
+
+
+def test_daily_room_heat_loss_resets_on_local_date_change_and_skips_zero_elapsed():
+    history = {"room_envelope_heat_loss_daily": {"date": "2026-11-28",
+        "rooms": {"living": {"outdoor_kwh": 5.0}}}}
+    room_heat_loss = {"rooms": {"living": {
+        "outdoor": {"heat_flow_w": 100.0}, "attic": {"heat_flow_w": None},
+        "ground": {"heat_flow_w": None}, "known_boundary_heat_flow_is_complete": False,
+        "missing_or_incomplete_boundaries": ["attic", "ground"],
+    }}}
+    result = MODULE.update_daily_room_heat_loss(room_heat_loss, history, "2026-11-29", 0.0)
+    assert result["rooms"]["living"]["daily_envelope_heat_loss"]["total_kwh"] == 0.0
+    assert history["room_envelope_heat_loss_daily"]["date"] == "2026-11-29"

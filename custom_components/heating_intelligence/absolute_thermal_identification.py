@@ -121,6 +121,7 @@ def identify_absolute_room_parameters(
             ),
             "absolute_conductances": conductances,
             "envelope_anchor_w_per_k": envelope_g,
+            "envelope_anchor_source": room.get("envelope_anchor_source", "legacy_room_input"),
             "normalized_rates_per_hour": rates or None,
             "gates": gates,
             "holdout_mae_c": holdout_mae,

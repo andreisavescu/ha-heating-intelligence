@@ -154,6 +154,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             RoomBoundaryHeatLossSensor(coordinator, room["id"], room["name"], metric)
             for metric in (*boundary_metrics, "known_boundary_heat_flow_w")
         )
+        entities.append(RoomDailyEnvelopeHeatLossSensor(coordinator, room["id"], room["name"]))
         if room.get("humidity_entity"):
             entities.append(RoomAirQualitySensor(coordinator, room["id"], room["name"], "humidity"))
         if room.get("co2_entity"):
@@ -1251,6 +1252,45 @@ class RoomBoundaryHeatLossSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntit
             "method": audit.get("method"),
             "interpretation": room.get("interpretation"),
             "ground_temperature_model": audit.get("ground_temperature_model") if self.metric == "ground" else None,
+        }
+
+
+class RoomDailyEnvelopeHeatLossSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
+    """Daily positive outward conductive heat loss for one room."""
+
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = "kWh"
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_icon = "mdi:home-thermometer"
+
+    def __init__(self, coordinator, room_id: str, room_name: str) -> None:
+        super().__init__(coordinator)
+        self.room_id = room_id
+        self._attr_name = f"{room_name} Daily Envelope Heat Loss"
+        self._attr_unique_id = f"{DOMAIN}_{room_id}_daily_envelope_heat_loss_kwh"
+
+    def _daily_data(self):
+        return ((self.coordinator.data.get("room_heat_loss") or {}).get("rooms", {})
+                .get(self.room_id, {}).get("daily_envelope_heat_loss", {}))
+
+    @property
+    def native_value(self):
+        return round(float(self._daily_data().get("total_kwh", 0.0)), 6)
+
+    @property
+    def extra_state_attributes(self):
+        data = self._daily_data()
+        return {
+            "outdoor_kwh": data.get("outdoor_kwh", 0.0),
+            "attic_kwh": data.get("attic_kwh", 0.0),
+            "ground_kwh": data.get("ground_kwh", 0.0),
+            "coverage_complete": data.get("coverage_complete", False),
+            "missing_or_incomplete_boundaries": data.get("missing_or_incomplete_boundaries", []),
+            "observed_seconds": data.get("observed_seconds", {}),
+            "status": data.get("status", "awaiting_measurements"),
+            "method": data.get("method", "Positive outward conductive heat flow integrated over time"),
+            "scope": "Transmission through configured outdoor, attic and ground surfaces only; excludes ventilation, inter-room transfer, solar/internal gains and UFH slab storage",
         }
 
 

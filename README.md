@@ -1,3 +1,30 @@
+## v0.26.6 — Surface-Based Envelope and Ground Temperature
+
+### Changed
+- Make the configured external surface inventory the sole source for room-to-outdoor, room-to-ground and room-to-attic conductive boundary paths.
+- Remove legacy room-level outdoor envelope and attic-floor conductance settings from the thermal-topology options flow, and remove duplicate whole-attic-floor U-value/area inputs from House Assessment.
+- Ignore previously saved legacy room-level conductance values; they are not used as fallbacks or added to surface-derived values.
+- Keep explicit inter-room conductance configuration unchanged.
+- Add a ground-temperature entity selector in Global settings, accepting either a temperature sensor (`sensor.*`) or numeric helper (`input_number.*`).
+- Use the selected measured ground temperature for ground-boundary heat-flow estimates and the multizone physical model. Outdoor temperature is never substituted when the ground reading is missing or unavailable.
+- Add the ability to edit a room's temperature sensor from the existing room **Temperature and air quality** options.
+
+### Validation
+- PR #141 CI passed.
+- PR #142 CI passed.
+- Post-merge CI passed on main, including unit tests, integration compilation and Lovelace card JavaScript syntax validation.
+
+### Migration and configuration
+- Existing external surface records, room geometry and window records are preserved.
+- Saving the relevant thermal-topology or House Assessment options removes retired legacy settings. The model ignores those settings even before they are removed from stored options.
+- Configure a ground-temperature sensor or helper in Global settings to enable ground-boundary heat-flow calculations. Without a valid reading, the ground contribution remains unavailable rather than using outdoor temperature.
+- Room temperature sensors can be changed through **Edit rooms → Configure room temperature and air quality**.
+
+### Upgrade
+- Update through HACS and restart Home Assistant (or reload the integration).
+
+---
+
 ## v0.26.5 — Room Diagnostics and Directional Heat Flow
 
 ### Changed

@@ -100,7 +100,7 @@ def _audit(room_id, outdoor=2.0, attic=3.0, ground=4.0):
 
 def _model():
     return {"estimated_ground_boundary_temperature_c": 8.0,
-            "status": "provisional_lagged_outdoor_proxy"}
+            "status": "observed_ground_temperature_sensor"}
 
 
 def test_upstairs_requires_outdoor_and_attic_not_ground():

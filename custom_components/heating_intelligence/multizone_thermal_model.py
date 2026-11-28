@@ -402,34 +402,18 @@ def build_multizone_observation_model(
             })
             continue
 
-        # Per-room attic paths come exclusively from attic surface records.
-        valid_shares = list(valid_attic_shares.items())
-        if valid_shares:
-            for room_id, room_conductance in valid_shares:
-                inventory = calculated_envelope_rooms.get(room_id, {}) or {}
-                attic_surface_count = (_finite_or_none((inventory.get("opaque_surface_counts") or {}).get("attic")) or 0)
-                attic_floor_paths.append({
-                    "from": "attic:air",
-                    "to": "room:" + room_id,
-                    "path": "attic_floor",
-                    "conductance_w_per_k": round(room_conductance, 4),
-                    "source": "per_room_surface_inventory",
-                    "status": "configured",
-                })
-            if has_total and abs(sum(value for _, value in valid_shares) - u_value * area) > max(0.1, u_value * area * 0.05):
-                pending_paths.append({
-                    "path": "attic_floor",
-                    "conductance_w_per_k": round(u_value * area, 4),
-                    "status": "configured_room_shares_do_not_match_total",
-                    "configured_room_conductance_w_per_k": round(sum(value for _, value in valid_shares), 4),
-                })
-        elif has_total:
-            pending_paths.append({
-                "path": label,
-                "conductance_w_per_k": round(u_value * area, 4),
-                "source": "configured_u_value_times_area",
-                "status": "awaiting_upstairs_zone_coupling",
-                "detail": "Configure per-room attic boundary surfaces in the envelope inventory.",
+
+
+    # Per-room attic paths come exclusively from attic-facing surface records.
+    if "attic:air" in nodes:
+        for room_id, room_conductance in valid_attic_shares.items():
+            attic_floor_paths.append({
+                "from": "attic:air",
+                "to": "room:" + room_id,
+                "path": "attic_floor",
+                "conductance_w_per_k": round(room_conductance, 4),
+                "source": "per_room_surface_inventory",
+                "status": "configured",
             })
 
     # Only explicit conductances create room-to-room or room-to-outdoor links.

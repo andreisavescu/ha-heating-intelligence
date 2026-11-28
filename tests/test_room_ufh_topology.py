@@ -182,8 +182,8 @@ def test_explicit_inter_room_and_room_envelope_paths_are_exposed():
         }]},
     )
     assert result["inter_room_paths"][0]["conductance_w_per_k"] == 8.0
-    assert result["room_envelope_paths"][0]["conductance_w_per_k"] == 12.5
-    assert "boundary:outdoors" in result["nodes"]
+    assert result["room_envelope_paths"] == []
+    assert "boundary:outdoors" not in result["nodes"]
 
 
 def test_invalid_inter_room_links_are_reported_not_used():
@@ -218,8 +218,8 @@ def test_attic_floor_path_requires_explicit_room_conductance_allocation():
             "attic_floor_room_conductances_w_per_k": {"bedroom": 22.2},
         },
     )
-    assert result["attic_floor_paths"][0]["to"] == "room:bedroom"
-    assert result["attic_floor_paths"][0]["conductance_w_per_k"] == 22.2
+    assert result["attic_floor_paths"] == []
+    assert result["attic_thermal_diagnostics"]["attic_floor_status"] == "awaiting_attic_surface_records"
 
 
 
@@ -242,9 +242,9 @@ def test_explicit_room_envelope_and_attic_conductances_are_reported_as_configure
         },
     )
     readiness = result["simulation_readiness"]["rooms"]["room:eve"]
-    assert readiness["envelope_conductance_w_per_k"] == 4.704
-    assert readiness["envelope_conductance_status"] == "explicitly_configured"
-    assert readiness["attic_floor_conductance_w_per_k"] == 2.352
+    assert readiness["envelope_conductance_w_per_k"] is None
+    assert readiness["envelope_conductance_status"] == "not_configured"
+    assert readiness["attic_floor_conductance_w_per_k"] is None
 
 
 
@@ -256,5 +256,5 @@ def test_explicit_attic_room_share_does_not_require_house_wide_u_value_and_area(
             "attic_floor_room_conductances_w_per_k": {"eve": 2.352},
         },
     )
-    assert result["attic_floor_paths"][0]["to"] == "room:eve"
-    assert result["attic_floor_paths"][0]["conductance_w_per_k"] == 2.352
+    assert result["attic_floor_paths"] == []
+    assert result["attic_thermal_diagnostics"]["attic_floor_status"] == "awaiting_attic_surface_records"

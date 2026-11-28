@@ -57,7 +57,8 @@ def test_attic_roof_path_requires_explicit_u_value_and_area():
         "source": "configured_u_value_times_area",
         "status": "configured",
     }]
-    assert result["pending_paths"][0]["status"] == "awaiting_upstairs_zone_coupling"
+    assert result["attic_floor_paths"] == []
+    assert result["attic_thermal_diagnostics"]["attic_floor_status"] == "no_upstairs_rooms"
 
 
 def test_missing_sensor_values_are_reported_not_replaced_with_defaults():
@@ -215,21 +216,11 @@ def test_room_response_without_learning_remains_unavailable():
     assert evidence["coasting_rate_c_per_hour"] is None
 
 
-def test_attic_room_paths_and_network_diagnostics_are_explicit_and_complete():
+def test_attic_room_paths_ignore_legacy_shares_without_surface_records():
     result = MODEL.build_multizone_observation_model(
         {
-            "upstairs_bedroom": {
-                "name": "Upstairs bedroom",
-                "floor": "upstairs",
-                "temperature": 21.0,
-                "envelope_conductance_w_per_k": 7.0,
-            },
-            "living": {
-                "name": "Living room",
-                "floor": "ground_floor",
-                "temperature": 21.5,
-                "envelope_conductance_w_per_k": 7.42,
-            },
+            "upstairs_bedroom": {"name": "Upstairs bedroom", "floor": "upstairs", "temperature": 21.0},
+            "living": {"name": "Living room", "floor": "ground_floor", "temperature": 21.5},
         },
         {"outdoor_temperature": {"value": 5.0}},
         {"attic_temperature": 15.0, "temperature_entity": "sensor.attic"},
@@ -241,13 +232,7 @@ def test_attic_room_paths_and_network_diagnostics_are_explicit_and_complete():
         {},
     )
     attic = result["attic_thermal_diagnostics"]
-    assert attic["attic_floor_area_m2"] == 74.0
-    assert attic["attic_floor_total_conductance_w_per_k"] == 13.542
-    assert attic["attic_floor_room_conductance_sum_w_per_k"] == 13.542
-    assert attic["attic_floor_status"] == "room_shares_complete"
-    assert attic["attic_floor_total_match_status"] == "matches_within_5_percent"
-    assert attic["roof_status"] == "awaiting_explicit_roof_u_value_and_area"
-    assert result["attic_floor_paths"][0]["to"] == "room:upstairs_bedroom"
-    assert result["room_path_diagnostics"]["upstairs_bedroom"]["attic_floor_w_per_k"] == 13.542
+    assert attic["attic_floor_status"] == "awaiting_attic_surface_records"
+    assert attic["attic_floor_total_conductance_w_per_k"] is None
+    assert result["attic_floor_paths"] == []
     assert "plant:heating" not in result["missing_parameters"]["thermal_capacities"]
-    assert "attic_roof_conductance_unavailable" in result["network_diagnostics"]["simulation_blockers"]

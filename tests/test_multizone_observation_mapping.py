@@ -58,7 +58,7 @@ def test_attic_roof_path_requires_explicit_u_value_and_area():
         "status": "configured",
     }]
     assert result["attic_floor_paths"] == []
-    assert result["attic_thermal_diagnostics"]["attic_floor_status"] == "awaiting_attic_surface_records"
+    assert result["attic_thermal_diagnostics"]["attic_floor_status"] == "no_upstairs_rooms"
 
 
 def test_missing_sensor_values_are_reported_not_replaced_with_defaults():

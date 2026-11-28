@@ -21,7 +21,7 @@ from .floor_efficiency import build_floor_performance, weather_normalised_effici
 from .advanced_heating import update_advanced_history
 from .house_assessment import build_house_assessment
 from .building_audits import build_house_audit, build_thermal_readiness_audit, build_measurement_audit
-from .envelope_conductance import build_envelope_conductance
+from .envelope_conductance import build_envelope_conductance, build_absolute_anchor_rooms
 from .room_heat_loss import update_ground_temperature_model, build_room_boundary_heat_loss
 from .indoor_air_quality import build_indoor_air_analysis
 from .thermal_learning import build_room_thermal_model, build_house_thermal_model
@@ -386,19 +386,11 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             }
             summary["multizone_response_identification"] = response_identification
             envelope_inventory = build_envelope_conductance(self.entry.options)
-            absolute_anchor_rooms = []
-            for room in recorder_rooms:
-                rid = str(room.get("id", "unknown"))
-                surface_room = (envelope_inventory.get("rooms") or {}).get(rid) or {}
-                boundaries = surface_room.get("conductance_by_boundary_w_per_k") or {}
-                opaque_count = int((surface_room.get("opaque_surface_counts") or {}).get("outdoor") or 0)
-                # A present surface inventory is authoritative. Window-only
-                # outdoor UA is incomplete and must not anchor an absolute C.
-                outdoor_anchor = boundaries.get("outdoor") if opaque_count > 0 else None
-                absolute_anchor_rooms.append({
-                    **room,
-                    "envelope_conductance_w_per_k": outdoor_anchor,
-                })
+            # Use the same explicit surface inventory as Thermal Readiness.
+            # Complete outdoor windows contribute valid UA alongside opaque walls.
+            absolute_anchor_rooms = build_absolute_anchor_rooms(
+                recorder_rooms, envelope_inventory,
+            )
             summary["absolute_parameter_identification"] = identify_absolute_room_parameters(
                 summary["multizone_response_identification"],
                 absolute_anchor_rooms,

@@ -77,3 +77,47 @@ def test_building_level_attic_surface_can_be_intentionally_allocated_to_room():
     assert room["conductance_by_boundary_w_per_k"]["attic"] == 2.7633
     assert result["suspect_records"] == []
     assert result["surfaces"][0]["allocation_scope"] == "building_level"
+
+
+
+def test_absolute_anchor_includes_complete_window_only_outdoor_ua():
+    from custom_components.heating_intelligence.envelope_conductance import (
+        build_absolute_anchor_rooms,
+    )
+
+    inventory = build_envelope_conductance({
+        "rooms": [{"id": "living"}],
+        "windows": [{
+            "id": "living_window", "room_id": "living",
+            "glass_area_m2": 2.0, "frame_area_m2": 0.4,
+            "whole_window_u_value_w_m2k": 0.9,
+        }],
+    })
+    anchored = build_absolute_anchor_rooms(
+        [{"id": "living", "name": "Living"}], inventory,
+    )
+    assert anchored[0]["envelope_conductance_w_per_k"] == 2.16
+    assert anchored[0]["envelope_anchor_source"] == (
+        "explicit_outdoor_opaque_surfaces_and_or_complete_windows"
+    )
+
+
+def test_absolute_anchor_excludes_non_outdoor_and_incomplete_records():
+    from custom_components.heating_intelligence.envelope_conductance import (
+        build_absolute_anchor_rooms,
+    )
+
+    inventory = build_envelope_conductance({
+        "rooms": [{"id": "room"}],
+        "envelope_surfaces": [{
+            "id": "attic", "room_id": "room", "boundary": "attic",
+            "area_m2": 10, "u_value_w_m2k": 0.2,
+        }],
+        "windows": [{
+            "id": "incomplete_window", "room_id": "room",
+            "glass_area_m2": 2, "whole_window_u_value_w_m2k": 0.9,
+        }],
+    })
+    anchored = build_absolute_anchor_rooms([{"id": "room"}], inventory)
+    assert anchored[0]["envelope_conductance_w_per_k"] is None
+    assert anchored[0]["envelope_anchor_source"] == "withheld_no_complete_outdoor_UA"

@@ -129,3 +129,34 @@ def build_envelope_conductance(options: dict) -> dict:
                        "Adjacent-heated boundaries are reported separately and are not treated as outdoor heat loss.",
                        "This is an explicit geometry inventory, not a measurement of instantaneous heat flow."],
     }
+
+
+def build_absolute_anchor_rooms(rooms: list[dict], envelope_inventory: dict) -> list[dict]:
+    """Attach the complete explicit outdoor UA to each room as its RC scale anchor.
+
+    Outdoor windows are valid parts of the envelope when their gross area and
+    whole-window Uw are known. Ground, attic and adjacent-heated paths are not
+    outdoor anchors. Missing or rejected outdoor records remain unanchored.
+    """
+    calculated_rooms = (envelope_inventory or {}).get("rooms") or {}
+    anchored_rooms = []
+    for room in rooms:
+        room_id = str(room.get("id", "unknown"))
+        calculated = calculated_rooms.get(room_id) or {}
+        boundaries = calculated.get("conductance_by_boundary_w_per_k") or {}
+        outdoor_anchor = _positive(boundaries.get("outdoor"))
+        has_outdoor_records = (
+            int((calculated.get("opaque_surface_counts") or {}).get("outdoor") or 0)
+            + int(calculated.get("window_record_count") or 0)
+        ) > 0
+        if not has_outdoor_records:
+            outdoor_anchor = None
+        anchored_rooms.append({
+            **room,
+            "envelope_conductance_w_per_k": outdoor_anchor,
+            "envelope_anchor_source": (
+                "explicit_outdoor_opaque_surfaces_and_or_complete_windows"
+                if outdoor_anchor is not None else "withheld_no_complete_outdoor_UA"
+            ),
+        })
+    return anchored_rooms

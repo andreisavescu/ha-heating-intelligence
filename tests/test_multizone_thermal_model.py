@@ -387,6 +387,7 @@ def test_legacy_attic_share_is_ignored_without_attic_surface_record():
 def test_per_room_ground_surface_creates_separate_ground_boundary_path():
     result = MODEL.build_multizone_observation_model(
         {"living": {"floor": "ground_floor", "temperature": 21.0}},
+        plant={"ground": {"ground_temperature_c": 12.5, "temperature_entity": "input_number.ground_temperature"}},
         envelope_audit={
             "rooms": {
                 "living": {
@@ -398,6 +399,8 @@ def test_per_room_ground_surface_creates_separate_ground_boundary_path():
     )
     assert result["ground_paths"][0]["conductance_w_per_k"] == 10.0
     assert result["ground_paths"][0]["to"] == "boundary:ground"
+    assert result["nodes"]["boundary:ground"]["temperature_c"] == 12.5
+    assert result["nodes"]["boundary:ground"]["temperature_entity"] == "input_number.ground_temperature"
 
 
 

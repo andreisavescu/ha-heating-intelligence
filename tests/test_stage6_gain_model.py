@@ -19,6 +19,8 @@ def _sample(timestamp, temperature, demand=False, window=False, outdoor=10.0, so
             "solar_radiation": solar,
             "solar_radiation_unit": "W/m2",
             "ac_power": 0.0,
+            "ac_power_unit": "W",
+            "ac_power_age_minutes": 0,
         },
         "rooms": {
             "living": {

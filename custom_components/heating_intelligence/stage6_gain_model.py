@@ -163,16 +163,25 @@ def build_stage6_gain_model(
                 if outside0 is None or outside1 is None:
                     excluded["missing_outdoor"] += 1
                     continue
-                ac0 = _number(channels0.get("ac_power"))
-                ac1 = _number(channels1.get("ac_power"))
-                ac_age0 = _number(channels0.get("ac_power_age_minutes"))
-                ac_age1 = _number(channels1.get("ac_power_age_minutes"))
-                if (
-                    (ac0 is not None and ac0 > 20) or (ac1 is not None and ac1 > 20)
-                    or (require_ac_power and (ac0 is None or ac1 is None))
-                    or (ac_age0 is not None and ac_age0 > maximum_interval_minutes)
-                    or (ac_age1 is not None and ac_age1 > maximum_interval_minutes)
-                ):
+                ac_failed = False
+                for ac_channels in [first, *intermediate]:
+                    channels = ac_channels.get("channels") or {}
+                    raw_ac = _number(channels.get("ac_power"))
+                    if raw_ac is None:
+                        if require_ac_power:
+                            ac_failed = True
+                            break
+                        continue
+                    ac_age = _number(channels.get("ac_power_age_minutes"))
+                    ac_unit = str(channels.get("ac_power_unit") or "").strip().lower().replace(" ", "")
+                    power_scales = {"w": 1.0, "watt": 1.0, "watts": 1.0, "kw": 1000.0, "mw": 0.001, "mwatt": 0.001}
+                    if ac_age is None or ac_age > max_age_minutes or ac_unit not in power_scales:
+                        ac_failed = True
+                        break
+                    if raw_ac * power_scales[ac_unit] > 50.0:
+                        ac_failed = True
+                        break
+                if ac_failed:
                     excluded["ac_active_or_unknown"] += 1
                     continue
                 if room.get("window_entity") and (

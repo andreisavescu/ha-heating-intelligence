@@ -523,7 +523,7 @@ def _build_event_driven_coupled_validation(
             interval_rows = [first, *intermediate]
             interval_channels = [row.get("channels") or {} for row in interval_rows]
             solar_failed = False
-            for channels in (channels0, channels1):
+            for channels in interval_channels:
                 raw_solar = _number(channels.get("solar_radiation"))
                 solar_age = _number(channels.get("solar_radiation_age_minutes"))
                 solar_unit = str(channels.get("solar_radiation_unit") or "").strip().lower()
@@ -544,7 +544,7 @@ def _build_event_driven_coupled_validation(
                 continue
 
             ac_failed = False
-            for channels in (channels0, channels1):
+            for channels in interval_channels:
                 raw_ac = _number(channels.get("ac_power"))
                 if raw_ac is None:
                     if require_ac_power:

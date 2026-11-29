@@ -64,3 +64,26 @@ def test_invalid_values_are_ignored():
     assert room["co2_samples"] == 0
     assert room["humidity_samples"] == 0
     assert room["temperature_samples"] == 0
+
+
+
+def test_solar_diagnostics_report_unit_and_freshness_coverage():
+    result = MODULE.build_gain_diagnostics(
+        [
+            {"channels": {"solar_radiation": 0.12, "solar_radiation_unit": "kW/m²",
+                          "solar_radiation_age_minutes": 10}},
+            {"channels": {"solar_radiation": 120.0, "solar_radiation_unit": "lx",
+                          "solar_radiation_age_minutes": 5}},
+            {"channels": {"solar_radiation": 0.2, "solar_radiation_age_minutes": 120}},
+        ],
+        [],
+        {},
+    )
+    solar = result["solar"]
+    assert solar["solar_radiation_unit_sample_counts"] == {
+        "kW/m²": 1, "lx": 1, "(missing)": 1,
+    }
+    assert solar["solar_radiation_fresh_supported_samples"] == 1
+    assert solar["solar_radiation_unsupported_unit_samples"] == 1
+    assert solar["solar_radiation_missing_unit_samples"] == 0
+    assert solar["solar_radiation_stale_samples"] == 1

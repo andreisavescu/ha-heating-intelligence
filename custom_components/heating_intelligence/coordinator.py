@@ -371,12 +371,22 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             )
             solar_entity = self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)
             solar_state = self.hass.states.get(solar_entity) if solar_entity else None
+            solar_age_minutes = (
+                max(0.0, (dt_util.utcnow() - solar_state.last_updated).total_seconds() / 60)
+                if solar_state else None
+            )
             summary["solar_radiation_source_audit"] = {
                 "entity_id": solar_entity,
                 "current_state": solar_state.state if solar_state else None,
                 "unit_of_measurement": solar_state.attributes.get("unit_of_measurement") if solar_state else None,
                 "last_updated": solar_state.last_updated.isoformat() if solar_state else None,
+                "current_age_minutes": round(solar_age_minutes, 2) if solar_age_minutes is not None else None,
+                "current_fresh_within_90_minutes": solar_age_minutes is not None and solar_age_minutes <= 90,
                 "history_unit_counts": identification_dataset.get("solar_radiation_measurement_audit", {}).get("observed_unit_counts", {}),
+                "history_fresh_supported_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("fresh_supported_unit_samples", 0),
+                "history_stale_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("stale_samples", 0),
+                "history_missing_unit_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("missing_unit_samples", 0),
+                "history_unsupported_unit_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("unsupported_or_invalid_unit_samples", 0),
                 "normalization_policy": "only explicitly unit-labelled global irradiance is converted to W/m2; it remains a covariate, not façade irradiance",
             }
             response_identification = build_multizone_response_identification(

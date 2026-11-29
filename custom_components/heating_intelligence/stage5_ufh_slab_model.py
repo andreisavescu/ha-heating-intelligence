@@ -285,6 +285,17 @@ def build_stage5_ufh_slab_model(
             "independent slab-state evidence and defensible room-level heat allocation are available. "
             "Screed and finish capacities remain separate geometry/material priors."
         ),
+        "transfer_identification_blockers": (
+            ["independent_slab_state_or_identifiable_room_level_heat_allocation_missing"]
+            if water_output_available else
+            ["fresh_measured_flow_missing_or_stale", "fresh_measured_supply_return_delta_t_missing_or_stale"]
+        ),
+        "transfer_identification_required_inputs": [
+            "fresh measured water flow",
+            "fresh supply and return water temperatures",
+            "independent slab-state evidence or independently constrained room-level heat allocation",
+            "sufficient heating and cooling excitation to identify transfer coefficients",
+        ],
         "water_density_kg_l_assumed": WATER_DENSITY_KG_L,
         "water_specific_heat_j_kg_k": WATER_HEAT_CAPACITY_J_KG_K,
         "pipe_inner_diameter_mm_assumed_for_volume_and_delay": DEFAULT_PIPE_INNER_DIAMETER_MM,

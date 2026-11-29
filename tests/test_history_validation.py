@@ -2849,3 +2849,65 @@ def test_native_event_fit_uses_only_configured_room_links_and_rejects_short_ac_b
     living_fit = result["rooms"]["living"]
     assert living_fit["predictors"] == ["envelope", "bedroom"]
     assert living_fit["excluded_intervals"]["ac_heating_active_or_unavailable"] >= 1
+
+
+
+def test_event_dataset_reports_timestamp_aligned_room_coverage_and_solar_units():
+    start = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=40)
+    history = {
+        "sensor.room_a": [
+            {"state": "20.0", "last_changed": start.isoformat()},
+            {"state": "20.1", "last_changed": (start + timedelta(minutes=30)).isoformat()},
+        ],
+        "sensor.room_b": [
+            {"state": "19.0", "last_changed": (start + timedelta(minutes=10)).isoformat()},
+            {"state": "19.1", "last_changed": (start + timedelta(minutes=40)).isoformat()},
+        ],
+        "sensor.outdoor": [
+            {"state": "5.0", "last_changed": start.isoformat()},
+        ],
+        "sensor.solar": [
+            {"state": "0.12", "last_changed": start.isoformat(),
+             "attributes": {"unit_of_measurement": "kW/m²"}},
+        ],
+    }
+    result = MODULE.build_recorder_event_calibration_dataset(
+        history,
+        [
+            {"id": "room_a", "temperature_entity": "sensor.room_a"},
+            {"id": "room_b", "temperature_entity": "sensor.room_b"},
+        ],
+        {"outdoor_temperature": "sensor.outdoor", "solar_radiation": "sensor.solar"},
+        start, end, max_age_minutes=90, include_samples=True,
+    )
+    assert result["cadence_minutes"] is None
+    assert result["event_sample_count"] == 4
+    assert result["complete_room_state_sample_count"] == 4
+    assert result["core_eligible_sample_count"] == 4
+    assert result["room_temperature_synchronized_sample_counts"] == {"room_a": 4, "room_b": 4}
+    solar = result["solar_radiation_measurement_audit"]
+    assert solar["observed_unit_counts"] == {"kW/m²": 4}
+    assert solar["fresh_supported_unit_samples"] == 4
+    assert solar["missing_unit_samples"] == 0
+    assert result["samples"][1]["rooms"]["room_a"]["temperature_is_event"] is False
+    assert result["samples"][1]["rooms"]["room_b"]["temperature_is_event"] is True
+
+
+def test_water_side_energy_integrates_irregular_native_event_gaps():
+    start = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    samples = []
+    for minute in (0, 17, 43):
+        samples.append({
+            "timestamp": (start + timedelta(minutes=minute)).isoformat(),
+            "channels": {
+                "water_flow_rate": 12.0, "water_flow_rate_unit": "L/min",
+                "water_flow_rate_age_minutes": 0,
+                "water_supply_temperature": 35.0, "water_supply_temperature_age_minutes": 0,
+                "water_return_temperature": 30.0, "water_return_temperature_age_minutes": 0,
+            },
+        })
+    result = MODULE.build_water_side_thermal_output(samples, max_gap_minutes=60)
+    assert result["integrated_valid_intervals"] == 2
+    assert result["integration_method"] == "trapezoidal_between_adjacent_fresh_recorder_event_samples_with_gap_limit"
+    assert result["integrated_water_side_energy_kwh"] == pytest.approx(2.9906, abs=0.002)

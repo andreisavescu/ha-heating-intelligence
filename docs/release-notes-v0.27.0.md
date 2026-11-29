@@ -8,7 +8,8 @@
 - Use room-native temperature events for coupled chronological holdout evaluation. Score only fresh target observations, compare against persistence, and report per-room interval counts and confidence. The nine-room model is not marked validated unless every configured room beats persistence and independent water-side heat-delivery plus slab-transfer evidence is available.
 - Integrate measured water-side heat output between adjacent fresh Recorder events, with a maximum gap limit rather than a fixed 30-minute cadence. Expose normalized flow, supply/return temperatures, delta-T, output power and integrated energy.
 - Keep UFH screed and floor-finish storage priors separate from dynamic slab transfer. Measured system-side heat input is not relabelled as room-level delivery; room transfer remains withheld until independent slab-state evidence and defensible room-level heat allocation are available.
-- Gate Stage 6 net residual-gain analysis until room capacity has passed chronological persistence validation and Stage 5 slab transfer is identified.
+- Calculate Stage 6 net residual diagnostics room-by-room whenever a provisional anchored room capacity and outdoor-envelope conductance are available. Keep persistence validation and independent Stage 5 transfer as promotion gates; residuals remain diagnostic-only and never enter the live solver.
+- Expose the estimated return temperature derived from calibrated modulation allocation and active configured circuit flow in Stage 5 and the measurement audit. Label it as derived/circular, not an independent water-side measurement.
 
 ## Solar irradiance
 
@@ -24,4 +25,4 @@
 
 ## Measurement limitations
 
-The current setup has no measured water flow or measured return-water temperature, and no independent slab-temperature measurement. Consequently, this release can expose and use those measurements when configured, but it does not fabricate room-level slab transfer coefficients. Stage 5, Stage 6 and full coupled-model validation remain explicitly withheld until the required evidence exists.
+The current setup has no measured water flow, independently measured return-water temperature, or independent slab-temperature measurement. The estimated return temperature derived from modulation and active configured flow is exposed for diagnostics, but cannot independently validate the same modulation-derived heat output. Room-level slab transfer coefficients and full coupled-model promotion remain withheld until independently identifying evidence exists. Stage 6 may still report provisional room residuals when its own capacity and boundary inputs are available; these residuals are not separated into solar/internal gains and are not fed into the solver.

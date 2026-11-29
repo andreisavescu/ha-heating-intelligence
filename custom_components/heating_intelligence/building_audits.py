@@ -274,6 +274,19 @@ def build_measurement_audit(options: dict, rooms: dict, data: dict) -> dict:
             "supply_temperature_configured": bool(configured["water_supply_temperature"]),
             "return_temperature_configured": bool(configured["water_return_temperature"]),
             "flow_rate_configured": bool(configured["water_flow_rate"]),
+            "estimated_return_temperature_available": (
+                (data.get("estimated_water_return_temperature") or {}).get("value_c") is not None
+            ),
+            "estimated_return_temperature_c": (
+                (data.get("estimated_water_return_temperature") or {}).get("value_c")
+            ),
+            "estimated_return_temperature_status": (
+                (data.get("estimated_water_return_temperature") or {}).get("status")
+            ),
+            "estimated_return_temperature_source": (
+                (data.get("estimated_water_return_temperature") or {}).get("method")
+            ),
+            "estimated_return_temperature_is_independent_measurement": False,
             "calibration_status": calibration.get("water_side_measurement_status"),
         },
         "measurement_interpretation": "Configured entity references are not proof of valid historical coverage. Return-water temperature and measured flow are reported as optional measurement gaps, not treated as prerequisites for continuing model identification.",

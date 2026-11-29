@@ -583,6 +583,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             absolute_parameters,
             require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
             stage5_model=snapshot["stage5_ufh_slab_model"],
+            require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
+            require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
+            require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
         )
         diagnostic_keys = (
             "status", "failed_stage", "exception_type", "exception_message",

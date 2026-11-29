@@ -50,6 +50,9 @@ def build_stage6_gain_model(
     require_ac_power: bool = False,
     stage5_model: dict[str, Any] | None = None,
     max_age_minutes: float = 90.0,
+    require_boiler_burner_off: bool = False,
+    require_boiler_modulation_zero: bool = False,
+    require_pump_telemetry: bool = False,
 ) -> dict[str, Any]:
     """Estimate net residual heat input in gated, demand-off intervals.
 
@@ -85,6 +88,7 @@ def build_stage6_gain_model(
             "ac_active_or_unknown": 0,
             "invalid_interval": 0,
             "missing_absolute_parameters": 0,
+            "boiler_or_pump_active_or_unavailable": 0,
         }
         capacity_validated = (
             fit.get("capacity_validation_status") == "chronological_holdout_beats_persistence"
@@ -175,6 +179,36 @@ def build_stage6_gain_model(
                     left.get("window") is None or right.get("window") is None
                 ):
                     excluded["window_not_confirmed_closed"] += 1
+                    continue
+                plant_failed = False
+                for row in [first, *intermediate]:
+                    channels = row.get("channels") or {}
+                    if require_boiler_burner_off:
+                        burner = channels.get("boiler_burner")
+                        age = _number(channels.get("boiler_burner_age_minutes"))
+                        if _switch(burner) is not False or age is None or age > max_age_minutes:
+                            plant_failed = True
+                            break
+                    if require_boiler_modulation_zero:
+                        modulation = _number(channels.get("boiler_modulation"))
+                        age = _number(channels.get("boiler_modulation_age_minutes"))
+                        if modulation is None or age is None or age > max_age_minutes or modulation > 0.1:
+                            plant_failed = True
+                            break
+                    pump_keys = [key for key in channels if key.startswith("pump:") and key.endswith(":power")]
+                    if require_pump_telemetry and not pump_keys:
+                        plant_failed = True
+                        break
+                    for key in pump_keys:
+                        power = _number(channels.get(key))
+                        age = _number(channels.get(key + "_age_minutes"))
+                        if power is None or age is None or age > max_age_minutes or power > 5:
+                            plant_failed = True
+                            break
+                    if plant_failed:
+                        break
+                if plant_failed:
+                    excluded["boiler_or_pump_active_or_unavailable"] += 1
                     continue
                 mean_temp = (temp0 + temp1) / 2
                 mean_outside = (outside0 + outside1) / 2

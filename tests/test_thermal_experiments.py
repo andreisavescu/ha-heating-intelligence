@@ -264,8 +264,12 @@ def test_coupled_validation_uses_native_room_events_and_requires_all_rooms_and_h
          "window_entity": "binary_sensor.bedroom_window"},
     ]
     params = {"rooms": {
-        "living": {"effective_room_capacity_wh_per_k": 1000.0},
-        "bedroom": {"effective_room_capacity_wh_per_k": 1000.0},
+        "living": {"effective_room_capacity_wh_per_k": 1000.0,
+                   "capacity_validation_status": "chronological_holdout_beats_persistence",
+                   "bootstrap_successful_replicates": 50},
+        "bedroom": {"effective_room_capacity_wh_per_k": 1000.0,
+                    "capacity_validation_status": "chronological_holdout_beats_persistence",
+                    "bootstrap_successful_replicates": 50},
     }}
     temperatures = {"living": 21.0, "bedroom": 20.0}
     samples = []
@@ -305,6 +309,7 @@ def test_coupled_validation_uses_native_room_events_and_requires_all_rooms_and_h
     assert result["method"] == "event_driven_coupled_multizone_rc_one_step_holdout_with_room_specific_targets"
     assert result["rooms_scored"] == 2
     assert result["all_configured_rooms_beat_persistence"] is True
+    assert result["all_room_capacities_validated"] is True
     assert result["independent_heat_delivery_check"]["passed"] is True
     assert result["physical_model_validated"] is True
     assert all(item["confidence"] == "low" for item in result["rooms"].values())

@@ -24,7 +24,13 @@ def _parameters(rooms, absolute_parameters):
         if envelope is None:
             envelope = _number(room.get("envelope_conductance_w_per_k"))
         if capacity is not None and capacity > 0 and envelope is not None and envelope > 0:
-            result[room_id] = {"capacity": capacity, "envelope": envelope}
+            result[room_id] = {
+                "capacity": capacity,
+                "envelope": envelope,
+                "capacity_range": fit.get("effective_room_capacity_range_wh_per_k"),
+                "capacity_validation_status": fit.get("capacity_validation_status"),
+                "bootstrap_successful_replicates": int(fit.get("bootstrap_successful_replicates") or 0),
+            }
     return result
 
 def _step(initial, outdoor, capacity, envelope, seconds, gains_w=0.0):
@@ -454,6 +460,9 @@ def _build_event_driven_coupled_validation(
                 "status": "withheld_missing_accepted_capacity", "valid_intervals": 0,
                 "mae_c": None, "rmse_c": None, "persistence_mae_c": None,
                 "beats_persistence": False, "confidence": "unavailable",
+                "capacity_validation_status": "withheld_missing_accepted_capacity",
+                "bootstrap_successful_replicates": 0,
+                "capacity_range_wh_per_k": None,
                 "rejected_intervals": {"missing_accepted_capacity": 1},
             }
             continue
@@ -666,6 +675,9 @@ def _build_event_driven_coupled_validation(
                 "beats_persistence": mae < persistence_mae,
                 "improvement_over_persistence_percent": round(100 * (persistence_mae - mae) / persistence_mae, 1) if persistence_mae > 0 else None,
                 "confidence": confidence,
+                "capacity_validation_status": parameter.get("capacity_validation_status"),
+                "bootstrap_successful_replicates": parameter.get("bootstrap_successful_replicates", 0),
+                "capacity_range_wh_per_k": parameter.get("capacity_range"),
                 "rejected_intervals": rejected,
             }
         else:
@@ -673,7 +685,11 @@ def _build_event_driven_coupled_validation(
                 "status": "withheld_no_eligible_event_holdout_intervals",
                 "valid_intervals": 0, "mae_c": None, "rmse_c": None,
                 "persistence_mae_c": None, "beats_persistence": False,
-                "confidence": "unavailable", "rejected_intervals": rejected,
+                "confidence": "unavailable",
+                "capacity_validation_status": parameter.get("capacity_validation_status"),
+                "bootstrap_successful_replicates": parameter.get("bootstrap_successful_replicates", 0),
+                "capacity_range_wh_per_k": parameter.get("capacity_range"),
+                "rejected_intervals": rejected,
             }
     scored = sum(item.get("valid_intervals", 0) > 0 for item in results.values())
     beating = sum(item.get("beats_persistence") is True for item in results.values())
@@ -685,7 +701,13 @@ def _build_event_driven_coupled_validation(
     water_available = water.get("status") == "system_water_side_output_available" and int(water.get("valid_samples") or 0) > 0
     slab_identified = (stage5_model or {}).get("transfer_identification_status") == "identified"
     independent_check = water_available and slab_identified
-    validated = all_rooms_beat and independent_check
+    all_capacities_validated = len(parameters) == len(rooms) and bool(rooms) and all(
+        parameters.get(str(room.get("id", "unknown")), {}).get("capacity_validation_status")
+        == "chronological_holdout_beats_persistence"
+        and parameters.get(str(room.get("id", "unknown")), {}).get("bootstrap_successful_replicates", 0) >= 40
+        for room in rooms
+    )
+    validated = all_rooms_beat and all_capacities_validated and independent_check
     for item in results.values():
         item["physical_model_validation_status"] = "validated" if validated else "experimental_only"
     return {
@@ -697,6 +719,17 @@ def _build_event_driven_coupled_validation(
         "rooms_configured": len(rooms),
         "rooms_beating_persistence": beating,
         "all_configured_rooms_beat_persistence": all_rooms_beat,
+        "all_room_capacities_validated": all_capacities_validated,
+        "capacity_validation_gate": {
+            "validated_rooms": sum(
+                1 for room in rooms
+                if parameters.get(str(room.get("id", "unknown")), {}).get("capacity_validation_status")
+                == "chronological_holdout_beats_persistence"
+                and parameters.get(str(room.get("id", "unknown")), {}).get("bootstrap_successful_replicates", 0) >= 40
+            ),
+            "configured_rooms": len(rooms),
+            "minimum_bootstrap_replicates": 40,
+        },
         "independent_heat_delivery_check": {
             "water_side_measurement_available": water_available,
             "water_side_valid_samples": int(water.get("valid_samples") or 0),

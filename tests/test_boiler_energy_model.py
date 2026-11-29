@@ -441,3 +441,31 @@ def test_malformed_persisted_modulation_room_ledgers_are_sanitized():
     # Weekly and monthly totals include both retained dates in the fixture.
     assert result["boiler_modulation_weekly_room_energy_kwh"] == {"living": 2.0}
     assert result["boiler_modulation_monthly_room_energy_kwh"] == {"living": 2.0}
+
+
+def test_daily_room_energy_reader_unwraps_only_redundant_matching_date_layer():
+    day = "2026-11-29"
+    ledger = {
+        day: {
+            day: {"living": 1.25, "kitchen": 0.5},
+        }
+    }
+    assert MODEL.daily_room_energy_for_day(ledger, day) == {
+        "living": 1.25,
+        "kitchen": 0.5,
+    }
+
+
+def test_daily_room_energy_reader_filters_invalid_values_without_changing_valid_allocations():
+    day = "2026-11-29"
+    ledger = {
+        day: {
+            "living": 1.25,
+            "bathroom": {"nested": 0.2},
+            "bad": "not-energy",
+            "bool": True,
+            "nan": float("nan"),
+            "negative": -1.0,
+        }
+    }
+    assert MODEL.daily_room_energy_for_day(ledger, day) == {"living": 1.25}

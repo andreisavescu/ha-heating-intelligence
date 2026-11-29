@@ -419,6 +419,9 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
 def _build_event_driven_coupled_validation(
     samples, rooms, parameters, model, maximum_interval_minutes,
     stage5_model=None, water_side_output=None, minimum_holdout_intervals=8,
+    require_solar_radiation=False, require_ac_power=False,
+    require_boiler_burner_off=False, require_boiler_modulation_zero=False,
+    require_pump_telemetry=False,
 ):
     """Score each room's native temperature-event holdout without synthetic cadence."""
     from datetime import timezone
@@ -517,25 +520,101 @@ def _build_event_driven_coupled_validation(
             if outside0 is None or outside1 is None or any(age is not None and age > 90 for age in outside_ages):
                 rejected["missing_or_stale_outdoor_temperature"] = rejected.get("missing_or_stale_outdoor_temperature", 0) + 1
                 continue
-            active_heat = False
-            for row in [first, *intermediate]:
-                row_channels = row.get("channels") or {}
-                burner = str(row_channels.get("boiler_burner") or "").strip().lower()
-                modulation = _number(row_channels.get("boiler_modulation"))
-                if burner in {"on", "true", "1"} or (modulation is not None and modulation > 0.1):
-                    active_heat = True
+            interval_rows = [first, *intermediate]
+            interval_channels = [row.get("channels") or {} for row in interval_rows]
+            solar_failed = False
+            for channels in (channels0, channels1):
+                raw_solar = _number(channels.get("solar_radiation"))
+                solar_age = _number(channels.get("solar_radiation_age_minutes"))
+                solar_unit = str(channels.get("solar_radiation_unit") or "").strip().lower()
+                solar_unit = solar_unit.replace("²", "2").replace("^", "").replace(" ", "")
+                solar_scales = {
+                    "w/m2": 1.0, "watt/m2": 1.0, "watts/m2": 1.0,
+                    "kw/m2": 1000.0, "kilowatt/m2": 1000.0, "mw/m2": 0.001,
+                }
+                if raw_solar is None or solar_age is None or solar_age > 90 or solar_unit not in solar_scales:
+                    if require_solar_radiation:
+                        solar_failed = True
+                        break
+                elif raw_solar * solar_scales[solar_unit] > 30.0:
+                    solar_failed = True
                     break
-                for key, value in row_channels.items():
-                    if key.startswith("pump:") and key.endswith(":power"):
-                        pump_power = _number(value)
-                        if pump_power is not None and pump_power > 5:
-                            active_heat = True
-                            break
-                if active_heat:
-                    break
-            if active_heat:
-                rejected["active_boiler_or_manifold_pump"] = rejected.get("active_boiler_or_manifold_pump", 0) + 1
+            if solar_failed:
+                rejected["solar_missing_stale_unsupported_or_high"] = rejected.get("solar_missing_stale_unsupported_or_high", 0) + 1
                 continue
+
+            ac_failed = False
+            for channels in (channels0, channels1):
+                raw_ac = _number(channels.get("ac_power"))
+                if raw_ac is None:
+                    if require_ac_power:
+                        ac_failed = True
+                        break
+                    continue
+                ac_age = _number(channels.get("ac_power_age_minutes"))
+                ac_unit = str(channels.get("ac_power_unit") or "").strip().lower().replace(" ", "")
+                power_scales = {"w": 1.0, "watt": 1.0, "watts": 1.0, "kw": 1000.0, "mw": 0.001}
+                if ac_age is None or ac_age > 90 or ac_unit not in power_scales:
+                    ac_failed = True
+                    break
+                if raw_ac * power_scales[ac_unit] > 50.0:
+                    ac_failed = True
+                    break
+            if ac_failed:
+                rejected["ac_active_or_unavailable"] = rejected.get("ac_active_or_unavailable", 0) + 1
+                continue
+
+            boiler_failed = False
+            for channels in interval_channels:
+                if require_boiler_burner_off:
+                    burner = channels.get("boiler_burner")
+                    burner_age = _number(channels.get("boiler_burner_age_minutes"))
+                    if not is_off(burner) or burner_age is None or burner_age > 90:
+                        boiler_failed = True
+                        break
+                if require_boiler_modulation_zero:
+                    modulation = _number(channels.get("boiler_modulation"))
+                    modulation_age = _number(channels.get("boiler_modulation_age_minutes"))
+                    if modulation is None or modulation_age is None or modulation_age > 90 or modulation > 0.1:
+                        boiler_failed = True
+                        break
+            if boiler_failed:
+                rejected["boiler_active_or_unavailable"] = rejected.get("boiler_active_or_unavailable", 0) + 1
+                continue
+
+            pump_failed = False
+            for channels in interval_channels:
+                pump_keys = [key for key in channels if key.startswith("pump:") and key.endswith(":power")]
+                if require_pump_telemetry and not pump_keys:
+                    pump_failed = True
+                    break
+                for key in pump_keys:
+                    pump_power = _number(channels.get(key))
+                    pump_age = _number(channels.get(key + "_age_minutes"))
+                    if pump_power is None or pump_age is None or pump_age > 90 or pump_power > 5:
+                        pump_failed = True
+                        break
+                if pump_failed:
+                    break
+            if pump_failed:
+                rejected["manifold_pump_active_or_unavailable"] = rejected.get("manifold_pump_active_or_unavailable", 0) + 1
+                continue
+
+            # Even without configured selectors, reject any observed active boiler or pump.
+            if not (require_boiler_burner_off or require_boiler_modulation_zero or require_pump_telemetry):
+                active_heat = any(
+                    str(channels.get("boiler_burner") or "").strip().lower() in {"on", "true", "1"}
+                    or ((_number(channels.get("boiler_modulation")) or 0) > 0.1)
+                    or any(
+                        key.startswith("pump:") and key.endswith(":power")
+                        and (_number(value) or 0) > 5
+                        for key, value in channels.items()
+                    )
+                    for channels in interval_channels
+                )
+                if active_heat:
+                    rejected["active_boiler_or_manifold_pump"] = rejected.get("active_boiler_or_manifold_pump", 0) + 1
+                    continue
             dynamic = {}
             for other_id, other_parameter in parameters.items():
                 other_data = ((first.get("rooms") or {}).get(other_id) or {})
@@ -638,7 +717,10 @@ def _build_event_driven_coupled_validation(
 
 def build_coupled_network_validation(samples, rooms, absolute_parameters, multizone_model,
                                      maximum_interval_minutes=120.0, stage5_model=None,
-                                     water_side_output=None, minimum_holdout_intervals=8):
+                                     water_side_output=None, minimum_holdout_intervals=8,
+                                     require_solar_radiation=False, require_ac_power=False,
+                                     require_boiler_burner_off=False, require_boiler_modulation_zero=False,
+                                     require_pump_telemetry=False):
     """Validate coupled room-air dynamics on native Recorder events or legacy aligned rows."""
     event_mode = any(
         "temperature_is_event" in (((sample.get("rooms") or {}).get(str(room.get("id", "unknown"))) or {}))
@@ -649,6 +731,9 @@ def build_coupled_network_validation(samples, rooms, absolute_parameters, multiz
         return _build_event_driven_coupled_validation(
             samples, rooms, parameters, multizone_model, maximum_interval_minutes,
             stage5_model, water_side_output, minimum_holdout_intervals,
+            require_solar_radiation, require_ac_power,
+            require_boiler_burner_off, require_boiler_modulation_zero,
+            require_pump_telemetry,
         )
     from datetime import datetime
     from .multizone_thermal_model import simulate_thermal_step

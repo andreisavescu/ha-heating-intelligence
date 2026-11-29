@@ -605,6 +605,11 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             multi_zone,
             stage5_model=snapshot.get("stage5_ufh_slab_model"),
             water_side_output=validation.get("water_side_thermal_output"),
+            require_solar_radiation=bool(self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)),
+            require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
+            require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
+            require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
+            require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
         )
         if self._identification_dataset_samples:
             # The native-event result is authoritative even when it withholds

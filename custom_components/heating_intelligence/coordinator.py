@@ -552,6 +552,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         snapshot["stage6_gain_model"] = validation.get("stage6_gain_model", {})
         envelope_inventory = build_envelope_conductance(self.entry.options)
         absolute_anchor_rooms = build_absolute_anchor_rooms(configured_rooms, envelope_inventory)
+        snapshot["solar_radiation_source_audit"] = validation.get("solar_radiation_source_audit", {})
+        snapshot["solar_internal_gain_diagnostics"] = validation.get("solar_internal_gain_diagnostics", {})
         snapshot["stage3_thermal_capacity"] = build_stage3_thermal_capacity(
             validation.get("multizone_response_identification", {}),
             absolute_anchor_rooms,

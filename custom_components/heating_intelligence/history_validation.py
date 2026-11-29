@@ -1893,6 +1893,10 @@ def build_water_side_thermal_output(
 
     watts = []
     timestamped_watts = []
+    flow_rates_l_min = []
+    supply_temperatures_c = []
+    return_temperatures_c = []
+    delta_temperatures_k = []
     excluded = {
         "missing_or_stale_flow": 0,
         "missing_or_stale_supply_or_return": 0,
@@ -1923,15 +1927,20 @@ def build_water_side_thermal_output(
         units_seen.add(unit or "missing")
         normalized = unit.replace("³", "3").replace("^", "").replace(" ", "")
         if normalized in ("l/min", "lpm", "l/minute"):
+            flow_l_min = flow
             mass_flow_kg_s = flow / 60.0 * water_density_kg_m3 / 1000.0
         elif normalized in ("m3/h", "m3/hr", "m3/hour", "m3h-1"):
+            flow_l_min = flow * 1000.0 / 60.0
             mass_flow_kg_s = flow / 3600.0 * water_density_kg_m3
         elif normalized in ("l/s", "lps", "l/sec"):
+            flow_l_min = flow * 60.0
             mass_flow_kg_s = flow * water_density_kg_m3 / 1000.0
         elif normalized in ("kg/h", "kg/hr", "kg/hour"):
             mass_flow_kg_s = flow / 3600.0
+            flow_l_min = mass_flow_kg_s * 60.0 * 1000.0 / water_density_kg_m3
         elif normalized in ("kg/s", "kg/sec"):
             mass_flow_kg_s = flow
+            flow_l_min = mass_flow_kg_s * 60.0 * 1000.0 / water_density_kg_m3
         else:
             excluded["unsupported_flow_unit"] += 1
             continue
@@ -1944,6 +1953,10 @@ def build_water_side_thermal_output(
             continue
         output_w = mass_flow_kg_s * specific_heat_j_kg_k * delta_t
         watts.append(output_w)
+        flow_rates_l_min.append(flow_l_min)
+        supply_temperatures_c.append(supply)
+        return_temperatures_c.append(return_temp)
+        delta_temperatures_k.append(delta_t)
         try:
             stamp = datetime.fromisoformat(str(sample.get("timestamp")).replace("Z", "+00:00"))
             if stamp.tzinfo is None:
@@ -1975,6 +1988,10 @@ def build_water_side_thermal_output(
         "sample_count": len(samples),
         "coverage_percent": round(100 * len(ordered) / len(samples), 1) if samples else 0.0,
         "median_thermal_output_w": round(percentile(ordered, 0.5), 1) if ordered else None,
+        "median_flow_rate_l_min": round(percentile(sorted(flow_rates_l_min), 0.5), 3) if flow_rates_l_min else None,
+        "median_supply_temperature_c": round(percentile(sorted(supply_temperatures_c), 0.5), 2) if supply_temperatures_c else None,
+        "median_return_temperature_c": round(percentile(sorted(return_temperatures_c), 0.5), 2) if return_temperatures_c else None,
+        "median_supply_return_delta_t_k": round(percentile(sorted(delta_temperatures_k), 0.5), 2) if delta_temperatures_k else None,
         "p10_thermal_output_w": round(percentile(ordered, 0.1), 1) if ordered else None,
         "p90_thermal_output_w": round(percentile(ordered, 0.9), 1) if ordered else None,
         "minimum_thermal_output_w": round(ordered[0], 1) if ordered else None,

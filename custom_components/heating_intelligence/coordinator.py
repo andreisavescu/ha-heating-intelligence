@@ -559,8 +559,18 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         )
         # Refresh Stage 5 with Recorder-derived measured water-side evidence.
         # This is system-side input only, never a room-level heat allocation.
+        configured_rooms_with_finishes = [
+            {
+                **room,
+                "floor_finish_zones": [
+                    zone for zone in self.entry.options.get("floor_finish_zones", [])
+                    if zone.get("room_id") == room.get("id")
+                ],
+            }
+            for room in configured_rooms
+        ]
         snapshot["stage5_ufh_slab_model"] = build_stage5_ufh_slab_model(
-            configured_rooms,
+            configured_rooms_with_finishes,
             self.entry.options.get("ufh_circuits", []),
             snapshot.get("ufh_hydraulics", {}),
             self._history.get("boiler_energy_experiment", {}),

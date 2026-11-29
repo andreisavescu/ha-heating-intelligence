@@ -154,6 +154,7 @@ def test_stage5_exposes_measured_system_water_input_without_inventing_room_trans
     )
     assert result["measured_water_side_input"]["available"] is True
     assert result["measured_water_side_input"]["median_thermal_output_w"] == 1250.0
+    assert result["measured_water_side_input"]["integrated_valid_intervals"] == 0
     assert result["transfer_identification_status"] == "measured_water_side_input_available_room_transfer_still_withheld"
     assert result["rooms"]["living"]["slab_to_room_conductance_w_per_k"] is None
     assert result["rooms"]["living"]["screed"]["capacity_wh_per_k"] is not None

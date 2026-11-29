@@ -1398,6 +1398,10 @@ def test_water_side_thermal_output_uses_flow_and_delta_t_with_unit_conversion():
     assert result["median_thermal_output_w"] == pytest.approx(4173.4, abs=1.0)
     assert result["integrated_valid_intervals"] == 1
     assert result["integrated_water_side_energy_kwh"] == pytest.approx(2.0867, abs=0.001)
+    assert result["median_flow_rate_l_min"] == 12.0
+    assert result["median_supply_temperature_c"] == 35.0
+    assert result["median_return_temperature_c"] == 30.0
+    assert result["median_supply_return_delta_t_k"] == 5.0
     assert result["room_heat_allocation_w"] is None
     assert result["status_scope"] == "system_water_side_only_not_room_delivery"
 

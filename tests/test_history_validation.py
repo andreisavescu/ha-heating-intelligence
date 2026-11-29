@@ -436,7 +436,7 @@ def test_multizone_identification_recovers_normalized_passive_response_and_holds
             "timestamp": (datetime(2026, 11, 1, tzinfo=timezone.utc) + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": outside,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": 0.0,
             },
             "rooms": {
@@ -481,7 +481,7 @@ def test_multizone_identification_excludes_rooms_without_temperature_history():
             "timestamp": (datetime(2026, 11, 1, tzinfo=timezone.utc) + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": outside,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": 0.0,
             },
             "rooms": {
@@ -547,7 +547,7 @@ def test_multizone_identification_requires_configured_ac_and_boiler_off_telemetr
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": None,
                 "boiler_burner": "on",
                 "boiler_modulation": 20.0,
@@ -583,7 +583,7 @@ def test_multizone_global_candidate_count_is_not_multiplied_by_room_count():
     for index in range(5):
         samples.append({
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
-            "channels": {"outdoor_temperature": 5.0, "solar_radiation": 0.0},
+            "channels": {"outdoor_temperature": 5.0, "solar_radiation": 0.0, "solar_radiation_unit": "W/m²"},
             "rooms": {
                 "living": {"temperature": 21.0 - index * 0.1, "demand": "off", "window": "off"},
                 "bedroom": {"temperature": 20.0 - index * 0.1, "demand": "off", "window": "off"},
@@ -604,7 +604,7 @@ def test_multizone_identification_withholds_collinear_thermal_drivers():
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0 + variation,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
             },
             "rooms": {
                 "living": {
@@ -646,7 +646,7 @@ def test_multizone_identification_reports_one_sided_room_link_excitation():
         # Keep the neighbour consistently warmer: its gradient never reverses.
         samples.append({
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
-            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0},
+            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0, "solar_radiation_unit": "W/m²"},
             "rooms": {
                 "living": {"temperature": 19.0, "demand": "off", "window": "off"},
                 "bedroom": {"temperature": 20.0 + 0.05 * math.sin(index / 6.0), "demand": "off", "window": "off"},
@@ -674,7 +674,7 @@ def test_multizone_identification_reports_correlation_diagnostics_when_fit_is_us
         outside = 4.0 + 2.5 * math.sin(index / 13.0) + 0.8 * math.sin(index / 4.1)
         samples.append({
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
-            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0},
+            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0, "solar_radiation_unit": "W/m²"},
             "rooms": {
                 "living": {"temperature": living, "demand": "off", "window": "off"},
                 "bedroom": {"temperature": bedroom, "demand": "off", "window": "off"},
@@ -727,7 +727,7 @@ def test_multizone_identification_rejects_joint_collinearity_not_visible_pairwis
         third = 18.0 + 0.1 * (x1 - x2)
         samples.append({
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
-            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0},
+            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0, "solar_radiation_unit": "W/m²"},
             "rooms": {
                 "living": {"temperature": living, "demand": "off", "window": "off"},
                 "bedroom": {"temperature": bedroom, "demand": "off", "window": "off"},
@@ -756,7 +756,7 @@ def test_multizone_identification_reports_full_matrix_condition_diagnostics():
         outside = 4.0 + 2.5 * math.sin(index / 13.0) + 0.8 * math.sin(index / 4.1)
         samples.append({
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
-            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0},
+            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0, "solar_radiation_unit": "W/m²"},
             "rooms": {
                 "living": {"temperature": living, "demand": "off", "window": "off"},
                 "bedroom": {"temperature": bedroom, "demand": "off", "window": "off"},
@@ -1107,7 +1107,7 @@ def test_thermal_input_alignment_reports_weather_and_demand_adjustment():
                 "gas_consumption_unit": "kWh",
                 "outdoor_temperature": outdoor,
                 "outdoor_temperature_age_minutes": 0,
-                "solar_radiation": solar,
+                "solar_radiation": solar, "solar_radiation_unit": "W/m²",
                 "solar_radiation_age_minutes": 0,
             },
             "rooms": {
@@ -1398,6 +1398,10 @@ def test_water_side_thermal_output_uses_flow_and_delta_t_with_unit_conversion():
     assert result["median_thermal_output_w"] == pytest.approx(4173.4, abs=1.0)
     assert result["integrated_valid_intervals"] == 1
     assert result["integrated_water_side_energy_kwh"] == pytest.approx(2.0867, abs=0.001)
+    assert result["median_flow_rate_l_min"] == 12.0
+    assert result["median_supply_temperature_c"] == 35.0
+    assert result["median_return_temperature_c"] == 30.0
+    assert result["median_supply_return_delta_t_k"] == 5.0
     assert result["room_heat_allocation_w"] is None
     assert result["status_scope"] == "system_water_side_only_not_room_delivery"
 
@@ -1894,7 +1898,7 @@ def test_multizone_identification_excludes_stale_room_temperatures_and_states():
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0 + math.sin(index / 7.0),
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
             },
             "rooms": {
                 "living": {
@@ -1933,7 +1937,7 @@ def test_multizone_identification_excludes_stale_solar_and_outdoor_values():
             "channels": {
                 "outdoor_temperature": 5.0 + math.sin(index / 7.0),
                 "outdoor_temperature_age_minutes": age,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "solar_radiation_age_minutes": age,
                 "solar_radiation_unit": "W/m²",
             },
@@ -1956,7 +1960,7 @@ def test_multizone_identification_rejects_unsupported_solar_units():
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0 + math.sin(index / 7.0),
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "solar_radiation_unit": "lux",
             },
             "rooms": {
@@ -1980,7 +1984,7 @@ def test_multizone_identification_excludes_stale_required_plant_telemetry():
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0 + math.sin(index / 7.0),
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": 0.0,
                 "ac_power_age_minutes": age,
                 "boiler_burner": "off",
@@ -2014,7 +2018,7 @@ def test_multizone_condition_number_uses_standardized_design_matrix_convention()
         outside = 8.0 + 2.0 * x
         samples.append({
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
-            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0},
+            "channels": {"outdoor_temperature": outside, "solar_radiation": 0.0, "solar_radiation_unit": "W/m²"},
             "rooms": {
                 "living": {"temperature": living_temperature, "demand": "off", "window": "off"},
                 "bedroom": {"temperature": 20.0 + neighbour_offset, "demand": "off", "window": "off"},
@@ -2220,7 +2224,7 @@ def test_multizone_identification_converts_ac_power_units_before_heating_filter(
             "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0 + math.sin(index / 7.0),
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": value,
                 "ac_power_unit": unit,
                 "ac_power_age_minutes": 0,
@@ -2305,7 +2309,7 @@ def test_multizone_identification_adds_measured_attic_boundary_for_upstairs_only
             "timestamp": stamp.isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "solar_radiation_unit": "W/m²",
                 "attic_temperature": 12.0 + index * 0.1,
             },
@@ -2418,7 +2422,7 @@ def test_multizone_identification_fits_coasting_room_while_other_room_is_heating
             "timestamp": (datetime(2026, 11, 1, tzinfo=timezone.utc) + timedelta(minutes=30 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": outside,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": 0.0,
             },
             "rooms": {
@@ -2455,7 +2459,7 @@ def test_multizone_identification_keeps_coasting_room_when_boiler_cycles_for_oth
             "timestamp": (start + timedelta(minutes=10 * index)).isoformat(),
             "channels": {
                 "outdoor_temperature": outside,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": 0.0,
                 "boiler_burner": "on",
                 "boiler_modulation": 35.0,
@@ -2678,7 +2682,7 @@ def test_event_mode_aggregates_sub_five_minute_room_events_and_checks_intermedia
             "timestamp": stamp.isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "solar_radiation_unit": "W/m²",
             },
             "rooms": {
@@ -2770,7 +2774,7 @@ def test_event_interval_audit_separates_short_long_and_timestamp_rejections():
             "timestamp": stamp.isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0,
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "solar_radiation_unit": "W/m²",
             },
             "rooms": {"room": {
@@ -2805,7 +2809,7 @@ def test_native_event_fit_uses_only_configured_room_links_and_rejects_short_ac_b
             "timestamp": stamp.isoformat(),
             "channels": {
                 "outdoor_temperature": 5.0 + math.sin(index / 4),
-                "solar_radiation": 0.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                 "ac_power": 0.0,
                 "ac_power_unit": "W",
             },
@@ -2822,7 +2826,7 @@ def test_native_event_fit_uses_only_configured_room_links_and_rejects_short_ac_b
             boost_stamp = stamp + timedelta(minutes=8)
             samples.append({
                 "timestamp": boost_stamp.isoformat(),
-                "channels": {"outdoor_temperature": 5.0, "solar_radiation": 0.0,
+                "channels": {"outdoor_temperature": 5.0, "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
                              "ac_power": 850.0, "ac_power_unit": "W"},
                 "rooms": {
                     "living": {"temperature": living, "temperature_timestamp": stamp.isoformat(),
@@ -2849,3 +2853,65 @@ def test_native_event_fit_uses_only_configured_room_links_and_rejects_short_ac_b
     living_fit = result["rooms"]["living"]
     assert living_fit["predictors"] == ["envelope", "bedroom"]
     assert living_fit["excluded_intervals"]["ac_heating_active_or_unavailable"] >= 1
+
+
+
+def test_event_dataset_reports_timestamp_aligned_room_coverage_and_solar_units():
+    start = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=40)
+    history = {
+        "sensor.room_a": [
+            {"state": "20.0", "last_changed": start.isoformat()},
+            {"state": "20.1", "last_changed": (start + timedelta(minutes=30)).isoformat()},
+        ],
+        "sensor.room_b": [
+            {"state": "19.0", "last_changed": (start + timedelta(minutes=10)).isoformat()},
+            {"state": "19.1", "last_changed": (start + timedelta(minutes=40)).isoformat()},
+        ],
+        "sensor.outdoor": [
+            {"state": "5.0", "last_changed": start.isoformat()},
+        ],
+        "sensor.solar": [
+            {"state": "0.12", "last_changed": start.isoformat(),
+             "attributes": {"unit_of_measurement": "kW/m²"}},
+        ],
+    }
+    result = MODULE.build_recorder_event_calibration_dataset(
+        history,
+        [
+            {"id": "room_a", "temperature_entity": "sensor.room_a"},
+            {"id": "room_b", "temperature_entity": "sensor.room_b"},
+        ],
+        {"outdoor_temperature": "sensor.outdoor", "solar_radiation": "sensor.solar"},
+        start, end, max_age_minutes=90, include_samples=True,
+    )
+    assert result["cadence_minutes"] is None
+    assert result["event_sample_count"] == 4
+    assert result["complete_room_state_sample_count"] == 3
+    assert result["core_eligible_sample_count"] == 4
+    assert result["room_temperature_synchronized_sample_counts"] == {"room_a": 4, "room_b": 3}
+    solar = result["solar_radiation_measurement_audit"]
+    assert solar["observed_unit_counts"] == {"kW/m²": 4}
+    assert solar["fresh_supported_unit_samples"] == 4
+    assert solar["missing_unit_samples"] == 0
+    assert result["samples"][1]["rooms"]["room_a"]["temperature_is_event"] is False
+    assert result["samples"][1]["rooms"]["room_b"]["temperature_is_event"] is True
+
+
+def test_water_side_energy_integrates_irregular_native_event_gaps():
+    start = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+    samples = []
+    for minute in (0, 17, 43):
+        samples.append({
+            "timestamp": (start + timedelta(minutes=minute)).isoformat(),
+            "channels": {
+                "water_flow_rate": 12.0, "water_flow_rate_unit": "L/min",
+                "water_flow_rate_age_minutes": 0,
+                "water_supply_temperature": 35.0, "water_supply_temperature_age_minutes": 0,
+                "water_return_temperature": 30.0, "water_return_temperature_age_minutes": 0,
+            },
+        })
+    result = MODULE.build_water_side_thermal_output(samples, max_gap_minutes=60)
+    assert result["integrated_valid_intervals"] == 2
+    assert result["integration_method"] == "trapezoidal_between_adjacent_fresh_recorder_event_samples_with_gap_limit"
+    assert result["integrated_water_side_energy_kwh"] == pytest.approx(2.9906, abs=0.002)

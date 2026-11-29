@@ -134,6 +134,10 @@ def test_stage3_does_not_require_persistence_win_to_estimate_provisional_capacit
     assert capacity["status"] == "anchored_absolute_estimate_provisional_unvalidated"
     assert capacity["gates"]["capacity_estimate_available"] is True
     assert capacity["gates"]["capacity_validation_passed"] is False
+    assert capacity["effective_room_capacity_source"] == (
+        "explicit_outdoor_envelope_UA_anchor_times_bootstrapped_normalized_G_over_C_rate"
+    )
+    assert capacity["capacity_validation_status"] == "provisional_not_validated"
 
 
 def test_stage3_calculates_mixed_floor_finish_zones_independently():

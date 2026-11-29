@@ -70,6 +70,7 @@ def build_stage5_ufh_slab_model(
     hydraulics: dict[str, Any],
     boiler_model: dict[str, Any],
     supply_temperature_c: float | None,
+    water_side_output: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build one latent slab node per room plus floor-level hydraulic totals."""
     room_by_id = {str(room.get("id")): room for room in rooms if room.get("id")}
@@ -243,10 +244,44 @@ def build_stage5_ufh_slab_model(
             "allocated_useful_heat_power_w": round(floor_power_w, 1) if floor_power_w else None,
             "estimated_supply_return_delta_t_c": round(delta_t, 3) if delta_t is not None else None,
             "estimated_return_temperature_c": round(return_temperature, 2) if return_temperature is not None else None,
+            "estimated_return_temperature_source": (
+                "calibrated_modulation_room_allocation_and_active_configured_flow"
+                if return_temperature is not None else None
+            ),
+            "estimated_return_temperature_is_independent_measurement": False,
+            "derived_water_side_heat_output_w": round(floor_power_w, 1) if return_temperature is not None else None,
+            "derived_water_side_heat_output_source": (
+                "same_modulation_power_used_to_derive_return_temperature"
+                if return_temperature is not None else None
+            ),
             "allocated_room_power_w": room_power,
             "circuits": floor_circuits,
         }
 
+    water_output = water_side_output or {}
+    water_output_available = (
+        water_output.get("status") == "system_water_side_output_available"
+        and int(water_output.get("valid_samples") or 0) > 0
+    )
+    measured_water_side_input = {
+        "status": water_output.get("status", "withheld_no_historical_water_side_output"),
+        "valid_samples": int(water_output.get("valid_samples") or 0),
+        "median_thermal_output_w": water_output.get("median_thermal_output_w"),
+        "median_flow_rate_l_min": water_output.get("median_flow_rate_l_min"),
+        "median_supply_temperature_c": water_output.get("median_supply_temperature_c"),
+        "median_return_temperature_c": water_output.get("median_return_temperature_c"),
+        "median_supply_return_delta_t_k": water_output.get("median_supply_return_delta_t_k"),
+        "integrated_water_side_energy_kwh": water_output.get("integrated_water_side_energy_kwh"),
+        "integrated_valid_intervals": int(water_output.get("integrated_valid_intervals") or 0),
+        "flow_units_observed": water_output.get("flow_units_observed", []),
+        "source_scope": "measured_system_water_side_input_not_room_level_delivery",
+        "available": water_output_available,
+    }
+    transfer_identification_status = (
+        "measured_water_side_input_available_room_transfer_still_withheld"
+        if water_output_available
+        else "withheld_waiting_for_measured_flow_and_supply_return_delta_t"
+    )
     return {
         "status": "available" if any(
             item["estimated_return_temperature_c"] is not None for item in floor_results.values()
@@ -257,6 +292,50 @@ def build_stage5_ufh_slab_model(
         "floors": floor_results,
         "boiler_modulation_calibrated_output_kw": calibrated_output_kw,
         "supply_temperature_c": supply_temperature_c,
+        "estimated_water_side_output": {
+            "status": (
+                "derived_from_modulation_and_active_configured_flow"
+                if any(floor.get("estimated_return_temperature_c") is not None for floor in floor_results.values())
+                else "unavailable_no_active_flow_and_allocated_modulation_output"
+            ),
+            "floors": {
+                floor_id: {
+                    "active_flow_l_min": floor.get("active_total_flow_l_min"),
+                    "supply_temperature_c": supply_temperature_c,
+                    "estimated_return_temperature_c": floor.get("estimated_return_temperature_c"),
+                    "estimated_delta_t_k": floor.get("estimated_supply_return_delta_t_c"),
+                    "derived_heat_output_w": floor.get("derived_water_side_heat_output_w"),
+                    "source": floor.get("derived_water_side_heat_output_source"),
+                    "independent_measurement": False,
+                }
+                for floor_id, floor in floor_results.items()
+            },
+            "independent_measurement": False,
+            "interpretation": (
+                "Derived consistency view only: return temperature is calculated from modulation "
+                "allocation and active configured flow, so recomputing water-side output from it "
+                "is circular and is not independent heat-delivery validation."
+            ),
+        },
+        "measured_water_side_input": measured_water_side_input,
+        "transfer_identification_status": transfer_identification_status,
+        "transfer_identification_note": (
+            "Measured flow and supply/return delta-T establish system-side water heat input only. "
+            "Room-level slab-to-room and slab-to-boundary coefficients remain withheld until "
+            "independent slab-state evidence and defensible room-level heat allocation are available. "
+            "Screed and finish capacities remain separate geometry/material priors."
+        ),
+        "transfer_identification_blockers": (
+            ["independent_slab_state_or_identifiable_room_level_heat_allocation_missing"]
+            if water_output_available else
+            ["fresh_measured_flow_missing_or_stale", "fresh_measured_supply_return_delta_t_missing_or_stale"]
+        ),
+        "transfer_identification_required_inputs": [
+            "fresh measured water flow",
+            "fresh supply and return water temperatures",
+            "independent slab-state evidence or independently constrained room-level heat allocation",
+            "sufficient heating and cooling excitation to identify transfer coefficients",
+        ],
         "water_density_kg_l_assumed": WATER_DENSITY_KG_L,
         "water_specific_heat_j_kg_k": WATER_HEAT_CAPACITY_J_KG_K,
         "pipe_inner_diameter_mm_assumed_for_volume_and_delay": DEFAULT_PIPE_INNER_DIAMETER_MM,
@@ -268,7 +347,8 @@ def build_stage5_ufh_slab_model(
         "limitations": [
             "Floor-level capacities are sums of room capacities for reporting; no shared floor slab state is created.",
             "Finish properties are editable material priors, not measured values; finish storage remains separate from screed storage.",
-            "Configured manual flow is an allocation weight while pumps are stopped; only confirmed active flow contributes to return-temperature estimates.",
+            "Configured manual flow is an allocation weight while pumps are stopped; only confirmed active configured flow contributes to return-temperature estimates.",
+            "Estimated return temperature and corresponding derived water-side output use the same modulation allocation and active configured flow; they are not independent measurements or validation.",
             "Boiler modulation output is an inferred useful-output estimate; transient boiler and pipe losses may bias return temperature.",
             "No individual circuit return temperatures are claimed because circuit-level heat absorption is not independently known.",
             "The 12 mm pipe internal diameter is an explicit volume/delay assumption, not a measured pipe dimension.",

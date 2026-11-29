@@ -110,6 +110,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_pump_history")
         self._history: dict = {"pumps": {}, "sync_mismatch_count": 0, "last_sync_result": "unknown"}
         self._calibration_dataset_samples: list[dict] = []
+        self._identification_dataset_samples: list[dict] = []
         self.ufh_flow_rates: dict[str, float] = {}
         self.ufh_circuit_state: dict[str, dict] = {}
         self._historical_validation_task = None
@@ -356,7 +357,38 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 max_age_minutes=90, include_samples=True,
             )
             identification_samples = identification_dataset.pop("samples", [])
+            self._identification_dataset_samples = identification_samples
             summary["multizone_identification_dataset"] = identification_dataset
+            # Core physical identification and water-side integration use native
+            # Recorder events. The legacy cadence dataset remains for descriptive
+            # diagnostics only; it is not the physical-model source of truth.
+            summary["water_side_thermal_output"] = build_water_side_thermal_output(
+                identification_samples, max_age_minutes=45, max_gap_minutes=90,
+            )
+            summary["solar_internal_gain_diagnostics"] = build_gain_diagnostics(
+                identification_samples, recorder_rooms,
+                self.entry.options.get("house_assessment", {}),
+            )
+            solar_entity = self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)
+            solar_state = self.hass.states.get(solar_entity) if solar_entity else None
+            solar_age_minutes = (
+                max(0.0, (dt_util.utcnow() - solar_state.last_updated).total_seconds() / 60)
+                if solar_state else None
+            )
+            summary["solar_radiation_source_audit"] = {
+                "entity_id": solar_entity,
+                "current_state": solar_state.state if solar_state else None,
+                "unit_of_measurement": solar_state.attributes.get("unit_of_measurement") if solar_state else None,
+                "last_updated": solar_state.last_updated.isoformat() if solar_state else None,
+                "current_age_minutes": round(solar_age_minutes, 2) if solar_age_minutes is not None else None,
+                "current_fresh_within_90_minutes": solar_age_minutes is not None and solar_age_minutes <= 90,
+                "history_unit_counts": identification_dataset.get("solar_radiation_measurement_audit", {}).get("observed_unit_counts", {}),
+                "history_fresh_supported_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("fresh_supported_unit_samples", 0),
+                "history_stale_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("stale_samples", 0),
+                "history_missing_unit_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("missing_unit_samples", 0),
+                "history_unsupported_unit_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("unsupported_or_invalid_unit_samples", 0),
+                "normalization_policy": "only explicitly unit-labelled global irradiance is converted to W/m2; it remains a covariate, not façade irradiance",
+            }
             response_identification = build_multizone_response_identification(
                 identification_samples,
                 recorder_rooms,
@@ -383,6 +415,14 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "room_temperature_event_counts": identification_dataset.get(
                     "room_temperature_event_counts", {}
                 ),
+                "room_temperature_synchronized_sample_counts": identification_dataset.get(
+                    "room_temperature_synchronized_sample_counts", {}
+                ),
+                "room_core_eligible_sample_counts": identification_dataset.get(
+                    "room_core_eligible_sample_counts", {}
+                ),
+                "core_eligible_sample_count": identification_dataset.get("core_eligible_sample_count", 0),
+                "complete_room_state_sample_count": identification_dataset.get("complete_room_state_sample_count", 0),
             }
             summary["multizone_response_identification"] = response_identification
             envelope_inventory = build_envelope_conductance(self.entry.options)
@@ -396,13 +436,13 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 absolute_anchor_rooms,
             )
             summary["stage6_gain_model"] = build_stage6_gain_model(
-                self._calibration_dataset_samples,
+                identification_samples,
                 absolute_anchor_rooms,
                 summary["absolute_parameter_identification"],
                 require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
             )
             summary["multi_zone_historical_replay"] = build_multizone_historical_replay(
-                self._calibration_dataset_samples,
+                identification_samples,
                 recorder_rooms,
                 summary["multizone_response_identification"],
                 interval_minutes=30,
@@ -510,10 +550,44 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         snapshot["multizone_response_identification"] = validation.get("multizone_response_identification", {})
         snapshot["absolute_parameter_identification"] = absolute_parameters
         snapshot["stage6_gain_model"] = validation.get("stage6_gain_model", {})
+        envelope_inventory = build_envelope_conductance(self.entry.options)
+        absolute_anchor_rooms = build_absolute_anchor_rooms(configured_rooms, envelope_inventory)
+        snapshot["solar_radiation_source_audit"] = validation.get("solar_radiation_source_audit", {})
+        snapshot["solar_internal_gain_diagnostics"] = validation.get("solar_internal_gain_diagnostics", {})
         snapshot["stage3_thermal_capacity"] = build_stage3_thermal_capacity(
             validation.get("multizone_response_identification", {}),
-            configured_rooms,
-            build_envelope_conductance(self.entry.options),
+            absolute_anchor_rooms,
+            envelope_inventory,
+        )
+        # Refresh Stage 5 with Recorder-derived measured water-side evidence.
+        # This is system-side input only, never a room-level heat allocation.
+        configured_rooms_with_finishes = [
+            {
+                **room,
+                "floor_finish_zones": [
+                    zone for zone in self.entry.options.get("floor_finish_zones", [])
+                    if zone.get("room_id") == room.get("id")
+                ],
+            }
+            for room in configured_rooms
+        ]
+        snapshot["stage5_ufh_slab_model"] = build_stage5_ufh_slab_model(
+            configured_rooms_with_finishes,
+            self.entry.options.get("ufh_circuits", []),
+            snapshot.get("ufh_hydraulics", {}),
+            self._history.get("boiler_energy_experiment", {}),
+            snapshot.get("water_temperature"),
+            validation.get("water_side_thermal_output", {}),
+        )
+        snapshot["stage6_gain_model"] = build_stage6_gain_model(
+            self._identification_dataset_samples or [],
+            absolute_anchor_rooms,
+            absolute_parameters,
+            require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
+            stage5_model=snapshot["stage5_ufh_slab_model"],
+            require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
+            require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
+            require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
         )
         diagnostic_keys = (
             "status", "failed_stage", "exception_type", "exception_message",
@@ -530,12 +604,21 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         for floor in ((snapshot.get("stage5_ufh_slab_model") or {}).get("floors") or {}).values():
             room_heat_inputs_w.update(floor.get("allocated_room_power_w") or {})
         coupled_validation = build_coupled_network_validation(
-            self._calibration_dataset_samples or [],
-            configured_rooms,
+            self._identification_dataset_samples or [],
+            absolute_anchor_rooms,
             absolute_parameters,
             multi_zone,
+            stage5_model=snapshot.get("stage5_ufh_slab_model"),
+            water_side_output=validation.get("water_side_thermal_output"),
+            require_solar_radiation=bool(self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)),
+            require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
+            require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
+            require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
+            require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
         )
-        if coupled_validation.get("rooms_scored", 0) > 0:
+        if self._identification_dataset_samples:
+            # The native-event result is authoritative even when it withholds
+            # scores; never fall back to fixed-cadence validation for the RC model.
             physical_validation = coupled_validation
             snapshot["physical_model_validation"] = physical_validation
         coupled_forecast = build_coupled_network_forecast(
@@ -554,7 +637,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             current_room_snapshot, configured_rooms, absolute_parameters, outdoor,
         )
         snapshot["physical_model_simulation_audit"] = build_simulation_audit(
-            configured_rooms,
+            absolute_anchor_rooms,
             current_room_snapshot,
             absolute_parameters,
             physical_validation,
@@ -1301,6 +1384,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             result.get("ufh_hydraulics", {}),
             self._history.get("boiler_energy_experiment", {}),
             result.get("water_temperature"),
+            (result.get("thermal_model", {}).get("historical_validation", {}) or {}).get("water_side_thermal_output", {}),
         )
         active_return_estimate = build_estimated_water_return_temperature(result["stage5_ufh_slab_model"])
         result["estimated_water_return_temperature"] = update_global_return_temperature_estimate(

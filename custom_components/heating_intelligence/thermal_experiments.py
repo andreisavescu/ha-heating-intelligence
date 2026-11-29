@@ -24,7 +24,13 @@ def _parameters(rooms, absolute_parameters):
         if envelope is None:
             envelope = _number(room.get("envelope_conductance_w_per_k"))
         if capacity is not None and capacity > 0 and envelope is not None and envelope > 0:
-            result[room_id] = {"capacity": capacity, "envelope": envelope}
+            result[room_id] = {
+                "capacity": capacity,
+                "envelope": envelope,
+                "capacity_range": fit.get("effective_room_capacity_range_wh_per_k"),
+                "capacity_validation_status": fit.get("capacity_validation_status"),
+                "bootstrap_successful_replicates": int(fit.get("bootstrap_successful_replicates") or 0),
+            }
     return result
 
 def _step(initial, outdoor, capacity, envelope, seconds, gains_w=0.0):
@@ -234,6 +240,15 @@ def build_simulation_audit(rooms, current_rooms, absolute_parameters, physical_v
             "envelope_conductance_configured": has_envelope,
             "effective_capacity_wh_per_k": capacity,
             "effective_capacity_source": fit.get("effective_room_capacity_source"),
+            "envelope_anchor_source": fit.get("envelope_anchor_source"),
+            "capacity_validation_status": fit.get("capacity_validation_status"),
+            "bootstrap_successful_replicates": fit.get("bootstrap_successful_replicates"),
+            "capacity_range_wh_per_k": fit.get("effective_room_capacity_range_wh_per_k"),
+            "coupled_validation_confidence": validation.get("confidence"),
+            "improvement_over_persistence_percent": validation.get("improvement_over_persistence_percent"),
+            "native_temperature_event_count": ((identification_dataset or {}).get("room_temperature_event_counts") or {}).get(room_id, 0),
+            "synchronized_temperature_sample_count": ((identification_dataset or {}).get("room_temperature_synchronized_sample_counts") or {}).get(room_id, 0),
+            "core_eligible_sample_count": ((identification_dataset or {}).get("room_core_eligible_sample_counts") or {}).get(room_id, 0),
             "response_identification_status": response.get("status"),
             "forecast_status": forecast_status,
             "validation_intervals": valid_intervals,
@@ -260,6 +275,16 @@ def build_simulation_audit(rooms, current_rooms, absolute_parameters, physical_v
         "dataset_samples": ((identification_dataset or {}).get("event_sample_count") or (identification_dataset or {}).get("aligned_sample_count", 0)),
         "core_eligible_samples": (identification_dataset or {}).get("core_eligible_sample_count", 0),
         "complete_room_state_samples": (identification_dataset or {}).get("complete_room_state_sample_count", 0),
+        "room_temperature_synchronized_sample_counts": (identification_dataset or {}).get("room_temperature_synchronized_sample_counts", {}),
+        "room_core_eligible_sample_counts": (identification_dataset or {}).get("room_core_eligible_sample_counts", {}),
+        "complete_room_state_definition": (identification_dataset or {}).get("complete_room_state_definition"),
+        "core_eligible_definition": (identification_dataset or {}).get("core_eligible_definition"),
+        "rooms_beating_persistence": sum(item.get("beats_persistence") is True for item in audited.values()),
+        "all_configured_rooms_beat_persistence": (physical_validation or {}).get("all_configured_rooms_beat_persistence", False),
+        "all_room_capacities_validated": (physical_validation or {}).get("all_room_capacities_validated", False),
+        "capacity_validation_gate": (physical_validation or {}).get("capacity_validation_gate", {}),
+        "coupled_validation_status": (physical_validation or {}).get("status"),
+        "independent_heat_delivery_check": (physical_validation or {}).get("independent_heat_delivery_check", {}),
         "method": "independent_room_statuses_for_prediction_evaluation_forecast_parameters_validation_and_execution",
         "rooms": audited,
         "interpretation": "One-step evaluation, experimental forecast availability, provisional parameter identification, validated physical model and live simulation execution are separate states. A one-step score or experimental forecast never promotes parameters or validates the physical model.",
@@ -403,14 +428,352 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
     }
 
 
-def build_coupled_network_validation(samples, rooms, absolute_parameters, multizone_model,
-                                     maximum_interval_minutes=120.0):
-    """Chronologically validate all observable rooms in one coupled RC step.
+def _build_event_driven_coupled_validation(
+    samples, rooms, parameters, model, maximum_interval_minutes,
+    stage5_model=None, water_side_output=None, minimum_holdout_intervals=8,
+    require_solar_radiation=False, require_ac_power=False,
+    require_boiler_burner_off=False, require_boiler_modulation_zero=False,
+    require_pump_telemetry=False,
+):
+    """Score each room's native temperature-event holdout without synthetic cadence."""
+    from datetime import timezone
 
-    Each interval starts from the measured room state at t0 and predicts t1.
-    Only measured room temperatures are scored; missing sensors are reported
-    as unobserved, never filled with scenario constants.
-    """
+    parsed = []
+    for sample in samples or []:
+        try:
+            stamp = datetime.fromisoformat(str(sample.get("timestamp", "")).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            parsed.append((stamp, sample))
+        except (TypeError, ValueError):
+            continue
+    parsed.sort(key=lambda item: item[0])
+    room_ids = [str(room.get("id", "unknown")) for room in rooms]
+    room_by_id = {str(room.get("id", "unknown")): room for room in rooms}
+    connections = (model or {}).get("configured_connections") or []
+    ventilation = (model or {}).get("ventilation_paths") or []
+    results = {}
+
+    def is_off(value):
+        return str(value).strip().lower() in {"off", "false", "0", "closed"}
+
+    for room_id in room_ids:
+        errors, persistence_errors = [], []
+        rejected = {}
+        parameter = parameters.get(room_id)
+        if parameter is None:
+            results[room_id] = {
+                "status": "withheld_missing_accepted_capacity", "valid_intervals": 0,
+                "mae_c": None, "rmse_c": None, "persistence_mae_c": None,
+                "beats_persistence": False, "confidence": "unavailable",
+                "capacity_validation_status": "withheld_missing_accepted_capacity",
+                "bootstrap_successful_replicates": 0,
+                "capacity_range_wh_per_k": None,
+                "rejected_intervals": {"missing_accepted_capacity": 1},
+            }
+            continue
+        events = []
+        for global_index, (stamp, sample) in enumerate(parsed):
+            room_data = ((sample.get("rooms") or {}).get(room_id) or {})
+            if _number(room_data.get("temperature")) is not None and room_data.get("temperature_is_event") is True:
+                events.append((stamp, sample, global_index))
+        pairs = []
+        anchor = 0
+        while anchor < len(events) - 1:
+            end_index = anchor + 1
+            while end_index < len(events):
+                elapsed = (events[end_index][0] - events[anchor][0]).total_seconds() / 60
+                if elapsed >= 5:
+                    break
+                end_index += 1
+            if end_index >= len(events):
+                break
+            stamp0, first, global0 = events[anchor]
+            stamp1, second, global1 = events[end_index]
+            elapsed = (stamp1 - stamp0).total_seconds() / 60
+            if 0 < elapsed <= maximum_interval_minutes:
+                intermediate = [row for stamp, row in parsed if stamp0 < stamp <= stamp1]
+                pairs.append((stamp0, first, stamp1, second, intermediate, elapsed))
+            else:
+                rejected["interval_outside_5_to_maximum_minutes"] = rejected.get("interval_outside_5_to_maximum_minutes", 0) + 1
+            anchor = end_index
+        split_at = int(len(pairs) * 0.7)
+        for stamp0, first, stamp1, second, intermediate, minutes in pairs[split_at:]:
+            left = ((first.get("rooms") or {}).get(room_id) or {})
+            right = ((second.get("rooms") or {}).get(room_id) or {})
+            target0, target1 = _number(left.get("temperature")), _number(right.get("temperature"))
+            if target0 is None or target1 is None:
+                rejected["missing_target_temperature"] = rejected.get("missing_target_temperature", 0) + 1
+                continue
+            target_ages = (_number(left.get("temperature_age_minutes")), _number(right.get("temperature_age_minutes")))
+            if any(age is not None and age > 90 for age in target_ages):
+                rejected["stale_target_temperature"] = rejected.get("stale_target_temperature", 0) + 1
+                continue
+            room_config = room_by_id[room_id]
+            demand_ok = is_off(left.get("demand")) and is_off(right.get("demand"))
+            window_ok = not room_config.get("window_entity") or (
+                is_off(left.get("window")) and is_off(right.get("window"))
+            )
+            if demand_ok and window_ok:
+                for row in intermediate:
+                    row_state = ((row.get("rooms") or {}).get(room_id) or {})
+                    if not is_off(row_state.get("demand")):
+                        demand_ok = False
+                        break
+                    if room_config.get("window_entity") and not is_off(row_state.get("window")):
+                        window_ok = False
+                        break
+            if not demand_ok:
+                rejected["target_demand_not_confirmed_off"] = rejected.get("target_demand_not_confirmed_off", 0) + 1
+                continue
+            if not window_ok:
+                rejected["target_window_not_confirmed_closed"] = rejected.get("target_window_not_confirmed_closed", 0) + 1
+                continue
+            channels0, channels1 = first.get("channels") or {}, second.get("channels") or {}
+            outside0, outside1 = _number(channels0.get("outdoor_temperature")), _number(channels1.get("outdoor_temperature"))
+            outside_ages = (_number(channels0.get("outdoor_temperature_age_minutes")), _number(channels1.get("outdoor_temperature_age_minutes")))
+            if outside0 is None or outside1 is None or any(age is not None and age > 90 for age in outside_ages):
+                rejected["missing_or_stale_outdoor_temperature"] = rejected.get("missing_or_stale_outdoor_temperature", 0) + 1
+                continue
+            interval_rows = [first, *intermediate]
+            interval_channels = [row.get("channels") or {} for row in interval_rows]
+            solar_failed = False
+            for channels in interval_channels:
+                raw_solar = _number(channels.get("solar_radiation"))
+                solar_age = _number(channels.get("solar_radiation_age_minutes"))
+                solar_unit = str(channels.get("solar_radiation_unit") or "").strip().lower()
+                solar_unit = solar_unit.replace("²", "2").replace("^", "").replace(" ", "")
+                solar_scales = {
+                    "w/m2": 1.0, "watt/m2": 1.0, "watts/m2": 1.0,
+                    "kw/m2": 1000.0, "kilowatt/m2": 1000.0, "mw/m2": 0.001,
+                }
+                if raw_solar is None or solar_age is None or solar_age > 90 or solar_unit not in solar_scales:
+                    if require_solar_radiation:
+                        solar_failed = True
+                        break
+                elif raw_solar * solar_scales[solar_unit] > 30.0:
+                    solar_failed = True
+                    break
+            if solar_failed:
+                rejected["solar_missing_stale_unsupported_or_high"] = rejected.get("solar_missing_stale_unsupported_or_high", 0) + 1
+                continue
+
+            ac_failed = False
+            for channels in interval_channels:
+                raw_ac = _number(channels.get("ac_power"))
+                if raw_ac is None:
+                    if require_ac_power:
+                        ac_failed = True
+                        break
+                    continue
+                ac_age = _number(channels.get("ac_power_age_minutes"))
+                ac_unit = str(channels.get("ac_power_unit") or "").strip().lower().replace(" ", "")
+                power_scales = {"w": 1.0, "watt": 1.0, "watts": 1.0, "kw": 1000.0, "mw": 0.001}
+                if ac_age is None or ac_age > 90 or ac_unit not in power_scales:
+                    ac_failed = True
+                    break
+                if raw_ac * power_scales[ac_unit] > 50.0:
+                    ac_failed = True
+                    break
+            if ac_failed:
+                rejected["ac_active_or_unavailable"] = rejected.get("ac_active_or_unavailable", 0) + 1
+                continue
+
+            boiler_failed = False
+            for channels in interval_channels:
+                if require_boiler_burner_off:
+                    burner = channels.get("boiler_burner")
+                    burner_age = _number(channels.get("boiler_burner_age_minutes"))
+                    if not is_off(burner) or burner_age is None or burner_age > 90:
+                        boiler_failed = True
+                        break
+                if require_boiler_modulation_zero:
+                    modulation = _number(channels.get("boiler_modulation"))
+                    modulation_age = _number(channels.get("boiler_modulation_age_minutes"))
+                    if modulation is None or modulation_age is None or modulation_age > 90 or modulation > 0.1:
+                        boiler_failed = True
+                        break
+            if boiler_failed:
+                rejected["boiler_active_or_unavailable"] = rejected.get("boiler_active_or_unavailable", 0) + 1
+                continue
+
+            pump_failed = False
+            for channels in interval_channels:
+                pump_keys = [key for key in channels if key.startswith("pump:") and key.endswith(":power")]
+                if require_pump_telemetry and not pump_keys:
+                    pump_failed = True
+                    break
+                for key in pump_keys:
+                    pump_power = _number(channels.get(key))
+                    pump_age = _number(channels.get(key + "_age_minutes"))
+                    if pump_power is None or pump_age is None or pump_age > 90 or pump_power > 5:
+                        pump_failed = True
+                        break
+                if pump_failed:
+                    break
+            if pump_failed:
+                rejected["manifold_pump_active_or_unavailable"] = rejected.get("manifold_pump_active_or_unavailable", 0) + 1
+                continue
+
+            # Even without configured selectors, reject any observed active boiler or pump.
+            if not (require_boiler_burner_off or require_boiler_modulation_zero or require_pump_telemetry):
+                active_heat = any(
+                    str(channels.get("boiler_burner") or "").strip().lower() in {"on", "true", "1"}
+                    or ((_number(channels.get("boiler_modulation")) or 0) > 0.1)
+                    or any(
+                        key.startswith("pump:") and key.endswith(":power")
+                        and (_number(value) or 0) > 5
+                        for key, value in channels.items()
+                    )
+                    for channels in interval_channels
+                )
+                if active_heat:
+                    rejected["active_boiler_or_manifold_pump"] = rejected.get("active_boiler_or_manifold_pump", 0) + 1
+                    continue
+            dynamic = {}
+            for other_id, other_parameter in parameters.items():
+                other_data = ((first.get("rooms") or {}).get(other_id) or {})
+                other_temp = _number(other_data.get("temperature"))
+                other_age = _number(other_data.get("temperature_age_minutes"))
+                if other_temp is None or (other_age is not None and other_age > 90):
+                    continue
+                dynamic["room:" + other_id] = {
+                    "temperature_c": other_temp,
+                    "capacity_wh_per_k": other_parameter["capacity"],
+                }
+            target_node = "room:" + room_id
+            if target_node not in dynamic:
+                rejected["target_missing_from_synchronized_state"] = rejected.get("target_missing_from_synchronized_state", 0) + 1
+                continue
+            nodes = dict(dynamic)
+            nodes["boundary:outdoors"] = {"fixed_temperature_c": (outside0 + outside1) / 2.0}
+            links = []
+            for link in connections:
+                source, target = link.get("from"), link.get("to")
+                conductance = _number(link.get("conductance_w_per_k"))
+                if conductance is not None and conductance > 0 and source in dynamic and (target in dynamic or target == "boundary:outdoors"):
+                    links.append({"from": source, "to": target, "conductance_w_per_k": conductance})
+                elif conductance is not None and conductance > 0 and target in dynamic and source == "boundary:outdoors":
+                    links.append({"from": source, "to": target, "conductance_w_per_k": conductance})
+            for link in ventilation:
+                source = link.get("from")
+                conductance = _number(link.get("conductance_w_per_k"))
+                if source in dynamic and conductance is not None and conductance > 0:
+                    links.append({"from": source, "to": "boundary:outdoors", "conductance_w_per_k": conductance})
+            try:
+                predicted = simulate_thermal_step(nodes, links, minutes * 60)["temperatures_c"][target_node]
+            except (ValueError, KeyError):
+                rejected["simulation_step_failed"] = rejected.get("simulation_step_failed", 0) + 1
+                continue
+            errors.append(predicted - target1)
+            persistence_errors.append(target0 - target1)
+        if errors:
+            mae = sum(abs(value) for value in errors) / len(errors)
+            persistence_mae = sum(abs(value) for value in persistence_errors) / len(persistence_errors)
+            confidence = "higher" if len(errors) >= 50 else "moderate" if len(errors) >= 24 else "low"
+            results[room_id] = {
+                "status": "chronological_event_holdout_evaluated",
+                "validation_scope": "final_30_percent_of_room_native_temperature_event_intervals",
+                "valid_intervals": len(errors),
+                "mae_c": round(mae, 4),
+                "rmse_c": round(math.sqrt(sum(value * value for value in errors) / len(errors)), 4),
+                "persistence_mae_c": round(persistence_mae, 4),
+                "beats_persistence": mae < persistence_mae,
+                "improvement_over_persistence_percent": round(100 * (persistence_mae - mae) / persistence_mae, 1) if persistence_mae > 0 else None,
+                "confidence": confidence,
+                "capacity_validation_status": parameter.get("capacity_validation_status"),
+                "bootstrap_successful_replicates": parameter.get("bootstrap_successful_replicates", 0),
+                "capacity_range_wh_per_k": parameter.get("capacity_range"),
+                "rejected_intervals": rejected,
+            }
+        else:
+            results[room_id] = {
+                "status": "withheld_no_eligible_event_holdout_intervals",
+                "valid_intervals": 0, "mae_c": None, "rmse_c": None,
+                "persistence_mae_c": None, "beats_persistence": False,
+                "confidence": "unavailable",
+                "capacity_validation_status": parameter.get("capacity_validation_status"),
+                "bootstrap_successful_replicates": parameter.get("bootstrap_successful_replicates", 0),
+                "capacity_range_wh_per_k": parameter.get("capacity_range"),
+                "rejected_intervals": rejected,
+            }
+    scored = sum(item.get("valid_intervals", 0) > 0 for item in results.values())
+    beating = sum(item.get("beats_persistence") is True for item in results.values())
+    all_rooms_beat = len(results) == len(rooms) and bool(results) and all(
+        item.get("valid_intervals", 0) >= minimum_holdout_intervals and item.get("beats_persistence") is True
+        for item in results.values()
+    )
+    water = water_side_output or {}
+    water_available = water.get("status") == "system_water_side_output_available" and int(water.get("valid_samples") or 0) > 0
+    slab_identified = (stage5_model or {}).get("transfer_identification_status") == "identified"
+    independent_check = water_available and slab_identified
+    all_capacities_validated = len(parameters) == len(rooms) and bool(rooms) and all(
+        parameters.get(str(room.get("id", "unknown")), {}).get("capacity_validation_status")
+        == "chronological_holdout_beats_persistence"
+        and parameters.get(str(room.get("id", "unknown")), {}).get("bootstrap_successful_replicates", 0) >= 40
+        for room in rooms
+    )
+    validated = all_rooms_beat and all_capacities_validated and independent_check
+    for item in results.values():
+        item["physical_model_validation_status"] = "validated" if validated else "experimental_only"
+    return {
+        "status": "validated" if validated else "experimental_holdout_scores_available" if scored else "awaiting_event_holdout_data",
+        "method": "event_driven_coupled_multizone_rc_one_step_holdout_with_room_specific_targets",
+        "validation_scope": "final_30_percent_chronological_holdout_per_room",
+        "persistence_baseline": "previous_native_room_temperature_event_held_constant",
+        "rooms_scored": scored,
+        "rooms_configured": len(rooms),
+        "rooms_beating_persistence": beating,
+        "all_configured_rooms_beat_persistence": all_rooms_beat,
+        "all_room_capacities_validated": all_capacities_validated,
+        "capacity_validation_gate": {
+            "validated_rooms": sum(
+                1 for room in rooms
+                if parameters.get(str(room.get("id", "unknown")), {}).get("capacity_validation_status")
+                == "chronological_holdout_beats_persistence"
+                and parameters.get(str(room.get("id", "unknown")), {}).get("bootstrap_successful_replicates", 0) >= 40
+            ),
+            "configured_rooms": len(rooms),
+            "minimum_bootstrap_replicates": 40,
+        },
+        "independent_heat_delivery_check": {
+            "water_side_measurement_available": water_available,
+            "water_side_valid_samples": int(water.get("valid_samples") or 0),
+            "slab_transfer_identified": slab_identified,
+            "passed": independent_check,
+        },
+        "physical_model_validated": validated,
+        "rooms": results,
+        "limitations": [
+            "The event dataset retains native Recorder timestamps; each target room is scored only on its own real temperature events.",
+            "Other room temperatures are bounded sample-and-hold predictors with their original source timestamps and ages.",
+            "No fixed-cadence resampling or synthetic room measurements are introduced.",
+            "Room-air holdout scores remain experimental until all configured rooms beat persistence and independent water-side heat delivery plus slab transfer are evidenced.",
+            "Screed and floor-finish capacities are material priors, not dynamically identified transfer coefficients.",
+        ],
+    }
+
+
+def build_coupled_network_validation(samples, rooms, absolute_parameters, multizone_model,
+                                     maximum_interval_minutes=120.0, stage5_model=None,
+                                     water_side_output=None, minimum_holdout_intervals=8,
+                                     require_solar_radiation=False, require_ac_power=False,
+                                     require_boiler_burner_off=False, require_boiler_modulation_zero=False,
+                                     require_pump_telemetry=False):
+    """Validate coupled room-air dynamics on native Recorder events or legacy aligned rows."""
+    event_mode = any(
+        "temperature_is_event" in (((sample.get("rooms") or {}).get(str(room.get("id", "unknown"))) or {}))
+        for sample in (samples or []) for room in rooms
+    )
+    if event_mode:
+        parameters = _parameters(rooms, absolute_parameters)
+        return _build_event_driven_coupled_validation(
+            samples, rooms, parameters, multizone_model, maximum_interval_minutes,
+            stage5_model, water_side_output, minimum_holdout_intervals,
+            require_solar_radiation, require_ac_power,
+            require_boiler_burner_off, require_boiler_modulation_zero,
+            require_pump_telemetry,
+        )
     from datetime import datetime
     from .multizone_thermal_model import simulate_thermal_step
 

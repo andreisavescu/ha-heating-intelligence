@@ -222,7 +222,11 @@ def test_simulation_audit_keeps_evaluation_forecast_parameters_and_validation_se
             "bedroom": {"status": "coupled_forecast_available_experimental",
                         "initial_temperature_source": "live_room_sensor",
                         "forecast": [{"hours": 1, "temperature_c": 20.9}]}}},
-        {"status": "event_dataset_available", "event_sample_count": 20},
+        {"status": "event_dataset_available", "event_sample_count": 20,
+         "room_temperature_event_counts": {"bedroom": 18},
+         "room_temperature_synchronized_sample_counts": {"bedroom": 15},
+         "room_core_eligible_sample_counts": {"bedroom": 12},
+         "core_eligible_sample_count": 12, "complete_room_state_sample_count": 4},
         {"rooms": {"bedroom": {"status": "identified"}}},
     )
     room = audit["rooms"]["bedroom"]
@@ -230,6 +234,151 @@ def test_simulation_audit_keeps_evaluation_forecast_parameters_and_validation_se
     assert room["experimental_forecast_status"] == "available"
     assert room["parameter_state"] == "provisional"
     assert room["physical_model_validation_status"] == "not_validated"
+    assert room["envelope_conductance_configured"] is True
+    assert room["effective_capacity_source"] is None
+    assert room["envelope_anchor_source"] is None
+    assert room["native_temperature_event_count"] == 18
+    assert room["synchronized_temperature_sample_count"] == 15
+    assert room["core_eligible_sample_count"] == 12
+    assert audit["core_eligible_samples"] == 12
+    assert audit["complete_room_state_samples"] == 4
+    assert audit["room_temperature_synchronized_sample_counts"] == {"bedroom": 15}
+    assert audit["room_core_eligible_sample_counts"] == {"bedroom": 12}
     assert room["live_simulation_execution_status"] == "executed"
     assert audit["rooms_simulated"] == 1
     assert audit["rooms_validated"] == 0
+
+
+
+def test_coupled_validation_uses_native_room_events_and_requires_all_rooms_and_heat_delivery():
+    from datetime import datetime, timedelta, timezone
+
+    simulator = sys.modules[f"{PACKAGE}.multizone_thermal_model"].simulate_thermal_step
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
+    rooms = [
+        {"id": "living", "envelope_conductance_w_per_k": 5.0,
+         "demand_entity": "binary_sensor.living_demand",
+         "window_entity": "binary_sensor.living_window"},
+        {"id": "bedroom", "envelope_conductance_w_per_k": 5.0,
+         "demand_entity": "binary_sensor.bedroom_demand",
+         "window_entity": "binary_sensor.bedroom_window"},
+    ]
+    params = {"rooms": {
+        "living": {"effective_room_capacity_wh_per_k": 1000.0,
+                   "capacity_validation_status": "chronological_holdout_beats_persistence",
+                   "bootstrap_successful_replicates": 50},
+        "bedroom": {"effective_room_capacity_wh_per_k": 1000.0,
+                    "capacity_validation_status": "chronological_holdout_beats_persistence",
+                    "bootstrap_successful_replicates": 50},
+    }}
+    temperatures = {"living": 21.0, "bedroom": 20.0}
+    samples = []
+    elapsed = 0
+    for index in range(41):
+        stamp = start + timedelta(minutes=elapsed)
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "channels": {"outdoor_temperature": 5.0, "outdoor_temperature_age_minutes": 0},
+            "rooms": {
+                rid: {"temperature": value, "temperature_age_minutes": 0,
+                      "temperature_is_event": True, "demand": "off", "window": "off"}
+                for rid, value in temperatures.items()
+            },
+        })
+        if index < 40:
+            duration = (23, 31, 28, 34)[index % 4]
+            for rid in temperatures:
+                temperatures[rid] = simulator(
+                    {
+                        "room": {"temperature_c": temperatures[rid], "capacity_wh_per_k": 1000.0},
+                        "outdoors": {"fixed_temperature_c": 5.0},
+                    },
+                    [{"from": "room", "to": "outdoors", "conductance_w_per_k": 5.0}],
+                    duration * 60,
+                )["temperatures_c"]["room"]
+            elapsed += duration
+    network = {"configured_connections": [
+        {"from": "room:living", "to": "boundary:outdoors", "conductance_w_per_k": 5.0},
+        {"from": "room:bedroom", "to": "boundary:outdoors", "conductance_w_per_k": 5.0},
+    ]}
+    result = MODULE.build_coupled_network_validation(
+        samples, rooms, params, network,
+        stage5_model={"transfer_identification_status": "identified"},
+        water_side_output={"status": "system_water_side_output_available", "valid_samples": 20},
+    )
+    assert result["method"] == "event_driven_coupled_multizone_rc_one_step_holdout_with_room_specific_targets"
+    assert result["rooms_scored"] == 2
+    assert result["all_configured_rooms_beat_persistence"] is True
+    assert result["all_room_capacities_validated"] is True
+    assert result["independent_heat_delivery_check"]["passed"] is True
+    assert result["physical_model_validated"] is True
+    assert all(item["confidence"] == "low" for item in result["rooms"].values())
+
+
+def test_coupled_event_validation_does_not_promote_without_independent_heat_delivery():
+    samples = []
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
+    for index in range(20):
+        stamp = start + timedelta(minutes=30 * index)
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "channels": {"outdoor_temperature": 5.0, "outdoor_temperature_age_minutes": 0},
+            "rooms": {"living": {
+                "temperature": 21.0 - 0.02 * index, "temperature_age_minutes": 0,
+                "temperature_is_event": True, "demand": "off", "window": "off",
+            }},
+        })
+    result = MODULE.build_coupled_network_validation(
+        samples,
+        [{"id": "living", "envelope_conductance_w_per_k": 5.0,
+          "demand_entity": "binary_sensor.demand"}],
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 1000.0}}},
+        {"configured_connections": [
+            {"from": "room:living", "to": "boundary:outdoors", "conductance_w_per_k": 5.0},
+        ]},
+        stage5_model={"transfer_identification_status": "not_identified"},
+        water_side_output={"status": "system_water_side_output_available", "valid_samples": 10},
+    )
+    assert result["rooms_scored"] == 1
+    assert result["independent_heat_delivery_check"]["passed"] is False
+    assert result["physical_model_validated"] is False
+    assert result["rooms"]["living"]["physical_model_validation_status"] == "experimental_only"
+
+
+
+def test_event_coupled_validation_rejects_unknown_solar_units_when_configured():
+    from datetime import datetime, timedelta, timezone
+
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
+    samples = []
+    for index in range(24):
+        samples.append({
+            "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
+            "channels": {
+                "outdoor_temperature": 5.0,
+                "outdoor_temperature_age_minutes": 0,
+                "solar_radiation": 0.2,
+                "solar_radiation_unit": "lx",
+                "solar_radiation_age_minutes": 0,
+            },
+            "rooms": {"living": {
+                "temperature": 21.0 - 0.01 * index,
+                "temperature_age_minutes": 0,
+                "temperature_is_event": True,
+                "demand": "off",
+                "window": "off",
+            }},
+        })
+    result = MODULE.build_coupled_network_validation(
+        samples,
+        [{"id": "living", "envelope_conductance_w_per_k": 5.0,
+          "demand_entity": "binary_sensor.demand"}],
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 1000.0}}},
+        {"configured_connections": [
+            {"from": "room:living", "to": "boundary:outdoors", "conductance_w_per_k": 5.0},
+        ]},
+        require_solar_radiation=True,
+    )
+    assert result["rooms_scored"] == 0
+    assert result["rooms"]["living"]["rejected_intervals"]["solar_missing_stale_unsupported_or_high"] > 0

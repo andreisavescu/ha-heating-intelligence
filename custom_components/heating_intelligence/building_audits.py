@@ -260,6 +260,15 @@ def build_measurement_audit(options: dict, rooms: dict, data: dict) -> dict:
         } for room in room_list
     }
     calibration = data.get("heat_delivery_calibration", {}) or {}
+    hydraulic_circuits = ((data.get("ufh_hydraulics") or {}).get("circuits") or {})
+    configured_manual_flows = [
+        value for value in hydraulic_circuits.values()
+        if value.get("configured_flow_l_min") is not None
+    ]
+    active_manual_flow_l_min = sum(
+        float(value.get("active_configured_flow_l_min") or 0.0)
+        for value in hydraulic_circuits.values()
+    )
     return {
         "status": "configured" if any(configured.values()) or any(any(v.values()) for v in room_sources.values()) else "sparse",
         "global_sources": configured,
@@ -274,6 +283,13 @@ def build_measurement_audit(options: dict, rooms: dict, data: dict) -> dict:
             "supply_temperature_configured": bool(configured["water_supply_temperature"]),
             "return_temperature_configured": bool(configured["water_return_temperature"]),
             "flow_rate_configured": bool(configured["water_flow_rate"]),
+            "manual_circuit_flow_input_count": len(configured_manual_flows),
+            "manual_circuit_flow_inputs_available": bool(configured_manual_flows),
+            "active_manual_circuit_flow_l_min": round(active_manual_flow_l_min, 3),
+            "manual_circuit_flow_source": (
+                "configured_flowmeter_values_gated_by_confirmed_active_circulation"
+                if configured_manual_flows else None
+            ),
             "estimated_return_temperature_available": (
                 (data.get("estimated_water_return_temperature") or {}).get("value_c") is not None
             ),

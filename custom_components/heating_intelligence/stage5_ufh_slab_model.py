@@ -70,6 +70,7 @@ def build_stage5_ufh_slab_model(
     hydraulics: dict[str, Any],
     boiler_model: dict[str, Any],
     supply_temperature_c: float | None,
+    water_side_output: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build one latent slab node per room plus floor-level hydraulic totals."""
     room_by_id = {str(room.get("id")): room for room in rooms if room.get("id")}
@@ -247,6 +248,25 @@ def build_stage5_ufh_slab_model(
             "circuits": floor_circuits,
         }
 
+    water_output = water_side_output or {}
+    water_output_available = (
+        water_output.get("status") == "system_water_side_output_available"
+        and int(water_output.get("valid_samples") or 0) > 0
+    )
+    measured_water_side_input = {
+        "status": water_output.get("status", "withheld_no_historical_water_side_output"),
+        "valid_samples": int(water_output.get("valid_samples") or 0),
+        "median_thermal_output_w": water_output.get("median_thermal_output_w"),
+        "integrated_water_side_energy_kwh": water_output.get("integrated_water_side_energy_kwh"),
+        "flow_units_observed": water_output.get("flow_units_observed", []),
+        "source_scope": "measured_system_water_side_input_not_room_level_delivery",
+        "available": water_output_available,
+    }
+    transfer_identification_status = (
+        "measured_water_side_input_available_room_transfer_still_withheld"
+        if water_output_available
+        else "withheld_waiting_for_measured_flow_and_supply_return_delta_t"
+    )
     return {
         "status": "available" if any(
             item["estimated_return_temperature_c"] is not None for item in floor_results.values()
@@ -257,6 +277,14 @@ def build_stage5_ufh_slab_model(
         "floors": floor_results,
         "boiler_modulation_calibrated_output_kw": calibrated_output_kw,
         "supply_temperature_c": supply_temperature_c,
+        "measured_water_side_input": measured_water_side_input,
+        "transfer_identification_status": transfer_identification_status,
+        "transfer_identification_note": (
+            "Measured flow and supply/return delta-T establish system-side water heat input only. "
+            "Room-level slab-to-room and slab-to-boundary coefficients remain withheld until "
+            "independent slab-state evidence and defensible room-level heat allocation are available. "
+            "Screed and finish capacities remain separate geometry/material priors."
+        ),
         "water_density_kg_l_assumed": WATER_DENSITY_KG_L,
         "water_specific_heat_j_kg_k": WATER_HEAT_CAPACITY_J_KG_K,
         "pipe_inner_diameter_mm_assumed_for_volume_and_delay": DEFAULT_PIPE_INNER_DIAMETER_MM,

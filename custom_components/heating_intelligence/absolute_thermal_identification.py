@@ -115,6 +115,19 @@ def identify_absolute_room_parameters(
                 else "absolute_parameters_withheld"
             ),
             "effective_room_capacity_wh_per_k": round(capacity, 2) if capacity is not None else None,
+            "effective_room_capacity_source": (
+                "explicit_outdoor_envelope_UA_anchor_times_bootstrapped_normalized_G_over_C_rate"
+                if capacity is not None else None
+            ),
+            "envelope_conductance_configured": envelope_g is not None and envelope_g > 0,
+            "bootstrap_successful_replicates": int(envelope_range.get("successful_replicates") or 0),
+            "capacity_validation_status": (
+                "chronological_holdout_beats_persistence"
+                if gates["capacity_validation_passed"]
+                else "provisional_not_validated"
+                if gates["capacity_estimate_available"]
+                else "withheld_insufficient_identification_evidence"
+            ),
             "effective_room_capacity_range_wh_per_k": (
                 {"lower": round(capacity_low, 2), "upper": round(capacity_high, 2)}
                 if capacity_low is not None and capacity_high is not None else None

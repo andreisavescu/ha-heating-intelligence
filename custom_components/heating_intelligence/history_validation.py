@@ -880,6 +880,29 @@ def build_recorder_calibration_dataset(
 
 
 
+def _normalize_solar_irradiance_w_m2(value: Any, unit: Any) -> tuple[float | None, str]:
+    """Normalize explicitly unit-labelled global irradiance; never guess missing units."""
+    raw = _finite_number_or_none(value)
+    if raw is None:
+        return None, "missing_value"
+    normalized = str(unit or "").strip().lower()
+    normalized = (normalized.replace("²", "2").replace("^", "")
+                 .replace("·", "").replace("−", "-").replace(" ", ""))
+    scales = {
+        "w/m2": 1.0, "watt/m2": 1.0, "watts/m2": 1.0, "wm-2": 1.0, "wattm-2": 1.0,
+        "kw/m2": 1000.0, "kilowatt/m2": 1000.0, "kwm-2": 1000.0,
+        "mw/m2": 0.001, "mwm-2": 0.001,
+    }
+    if not normalized:
+        return None, "missing_unit"
+    scale = scales.get(normalized)
+    if scale is None:
+        return None, "unsupported_unit"
+    if raw < 0:
+        return None, "invalid_negative_value"
+    return raw * scale, "supported"
+
+
 def build_recorder_event_calibration_dataset(
     history: dict[str, list[Any]],
     rooms: list[dict[str, Any]],
@@ -990,6 +1013,47 @@ def build_recorder_event_calibration_dataset(
             "coverage_percent": round(100 * count / len(event_stamps), 1) if event_stamps else 0.0,
         } for key, count in fresh_counts.items()
     }
+    room_temperature_synchronized_counts = {rid: 0 for rid in room_fields}
+    room_core_eligible_counts = {rid: 0 for rid in room_fields}
+    complete_room_state_count = 0
+    core_eligible_count = 0
+    solar_unit_counts: dict[str, int] = {}
+    solar_fresh_count = solar_stale_count = solar_missing_unit_count = solar_unsupported_unit_count = 0
+    for sample in samples:
+        row_rooms = sample.get("rooms") or {}
+        fresh_room_ids = set()
+        for rid in room_fields:
+            room_data = row_rooms.get(rid) or {}
+            temp = _finite_number_or_none(room_data.get("temperature"))
+            age = _finite_number_or_none(room_data.get("temperature_age_minutes"))
+            if temp is not None and age is not None and age <= max_age_minutes:
+                fresh_room_ids.add(rid)
+                room_temperature_synchronized_counts[rid] += 1
+        if room_fields and len(fresh_room_ids) == len(room_fields):
+            complete_room_state_count += 1
+        channels_row = sample.get("channels") or {}
+        outdoor = _finite_number_or_none(channels_row.get("outdoor_temperature"))
+        outdoor_age = _finite_number_or_none(channels_row.get("outdoor_temperature_age_minutes"))
+        outdoor_fresh = outdoor is not None and outdoor_age is not None and outdoor_age <= max_age_minutes
+        if fresh_room_ids and outdoor_fresh:
+            core_eligible_count += 1
+            for rid in fresh_room_ids:
+                room_core_eligible_counts[rid] += 1
+        raw_solar = channels_row.get("solar_radiation")
+        solar_unit = str(channels_row.get("solar_radiation_unit") or "").strip()
+        solar_age = _finite_number_or_none(channels_row.get("solar_radiation_age_minutes"))
+        if _finite_number_or_none(raw_solar) is not None:
+            unit_key = solar_unit or "(missing)"
+            solar_unit_counts[unit_key] = solar_unit_counts.get(unit_key, 0) + 1
+            _solar_w_m2, solar_status = _normalize_solar_irradiance_w_m2(raw_solar, solar_unit)
+            if solar_age is None or solar_age > max_age_minutes:
+                solar_stale_count += 1
+            elif solar_status == "supported":
+                solar_fresh_count += 1
+            elif solar_status == "missing_unit":
+                solar_missing_unit_count += 1
+            else:
+                solar_unsupported_unit_count += 1
     return {
         "status": "event_dataset_available" if event_stamps else "insufficient_room_temperature_events",
         "source": "home_assistant_recorder_native_state_change_timestamps",
@@ -999,6 +1063,21 @@ def build_recorder_event_calibration_dataset(
         "cadence_minutes": None,
         "maximum_input_age_minutes": max_age_minutes,
         "event_sample_count": len(event_stamps),
+        "synchronized_room_temperature_sample_count": sum(room_temperature_synchronized_counts.values()),
+        "room_temperature_synchronized_sample_counts": room_temperature_synchronized_counts,
+        "room_core_eligible_sample_counts": room_core_eligible_counts,
+        "core_eligible_sample_count": core_eligible_count,
+        "complete_room_state_sample_count": complete_room_state_count,
+        "complete_room_state_definition": "one real event timestamp where every configured room has a numeric temperature carried forward within the configured maximum input age",
+        "core_eligible_definition": "one real event timestamp with at least one fresh configured room temperature and a fresh outdoor-temperature boundary; solar is optional and remains a covariate",
+        "solar_radiation_measurement_audit": {
+            "observed_unit_counts": solar_unit_counts,
+            "fresh_supported_unit_samples": solar_fresh_count,
+            "stale_samples": solar_stale_count,
+            "missing_unit_samples": solar_missing_unit_count,
+            "unsupported_or_invalid_unit_samples": solar_unsupported_unit_count,
+            "normalization": "explicit unit conversion to W/m2; missing or unsupported units are withheld, never assumed",
+        },
         "native_room_temperature_event_count": sum(
             1 for sample in samples
             for room_data in (sample.get("rooms") or {}).values()
@@ -1795,16 +1874,17 @@ def build_solar_room_response_analysis(
 def build_water_side_thermal_output(
     samples: list[dict[str, Any]],
     interval_minutes: int = 30,
-    max_age_minutes: int = 45,
+    max_age_minutes: int = 90,
     water_density_kg_m3: float = 997.0,
     specific_heat_j_kg_k: float = 4186.0,
+    max_gap_minutes: float = 90.0,
 ) -> dict[str, Any]:
     """Calculate hydronic heat-transfer rate only from fresh flow and ΔT.
 
     Flow units are read from the Recorder entity's unit_of_measurement.
     The result is system-side water heat transfer, not room-level delivery.
     """
-    if interval_minutes <= 0 or max_age_minutes < 0:
+    if interval_minutes <= 0 or max_age_minutes < 0 or max_gap_minutes <= 0:
         raise ValueError("Invalid thermal-output sampling thresholds")
     if not math.isfinite(water_density_kg_m3) or water_density_kg_m3 <= 0:
         raise ValueError("Water density must be positive")
@@ -1877,7 +1957,7 @@ def build_water_side_thermal_output(
     integrated_intervals = 0
     for previous, current in zip(timestamped_watts, timestamped_watts[1:]):
         elapsed_minutes = (current[0] - previous[0]).total_seconds() / 60
-        if abs(elapsed_minutes - interval_minutes) <= 2:
+        if 0 < elapsed_minutes <= max_gap_minutes:
             integrated_energy_wh += ((previous[1] + current[1]) / 2 * elapsed_minutes / 60)
             integrated_intervals += 1
     ordered = sorted(watts)
@@ -1901,7 +1981,9 @@ def build_water_side_thermal_output(
         "maximum_thermal_output_w": round(ordered[-1], 1) if ordered else None,
         "integrated_water_side_energy_kwh": round(integrated_energy_wh / 1000, 4),
         "integrated_valid_intervals": integrated_intervals,
-        "integration_method": "trapezoidal_between_adjacent_valid_samples_at_configured_cadence",
+        "integration_method": "trapezoidal_between_adjacent_fresh_recorder_event_samples_with_gap_limit",
+        "maximum_integration_gap_minutes": max_gap_minutes,
+        "legacy_interval_minutes_argument_ignored_for_event_integration": interval_minutes,
         "flow_units_observed": sorted(units_seen),
         "excluded_samples": excluded,
         "assumptions": {
@@ -3492,16 +3574,15 @@ def build_multizone_response_identification(
             if any(age is not None and age > max_age_minutes for age in sensor_ages):
                 exclusions["stale_solar_or_outdoor"] += 1
                 continue
-            solar_unit0 = str(first_channels.get("solar_radiation_unit") or "").strip().lower().replace(" ", "")
-            solar_unit1 = str(second_channels.get("solar_radiation_unit") or "").strip().lower().replace(" ", "")
-            solar_scales = {"w/m2": 1.0, "w/m²": 1.0, "kw/m2": 1000.0, "kw/m²": 1000.0}
-            if (solar_unit0 and solar_unit0 not in solar_scales) or (solar_unit1 and solar_unit1 not in solar_scales):
+            solar0, solar_status0 = _normalize_solar_irradiance_w_m2(
+                solar0, first_channels.get("solar_radiation_unit")
+            )
+            solar1, solar_status1 = _normalize_solar_irradiance_w_m2(
+                solar1, second_channels.get("solar_radiation_unit")
+            )
+            if solar_status0 in {"missing_unit", "unsupported_unit", "invalid_negative_value"} or solar_status1 in {"missing_unit", "unsupported_unit", "invalid_negative_value"}:
                 exclusions["unsupported_solar_unit"] += 1
                 continue
-            if solar0 is not None and solar_unit0 in solar_scales:
-                solar0 *= solar_scales[solar_unit0]
-            if solar1 is not None and solar_unit1 in solar_scales:
-                solar1 *= solar_scales[solar_unit1]
             if ((solar0 is not None and solar0 > solar_max_w_m2)
                     or (solar1 is not None and solar1 > solar_max_w_m2)):
                 exclusions["solar_missing_or_high"] += 1

@@ -48,6 +48,8 @@ def build_stage6_gain_model(
     minimum_intervals: int = 12,
     maximum_interval_minutes: float = 45.0,
     require_ac_power: bool = False,
+    stage5_model: dict[str, Any] | None = None,
+    max_age_minutes: float = 90.0,
 ) -> dict[str, Any]:
     """Estimate net residual heat input in gated, demand-off intervals.
 
@@ -56,6 +58,8 @@ def build_stage6_gain_model(
     outdoor-envelope path. They are not uniquely solar or internal gains.
     """
     fits = (absolute_parameters or {}).get("rooms") or {}
+    stage5_model = stage5_model or {}
+    slab_transfer_identified = stage5_model.get("transfer_identification_status") == "identified"
     parsed = []
     for sample in samples or []:
         stamp = _stamp(sample.get("timestamp"))
@@ -72,6 +76,9 @@ def build_stage6_gain_model(
         eligible = []
         excluded = {
             "missing_temperature": 0,
+            "stale_temperature_or_boundary": 0,
+            "slab_transfer_not_identified": 0,
+            "capacity_not_validated": 0,
             "demand_not_confirmed_off": 0,
             "window_not_confirmed_closed": 0,
             "missing_outdoor": 0,
@@ -79,26 +86,68 @@ def build_stage6_gain_model(
             "invalid_interval": 0,
             "missing_absolute_parameters": 0,
         }
+        capacity_validated = (
+            fit.get("capacity_validation_status") == "chronological_holdout_beats_persistence"
+            or (fit.get("gates") or {}).get("capacity_validation_passed") is True
+        )
+        if not slab_transfer_identified:
+            excluded["slab_transfer_not_identified"] = max(0, len(parsed) - 1)
+        if not capacity_validated:
+            excluded["capacity_not_validated"] = max(0, len(parsed) - 1)
         if capacity is None or capacity <= 0 or envelope is None or envelope <= 0:
             excluded["missing_absolute_parameters"] = max(0, len(parsed) - 1)
-        else:
-            for (t0, first), (t1, second) in zip(parsed, parsed[1:]):
-                minutes = (t1 - t0).total_seconds() / 60
-                if minutes <= 0 or minutes > maximum_interval_minutes:
-                    excluded["invalid_interval"] += 1
+        elif slab_transfer_identified and capacity_validated:
+            event_mode = any(
+                "temperature_is_event" in (((sample.get("rooms") or {}).get(room_id) or {}))
+                for _stamp, sample in parsed
+            )
+            room_events = []
+            for global_index, (stamp, sample) in enumerate(parsed):
+                room_data = ((sample.get("rooms") or {}).get(room_id) or {})
+                if event_mode and room_data.get("temperature_is_event") is not True:
                     continue
+                room_events.append((stamp, sample, global_index))
+            event_pairs = []
+            anchor_index = 0
+            while anchor_index < len(room_events) - 1:
+                end_index = anchor_index + 1
+                while end_index < len(room_events):
+                    elapsed = (room_events[end_index][0] - room_events[anchor_index][0]).total_seconds() / 60
+                    if elapsed >= 5:
+                        break
+                    end_index += 1
+                if end_index >= len(room_events):
+                    break
+                stamp0, first, global0 = room_events[anchor_index]
+                stamp1, second, global1 = room_events[end_index]
+                elapsed = (stamp1 - stamp0).total_seconds() / 60
+                if elapsed <= maximum_interval_minutes:
+                    intermediate = [row for _ts, row in parsed if stamp0 < _ts <= stamp1]
+                    event_pairs.append((stamp0, first, stamp1, second, intermediate, elapsed))
+                anchor_index = end_index
+            split_at = int(len(event_pairs) * 0.7)
+            for t0, first, t1, second, intermediate, minutes in event_pairs[split_at:]:
                 left = ((first.get("rooms") or {}).get(room_id) or {})
                 right = ((second.get("rooms") or {}).get(room_id) or {})
                 temp0 = _number(left.get("temperature"))
                 temp1 = _number(right.get("temperature"))
+                temp_age0 = _number(left.get("temperature_age_minutes"))
+                temp_age1 = _number(right.get("temperature_age_minutes"))
+                outdoor_age0 = _number((first.get("channels") or {}).get("outdoor_temperature_age_minutes"))
+                outdoor_age1 = _number((second.get("channels") or {}).get("outdoor_temperature_age_minutes"))
                 if temp0 is None or temp1 is None:
                     excluded["missing_temperature"] += 1
                     continue
-                if _switch(right.get("demand")) is not False:
+                if any(age is not None and age > max_age_minutes for age in (temp_age0, temp_age1, outdoor_age0, outdoor_age1)):
+                    excluded["stale_temperature_or_boundary"] += 1
+                    continue
+                if (_switch(right.get("demand")) is not False
+                    or any(_switch(((row.get("rooms") or {}).get(room_id) or {}).get("demand")) is not False for row in intermediate)):
                     excluded["demand_not_confirmed_off"] += 1
                     continue
                 if room.get("window_entity") and (
                     _switch(left.get("window")) is not False or _switch(right.get("window")) is not False
+                    or any(_switch(((row.get("rooms") or {}).get(room_id) or {}).get("window")) is not False for row in intermediate)
                 ):
                     excluded["window_not_confirmed_closed"] += 1
                     continue
@@ -165,7 +214,7 @@ def build_stage6_gain_model(
         median_solar = median(item["solar_irradiance_w_m2"] for item in solar_pairs) if solar_pairs else None
         median_gain = median(values) if values else None
         results[room_id] = {
-            "status": "residual_gain_evidence_available" if len(values) >= minimum_intervals else "insufficient_gated_coasting_intervals",
+            "status": "residual_gain_evidence_available" if len(values) >= minimum_intervals else "withheld_until_capacity_and_slab_transfer_are_validated" if not (slab_transfer_identified and capacity_validated) else "insufficient_gated_coasting_intervals",
             "eligible_intervals": len(values),
             "minimum_intervals_required": minimum_intervals,
             "median_net_unattributed_gain_w": round(median_gain, 2) if median_gain is not None else None,
@@ -196,10 +245,12 @@ def build_stage6_gain_model(
         "rooms_with_sufficient_evidence": supported,
         "rooms": results,
         "solar_internal_gains_separately_identified": False,
+        "slab_transfer_identified": slab_transfer_identified,
+        "capacity_validation_required": True,
         "solver_input_enabled": False,
         "room_learning_adjustment_enabled": False,
         "limitations": [
-            "Requires a provisional absolute room capacity and explicit outdoor-envelope conductance.",
+            "Requires a persistence-validated absolute room capacity, explicit outdoor-envelope conductance and independently identified Stage 5 slab transfer.",
             "Residual includes solar and internal gains plus UFH slab release, inter-room transfer, unmodelled paths and sensor/model error.",
             "Solar irradiance is retained as a covariate only; global irradiance is not converted to façade irradiance.",
             "CO2 and humidity remain indirect occupancy evidence, not heat measurements.",

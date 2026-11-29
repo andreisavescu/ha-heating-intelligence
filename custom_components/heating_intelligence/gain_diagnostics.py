@@ -53,9 +53,26 @@ def build_gain_diagnostics(
     )
 
     parsed_samples = []
+    solar_unit_counts: dict[str, int] = {}
+    solar_fresh_samples = solar_stale_samples = solar_missing_unit_samples = solar_unsupported_unit_samples = 0
     for sample in samples:
         channels = sample.get("channels") or {}
         parsed_samples.append((sample, channels))
+        raw_solar = _number(channels.get("solar_radiation"))
+        if raw_solar is None:
+            continue
+        unit = str(channels.get("solar_radiation_unit") or "").strip()
+        solar_unit_counts[unit or "(missing)"] = solar_unit_counts.get(unit or "(missing)", 0) + 1
+        age = _number(channels.get("solar_radiation_age_minutes"))
+        normalized = unit.lower().replace("²", "2").replace("^", "").replace(" ", "")
+        if age is not None and age > 90:
+            solar_stale_samples += 1
+        elif not normalized:
+            solar_missing_unit_samples += 1
+        elif normalized not in {"w/m2", "watt/m2", "watts/m2", "kw/m2", "kilowatt/m2", "mw/m2"}:
+            solar_unsupported_unit_samples += 1
+        else:
+            solar_fresh_samples += 1
 
     room_results: dict[str, dict[str, Any]] = {}
     for room in rooms:
@@ -144,6 +161,12 @@ def build_gain_diagnostics(
             "shading": profile.get("shading"),
             "solar_radiation_samples": solar_sample_count,
             "solar_radiation_units_observed": sorted(solar_units),
+            "solar_radiation_unit_sample_counts": solar_unit_counts,
+            "solar_radiation_fresh_supported_samples": solar_fresh_samples,
+            "solar_radiation_stale_samples": solar_stale_samples,
+            "solar_radiation_missing_unit_samples": solar_missing_unit_samples,
+            "solar_radiation_unsupported_unit_samples": solar_unsupported_unit_samples,
+            "solar_radiation_unit_policy": "only explicitly labelled W/m2, kW/m2 or mW/m2 samples are normalized; missing and unsupported units are withheld",
             "solar_gain_w": None,
             "note": (
                 "Global irradiance is not treated as façade irradiance. "

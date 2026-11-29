@@ -134,3 +134,27 @@ def test_stage5_creates_independent_room_level_slab_nodes_and_keeps_finish_stora
     assert result["floors"]["upstairs"]["slab_node"] == "room_level_nodes_aggregated_for_floor_reporting"
     assert result["floors"]["upstairs"]["finish_capacity_wh_per_k"] > 0
     assert result["rooms"]["bedroom"]["slab_temperature_c"] is None
+
+
+
+def test_stage5_exposes_measured_system_water_input_without_inventing_room_transfer():
+    result = MODULE.build_stage5_ufh_slab_model(
+        [{"id": "living", "floor": "ground_floor", "area_m2": 30.0}],
+        [],
+        {},
+        {},
+        35.0,
+        {
+            "status": "system_water_side_output_available",
+            "valid_samples": 24,
+            "median_thermal_output_w": 1250.0,
+            "integrated_water_side_energy_kwh": 3.2,
+            "flow_units_observed": ["l/min"],
+        },
+    )
+    assert result["measured_water_side_input"]["available"] is True
+    assert result["measured_water_side_input"]["median_thermal_output_w"] == 1250.0
+    assert result["transfer_identification_status"] == "measured_water_side_input_available_room_transfer_still_withheld"
+    assert result["rooms"]["living"]["slab_to_room_conductance_w_per_k"] is None
+    assert result["rooms"]["living"]["screed"]["capacity_wh_per_k"] is not None
+    assert result["rooms"]["living"]["floor_finish"]["capacity_wh_per_k"] is None

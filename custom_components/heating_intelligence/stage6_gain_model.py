@@ -125,8 +125,9 @@ def build_stage6_gain_model(
                     intermediate = [row for _ts, row in parsed if stamp0 < _ts <= stamp1]
                     event_pairs.append((stamp0, first, stamp1, second, intermediate, elapsed))
                 anchor_index = end_index
-            split_at = int(len(event_pairs) * 0.7)
-            for t0, first, t1, second, intermediate, minutes in event_pairs[split_at:]:
+            # Stage 6 is a gated residual diagnostic, not a fitted predictor;
+            # use all eligible native-event intervals once upstream gates pass.
+            for t0, first, t1, second, intermediate, minutes in event_pairs:
                 left = ((first.get("rooms") or {}).get(room_id) or {})
                 right = ((second.get("rooms") or {}).get(room_id) or {})
                 temp0 = _number(left.get("temperature"))
@@ -141,7 +142,8 @@ def build_stage6_gain_model(
                 if any(age is not None and age > max_age_minutes for age in (temp_age0, temp_age1, outdoor_age0, outdoor_age1)):
                     excluded["stale_temperature_or_boundary"] += 1
                     continue
-                if (_switch(right.get("demand")) is not False
+                if (_switch(left.get("demand")) is not False
+                    or _switch(right.get("demand")) is not False
                     or any(_switch(((row.get("rooms") or {}).get(room_id) or {}).get("demand")) is not False for row in intermediate)):
                     excluded["demand_not_confirmed_off"] += 1
                     continue

@@ -40,8 +40,10 @@ def test_stage6_estimates_net_residual_but_never_splits_or_feeds_gains():
         samples,
         [{"id": "living", "window_entity": "binary_sensor.living_window",
           "envelope_conductance_w_per_k": 10.0}],
-        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0}}},
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0,
+                               "capacity_validation_status": "chronological_holdout_beats_persistence"}}},
         minimum_intervals=2,
+        stage5_model={"transfer_identification_status": "identified"},
     )
     room = result["rooms"]["living"]
     assert room["eligible_intervals"] == 2
@@ -55,19 +57,22 @@ def test_stage6_estimates_net_residual_but_never_splits_or_feeds_gains():
 def test_stage6_excludes_heating_demand_and_open_windows():
     samples = [
         _sample("2026-01-01T00:00:00+00:00", 20.0),
-        _sample("2026-01-01T00:30:00+00:00", 20.5, demand=True),
-        _sample("2026-01-01T01:00:00+00:00", 21.0, window=True),
+        _sample("2026-01-01T00:30:00+00:00", 20.2, demand=True),
+        _sample("2026-01-01T01:00:00+00:00", 20.4),
+        _sample("2026-01-01T01:30:00+00:00", 20.6, window=True),
     ]
     result = MODULE.build_stage6_gain_model(
         samples,
         [{"id": "living", "window_entity": "binary_sensor.living_window",
           "envelope_conductance_w_per_k": 10.0}],
-        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0}}},
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0,
+                               "capacity_validation_status": "chronological_holdout_beats_persistence"}}},
         minimum_intervals=1,
+        stage5_model={"transfer_identification_status": "identified"},
     )
     room = result["rooms"]["living"]
     assert room["eligible_intervals"] == 0
-    assert room["excluded_intervals"]["demand_not_confirmed_off"] == 1
+    assert room["excluded_intervals"]["demand_not_confirmed_off"] == 2
     assert room["excluded_intervals"]["window_not_confirmed_closed"] == 1
 
 
@@ -81,8 +86,10 @@ def test_stage6_requires_known_ac_when_ac_sensor_is_configured():
     result = MODULE.build_stage6_gain_model(
         samples,
         [{"id": "living", "envelope_conductance_w_per_k": 10.0}],
-        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0}}},
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0,
+                               "capacity_validation_status": "chronological_holdout_beats_persistence"}}},
         minimum_intervals=1,
+        stage5_model={"transfer_identification_status": "identified"},
         require_ac_power=True,
     )
     assert result["rooms"]["living"]["eligible_intervals"] == 0
@@ -98,7 +105,7 @@ def test_stage6_withholds_when_absolute_room_parameters_are_missing():
         [{"id": "living", "envelope_conductance_w_per_k": 10.0}],
         {"rooms": {}},
     )
-    assert result["rooms"]["living"]["status"] == "insufficient_gated_coasting_intervals"
+    assert result["rooms"]["living"]["status"] == "withheld_until_capacity_and_slab_transfer_are_validated"
     assert result["rooms"]["living"]["excluded_intervals"]["missing_absolute_parameters"] == 1
 
 
@@ -114,10 +121,31 @@ def test_stage6_normalizes_both_solar_endpoints_and_reports_coverage():
         samples,
         [{"id": "living", "window_entity": "binary_sensor.living_window",
           "envelope_conductance_w_per_k": 10.0}],
-        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0}}},
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0,
+                               "capacity_validation_status": "chronological_holdout_beats_persistence"}}},
         minimum_intervals=1,
+        stage5_model={"transfer_identification_status": "identified"},
     )
     room = result["rooms"]["living"]
     assert room["solar_irradiance_coverage_intervals"] == 1
     assert room["median_solar_irradiance_w_m2"] == 150.0
     assert room["solar_irradiance_coverage_percent"] == 100.0
+
+
+
+def test_stage6_withholds_residuals_until_capacity_and_slab_transfer_are_validated():
+    result = MODULE.build_stage6_gain_model(
+        [
+            _sample("2026-01-01T00:00:00+00:00", 20.0),
+            _sample("2026-01-01T00:30:00+00:00", 20.2),
+        ],
+        [{"id": "living", "envelope_conductance_w_per_k": 10.0}],
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 100.0,
+                              "capacity_validation_status": "provisional_not_validated"}}},
+        minimum_intervals=1,
+    )
+    room = result["rooms"]["living"]
+    assert room["status"] == "withheld_until_capacity_and_slab_transfer_are_validated"
+    assert room["eligible_intervals"] == 0
+    assert room["excluded_intervals"]["capacity_not_validated"] == 1
+    assert room["excluded_intervals"]["slab_transfer_not_identified"] == 1

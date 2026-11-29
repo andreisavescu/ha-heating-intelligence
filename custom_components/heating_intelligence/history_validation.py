@@ -1650,12 +1650,12 @@ def build_solar_room_response_analysis(
         solar = _finite_number_or_none(first_channels.get("solar_radiation"))
         solar_age = _finite_number_or_none(first_channels.get("solar_radiation_age_minutes"))
         solar_unit = str(first_channels.get("solar_radiation_unit") or "").strip().lower().replace(" ", "")
-        solar_scales = {"w/m2": 1.0, "w/m²": 1.0, "kw/m2": 1000.0, "kw/m²": 1000.0}
+        solar_w_m2, solar_unit_status = _normalize_solar_irradiance_w_m2(
+            solar, first_channels.get("solar_radiation_unit")
+        )
         if solar is None or solar < 0 or (solar_age is not None and solar_age > max_age_minutes):
             solar_w_m2 = None
-        elif solar_unit in solar_scales:
-            solar_w_m2 = solar * solar_scales[solar_unit]
-        else:
+        elif solar_unit_status != "supported":
             solar_w_m2 = None
         response_channels = second.get("channels") or {}
         outdoor = _finite_number_or_none(response_channels.get("outdoor_temperature"))

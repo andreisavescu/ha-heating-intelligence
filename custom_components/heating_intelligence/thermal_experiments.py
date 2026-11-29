@@ -626,6 +626,7 @@ def _build_event_driven_coupled_validation(
 def build_coupled_network_validation(samples, rooms, absolute_parameters, multizone_model,
                                      maximum_interval_minutes=120.0, stage5_model=None,
                                      water_side_output=None, minimum_holdout_intervals=8):
+    """Validate coupled room-air dynamics on native Recorder events or legacy aligned rows."""
     event_mode = any(
         "temperature_is_event" in (((sample.get("rooms") or {}).get(str(room.get("id", "unknown"))) or {}))
         for sample in (samples or []) for room in rooms
@@ -636,12 +637,6 @@ def build_coupled_network_validation(samples, rooms, absolute_parameters, multiz
             samples, rooms, parameters, multizone_model, maximum_interval_minutes,
             stage5_model, water_side_output, minimum_holdout_intervals,
         )
-    """Chronologically validate all observable rooms in one coupled RC step.
-
-    Each interval starts from the measured room state at t0 and predicts t1.
-    Only measured room temperatures are scored; missing sensors are reported
-    as unobserved, never filled with scenario constants.
-    """
     from datetime import datetime
     from .multizone_thermal_model import simulate_thermal_step
 

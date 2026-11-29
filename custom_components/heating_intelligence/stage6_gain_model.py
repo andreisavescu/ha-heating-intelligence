@@ -46,7 +46,7 @@ def build_stage6_gain_model(
     rooms: list[dict[str, Any]],
     absolute_parameters: dict[str, Any] | None,
     minimum_intervals: int = 12,
-    maximum_interval_minutes: float = 45.0,
+    maximum_interval_minutes: float = 120.0,
     require_ac_power: bool = False,
     stage5_model: dict[str, Any] | None = None,
     max_age_minutes: float = 90.0,
@@ -181,12 +181,13 @@ def build_stage6_gain_model(
                 channels1 = second.get("channels") or {}
                 solar_values = []
                 solar_diagnostics = {"valid_endpoint_count": 0, "missing_or_stale_endpoint_count": 0, "unsupported_unit_endpoint_count": 0}
-                solar_scales = {"w/m2": 1.0, "w/m²": 1.0, "kw/m2": 1000.0, "kw/m²": 1000.0}
+                solar_scales = {"w/m2": 1.0, "w/m²": 1.0, "kw/m2": 1000.0, "kw/m²": 1000.0, "mw/m2": 0.001, "mw/m²": 0.001}
                 for solar_channels in (channels0, channels1):
                     raw_solar = _number(solar_channels.get("solar_radiation"))
                     solar_age = _number(solar_channels.get("solar_radiation_age_minutes"))
                     solar_unit = str(solar_channels.get("solar_radiation_unit") or "").strip().lower().replace(" ", "")
-                    if raw_solar is None or raw_solar < 0 or (solar_age is not None and solar_age > maximum_interval_minutes):
+                    solar_unit = solar_unit.replace("^", "").replace("²", "2")
+                    if raw_solar is None or raw_solar < 0 or (solar_age is not None and solar_age > max_age_minutes):
                         solar_diagnostics["missing_or_stale_endpoint_count"] += 1
                         continue
                     if solar_unit not in solar_scales:

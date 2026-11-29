@@ -48,6 +48,8 @@ def _scaled_channel(row: dict, key: str, scales: dict[str, float]) -> float | No
     if value is None or not _fresh(row, key, 45.0):
         return None
     unit = str(channels.get(key + "_unit") or "").strip()
+    if not unit and key == "solar_radiation":
+        return None
     if unit and unit not in scales:
         return None
     return value * scales.get(unit, 1.0)
@@ -222,7 +224,7 @@ def build_multizone_historical_replay(
             continue
 
         elapsed_minutes = (stamp - previous_stamp).total_seconds() / 60
-        if abs(elapsed_minutes - interval_minutes) > 1:
+        if elapsed_minutes < 5 or elapsed_minutes > 120:
             exclusions["invalid_interval"] += 1
             predicted_state = {room_id: observed[room_id] for room_id in room_ids}
             previous_observed = dict(observed)

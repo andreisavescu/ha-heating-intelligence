@@ -405,6 +405,14 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "room_temperature_event_counts": identification_dataset.get(
                     "room_temperature_event_counts", {}
                 ),
+                "room_temperature_synchronized_sample_counts": identification_dataset.get(
+                    "room_temperature_synchronized_sample_counts", {}
+                ),
+                "room_core_eligible_sample_counts": identification_dataset.get(
+                    "room_core_eligible_sample_counts", {}
+                ),
+                "core_eligible_sample_count": identification_dataset.get("core_eligible_sample_count", 0),
+                "complete_room_state_sample_count": identification_dataset.get("complete_room_state_sample_count", 0),
             }
             summary["multizone_response_identification"] = response_identification
             envelope_inventory = build_envelope_conductance(self.entry.options)
@@ -424,7 +432,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
             )
             summary["multi_zone_historical_replay"] = build_multizone_historical_replay(
-                self._calibration_dataset_samples,
+                identification_samples,
                 recorder_rooms,
                 summary["multizone_response_identification"],
                 interval_minutes=30,
@@ -578,7 +586,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             stage5_model=snapshot.get("stage5_ufh_slab_model"),
             water_side_output=validation.get("water_side_thermal_output"),
         )
-        if coupled_validation.get("rooms_scored", 0) > 0:
+        if self._identification_dataset_samples:
+            # The native-event result is authoritative even when it withholds
+            # scores; never fall back to fixed-cadence validation for the RC model.
             physical_validation = coupled_validation
             snapshot["physical_model_validation"] = physical_validation
         coupled_forecast = build_coupled_network_forecast(

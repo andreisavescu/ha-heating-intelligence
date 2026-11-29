@@ -404,7 +404,18 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
 
 
 def build_coupled_network_validation(samples, rooms, absolute_parameters, multizone_model,
-                                     maximum_interval_minutes=120.0):
+                                     maximum_interval_minutes=120.0, stage5_model=None,
+                                     water_side_output=None, minimum_holdout_intervals=8):
+    event_mode = any(
+        "temperature_is_event" in (((sample.get("rooms") or {}).get(str(room.get("id", "unknown"))) or {}))
+        for sample in (samples or []) for room in rooms
+    )
+    if event_mode:
+        parameters = _parameters(rooms, absolute_parameters)
+        return _build_event_driven_coupled_validation(
+            samples, rooms, parameters, multizone_model, maximum_interval_minutes,
+            stage5_model, water_side_output, minimum_holdout_intervals,
+        )
     """Chronologically validate all observable rooms in one coupled RC step.
 
     Each interval starts from the measured room state at t0 and predicts t1.

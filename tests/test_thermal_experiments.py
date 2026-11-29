@@ -222,7 +222,11 @@ def test_simulation_audit_keeps_evaluation_forecast_parameters_and_validation_se
             "bedroom": {"status": "coupled_forecast_available_experimental",
                         "initial_temperature_source": "live_room_sensor",
                         "forecast": [{"hours": 1, "temperature_c": 20.9}]}}},
-        {"status": "event_dataset_available", "event_sample_count": 20},
+        {"status": "event_dataset_available", "event_sample_count": 20,
+         "room_temperature_event_counts": {"bedroom": 18},
+         "room_temperature_synchronized_sample_counts": {"bedroom": 15},
+         "room_core_eligible_sample_counts": {"bedroom": 12},
+         "core_eligible_sample_count": 12, "complete_room_state_sample_count": 4},
         {"rooms": {"bedroom": {"status": "identified"}}},
     )
     room = audit["rooms"]["bedroom"]
@@ -230,6 +234,16 @@ def test_simulation_audit_keeps_evaluation_forecast_parameters_and_validation_se
     assert room["experimental_forecast_status"] == "available"
     assert room["parameter_state"] == "provisional"
     assert room["physical_model_validation_status"] == "not_validated"
+    assert room["envelope_conductance_configured"] is True
+    assert room["effective_capacity_source"] is None
+    assert room["envelope_anchor_source"] is None
+    assert room["native_temperature_event_count"] == 18
+    assert room["synchronized_temperature_sample_count"] == 15
+    assert room["core_eligible_sample_count"] == 12
+    assert audit["core_eligible_samples"] == 12
+    assert audit["complete_room_state_samples"] == 4
+    assert audit["room_temperature_synchronized_sample_counts"] == {"bedroom": 15}
+    assert audit["room_core_eligible_sample_counts"] == {"bedroom": 12}
     assert room["live_simulation_execution_status"] == "executed"
     assert audit["rooms_simulated"] == 1
     assert audit["rooms_validated"] == 0

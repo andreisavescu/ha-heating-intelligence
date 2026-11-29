@@ -339,3 +339,41 @@ def test_coupled_event_validation_does_not_promote_without_independent_heat_deli
     assert result["independent_heat_delivery_check"]["passed"] is False
     assert result["physical_model_validated"] is False
     assert result["rooms"]["living"]["physical_model_validation_status"] == "experimental_only"
+
+
+
+def test_event_coupled_validation_rejects_unknown_solar_units_when_configured():
+    from datetime import datetime, timedelta, timezone
+
+    start = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
+    samples = []
+    for index in range(24):
+        samples.append({
+            "timestamp": (start + timedelta(minutes=30 * index)).isoformat(),
+            "channels": {
+                "outdoor_temperature": 5.0,
+                "outdoor_temperature_age_minutes": 0,
+                "solar_radiation": 0.2,
+                "solar_radiation_unit": "lx",
+                "solar_radiation_age_minutes": 0,
+            },
+            "rooms": {"living": {
+                "temperature": 21.0 - 0.01 * index,
+                "temperature_age_minutes": 0,
+                "temperature_is_event": True,
+                "demand": "off",
+                "window": "off",
+            }},
+        })
+    result = MODULE.build_coupled_network_validation(
+        samples,
+        [{"id": "living", "envelope_conductance_w_per_k": 5.0,
+          "demand_entity": "binary_sensor.demand"}],
+        {"rooms": {"living": {"effective_room_capacity_wh_per_k": 1000.0}}},
+        {"configured_connections": [
+            {"from": "room:living", "to": "boundary:outdoors", "conductance_w_per_k": 5.0},
+        ]},
+        require_solar_radiation=True,
+    )
+    assert result["rooms_scored"] == 0
+    assert result["rooms"]["living"]["rejected_intervals"]["solar_missing_stale_unsupported_or_high"] > 0

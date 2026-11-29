@@ -94,13 +94,12 @@ def build_stage6_gain_model(
             fit.get("capacity_validation_status") == "chronological_holdout_beats_persistence"
             or (fit.get("gates") or {}).get("capacity_validation_passed") is True
         )
-        if not slab_transfer_identified:
-            excluded["slab_transfer_not_identified"] = max(0, len(parsed) - 1)
-        if not capacity_validated:
-            excluded["capacity_not_validated"] = max(0, len(parsed) - 1)
+        # Residual diagnostics are useful before promotion gates pass. They
+        # require a provisional C estimate and explicit outdoor UA anchor, but
+        # do not require persistence validation or identified slab transfer.
         if capacity is None or capacity <= 0 or envelope is None or envelope <= 0:
             excluded["missing_absolute_parameters"] = max(0, len(parsed) - 1)
-        elif slab_transfer_identified and capacity_validated:
+        else:
             event_mode = any(
                 "temperature_is_event" in (((sample.get("rooms") or {}).get(room_id) or {}))
                 for _stamp, sample in parsed
@@ -243,6 +242,7 @@ def build_stage6_gain_model(
                 solar = sum(solar_values) / len(solar_values) if solar_values else None
                 eligible.append({
                     "timestamp": t0.isoformat(),
+                    "net_unattributed_residual_w": round(residual_w, 2),
                     "net_unattributed_gain_w": round(residual_w, 2),
                     "solar_irradiance_w_m2": solar,
                     "solar_valid_endpoint_count": solar_diagnostics["valid_endpoint_count"],
@@ -252,17 +252,37 @@ def build_stage6_gain_model(
                     "outdoor_temperature_c": round(mean_outside, 3),
                     "interval_minutes": round(minutes, 2),
                 })
-        values = [item["net_unattributed_gain_w"] for item in eligible]
+        values = [item["net_unattributed_residual_w"] for item in eligible]
         solar_pairs = [item for item in eligible if item["solar_irradiance_w_m2"] is not None]
         solar_missing_endpoints = sum(item["solar_missing_or_stale_endpoint_count"] for item in eligible)
         solar_unsupported_endpoints = sum(item["solar_unsupported_unit_endpoint_count"] for item in eligible)
         solar_zero_intervals = sum(item["solar_irradiance_w_m2"] == 0 for item in solar_pairs)
         median_solar = median(item["solar_irradiance_w_m2"] for item in solar_pairs) if solar_pairs else None
         median_gain = median(values) if values else None
+        diagnostic_available = len(values) >= minimum_intervals
+        promotion_ready = slab_transfer_identified and capacity_validated
         results[room_id] = {
-            "status": "residual_gain_evidence_available" if len(values) >= minimum_intervals else "withheld_until_capacity_and_slab_transfer_are_validated" if not (slab_transfer_identified and capacity_validated) else "insufficient_gated_coasting_intervals",
+            "status": (
+                "validated_residual_evidence_available"
+                if diagnostic_available and promotion_ready else
+                "provisional_residual_evidence_available"
+                if diagnostic_available else
+                "withheld_missing_provisional_capacity_or_envelope_anchor"
+                if capacity is None or capacity <= 0 or envelope is None or envelope <= 0 else
+                "insufficient_gated_coasting_intervals"
+            ),
+            "residual_confidence": "validated" if promotion_ready else "provisional",
+            "capacity_validation_status": fit.get("capacity_validation_status", "not_validated"),
+            "capacity_validation_passed": capacity_validated,
+            "slab_transfer_identified": slab_transfer_identified,
+            "evidence_basis": (
+                "persistence_validated_capacity_and_identified_stage5_transfer"
+                if promotion_ready else
+                "provisional_anchored_capacity_and_configured_outdoor_envelope;_stage5_transfer_not_independently_identified"
+            ),
             "eligible_intervals": len(values),
             "minimum_intervals_required": minimum_intervals,
+            "median_net_unattributed_residual_w": round(median_gain, 2) if median_gain is not None else None,
             "median_net_unattributed_gain_w": round(median_gain, 2) if median_gain is not None else None,
             "p10_net_unattributed_gain_w": round(sorted(values)[max(0, int((len(values)-1)*0.1))], 2) if values else None,
             "p90_net_unattributed_gain_w": round(sorted(values)[min(len(values)-1, int((len(values)-1)*0.9))], 2) if values else None,
@@ -277,6 +297,8 @@ def build_stage6_gain_model(
             "solar_gain_w": None,
             "internal_gain_w": None,
             "solver_gain_input_w": None,
+            "solver_input_enabled": False,
+            "room_learning_adjustment_enabled": False,
             "interpretation": (
                 "Net residual heat input after the configured outdoor-envelope term. "
                 "Solar gain, internal gain, UFH slab release, inter-room transfer and model error "
@@ -284,20 +306,29 @@ def build_stage6_gain_model(
             ),
         }
     supported = [key for key, value in results.items() if value["eligible_intervals"] >= minimum_intervals]
+    validated = [key for key in supported if results[key]["residual_confidence"] == "validated"]
     return {
-        "status": "stage6_residual_gain_evidence_available" if supported else "stage6_collecting_gated_coasting_data",
+        "status": (
+            "stage6_validated_residual_evidence_available" if validated else
+            "stage6_provisional_residual_evidence_available" if supported else
+            "stage6_collecting_gated_coasting_data"
+        ),
         "stage": 6,
         "method": "room_air_energy_balance_residual_during_demand_off_window_closed_coasting",
         "rooms_with_sufficient_evidence": supported,
+        "rooms_with_validated_evidence": validated,
         "rooms": results,
         "solar_internal_gains_separately_identified": False,
         "slab_transfer_identified": slab_transfer_identified,
-        "capacity_validation_required": True,
+        "capacity_validation_required_for_diagnostic": False,
+        "capacity_validation_required_for_solver_promotion": True,
+        "independent_slab_transfer_required_for_diagnostic": False,
+        "independent_slab_transfer_required_for_solver_promotion": True,
         "solver_input_enabled": False,
         "room_learning_adjustment_enabled": False,
         "limitations": [
-            "Requires a persistence-validated absolute room capacity, explicit outdoor-envelope conductance and independently identified Stage 5 slab transfer.",
-            "Residual includes solar and internal gains plus UFH slab release, inter-room transfer, unmodelled paths and sensor/model error.",
+            "Diagnostic residuals require a provisional anchored room capacity and explicit outdoor-envelope conductance; persistence validation and independent Stage 5 transfer identification remain promotion gates.",
+            "Net residual includes solar and internal gains plus UFH slab release, inter-room transfer, unmodelled paths and sensor/model error; it is not a measured heat input or separately identified gain.",
             "Solar irradiance is retained as a covariate only; global irradiance is not converted to façade irradiance.",
             "CO2 and humidity remain indirect occupancy evidence, not heat measurements.",
             "No gain watts are fed back into parameter learning or the live solver.",

@@ -48,6 +48,10 @@ def test_stage5_builds_separate_floor_screed_nodes_and_estimates_manifold_return
     assert upstairs["allocated_useful_heat_power_w"] == 2400.0
     assert ground["estimated_return_temperature_c"] < 40.0
     assert upstairs["estimated_return_temperature_c"] < 40.0
+    assert ground["estimated_return_temperature_source"] == "calibrated_modulation_room_allocation_and_active_configured_flow"
+    assert ground["estimated_return_temperature_is_independent_measurement"] is False
+    assert ground["derived_water_side_heat_output_w"] == 3600.0
+    assert result["estimated_water_side_output"]["independent_measurement"] is False
     assert ground["slab_temperature_c"] is None
     assert ground["slab_to_room_conductance_w_per_k"] is None
 

@@ -244,6 +244,16 @@ def build_stage5_ufh_slab_model(
             "allocated_useful_heat_power_w": round(floor_power_w, 1) if floor_power_w else None,
             "estimated_supply_return_delta_t_c": round(delta_t, 3) if delta_t is not None else None,
             "estimated_return_temperature_c": round(return_temperature, 2) if return_temperature is not None else None,
+            "estimated_return_temperature_source": (
+                "calibrated_modulation_room_allocation_and_active_configured_flow"
+                if return_temperature is not None else None
+            ),
+            "estimated_return_temperature_is_independent_measurement": False,
+            "derived_water_side_heat_output_w": round(floor_power_w, 1) if return_temperature is not None else None,
+            "derived_water_side_heat_output_source": (
+                "same_modulation_power_used_to_derive_return_temperature"
+                if return_temperature is not None else None
+            ),
             "allocated_room_power_w": room_power,
             "circuits": floor_circuits,
         }
@@ -282,6 +292,31 @@ def build_stage5_ufh_slab_model(
         "floors": floor_results,
         "boiler_modulation_calibrated_output_kw": calibrated_output_kw,
         "supply_temperature_c": supply_temperature_c,
+        "estimated_water_side_output": {
+            "status": (
+                "derived_from_modulation_and_active_configured_flow"
+                if any(floor.get("estimated_return_temperature_c") is not None for floor in floor_results.values())
+                else "unavailable_no_active_flow_and_allocated_modulation_output"
+            ),
+            "floors": {
+                floor_id: {
+                    "active_flow_l_min": floor.get("active_total_flow_l_min"),
+                    "supply_temperature_c": supply_temperature_c,
+                    "estimated_return_temperature_c": floor.get("estimated_return_temperature_c"),
+                    "estimated_delta_t_k": floor.get("estimated_supply_return_delta_t_c"),
+                    "derived_heat_output_w": floor.get("derived_water_side_heat_output_w"),
+                    "source": floor.get("derived_water_side_heat_output_source"),
+                    "independent_measurement": False,
+                }
+                for floor_id, floor in floor_results.items()
+            },
+            "independent_measurement": False,
+            "interpretation": (
+                "Derived consistency view only: return temperature is calculated from modulation "
+                "allocation and active configured flow, so recomputing water-side output from it "
+                "is circular and is not independent heat-delivery validation."
+            ),
+        },
         "measured_water_side_input": measured_water_side_input,
         "transfer_identification_status": transfer_identification_status,
         "transfer_identification_note": (
@@ -312,7 +347,8 @@ def build_stage5_ufh_slab_model(
         "limitations": [
             "Floor-level capacities are sums of room capacities for reporting; no shared floor slab state is created.",
             "Finish properties are editable material priors, not measured values; finish storage remains separate from screed storage.",
-            "Configured manual flow is an allocation weight while pumps are stopped; only confirmed active flow contributes to return-temperature estimates.",
+            "Configured manual flow is an allocation weight while pumps are stopped; only confirmed active configured flow contributes to return-temperature estimates.",
+            "Estimated return temperature and corresponding derived water-side output use the same modulation allocation and active configured flow; they are not independent measurements or validation.",
             "Boiler modulation output is an inferred useful-output estimate; transient boiler and pipe losses may bias return temperature.",
             "No individual circuit return temperatures are claimed because circuit-level heat absorption is not independently known.",
             "The 12 mm pipe internal diameter is an explicit volume/delay assumption, not a measured pipe dimension.",

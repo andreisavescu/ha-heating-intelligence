@@ -107,7 +107,7 @@ def test_stage6_withholds_when_absolute_room_parameters_are_missing():
         [{"id": "living", "envelope_conductance_w_per_k": 10.0}],
         {"rooms": {}},
     )
-    assert result["rooms"]["living"]["status"] == "withheld_until_capacity_and_slab_transfer_are_validated"
+    assert result["rooms"]["living"]["status"] == "withheld_missing_provisional_capacity_or_envelope_anchor"
     assert result["rooms"]["living"]["excluded_intervals"]["missing_absolute_parameters"] == 1
 
 
@@ -135,7 +135,7 @@ def test_stage6_normalizes_both_solar_endpoints_and_reports_coverage():
 
 
 
-def test_stage6_withholds_residuals_until_capacity_and_slab_transfer_are_validated():
+def test_stage6_reports_provisional_residuals_without_capacity_or_slab_promotion():
     result = MODULE.build_stage6_gain_model(
         [
             _sample("2026-01-01T00:00:00+00:00", 20.0),
@@ -147,7 +147,11 @@ def test_stage6_withholds_residuals_until_capacity_and_slab_transfer_are_validat
         minimum_intervals=1,
     )
     room = result["rooms"]["living"]
-    assert room["status"] == "withheld_until_capacity_and_slab_transfer_are_validated"
-    assert room["eligible_intervals"] == 0
-    assert room["excluded_intervals"]["capacity_not_validated"] == 1
-    assert room["excluded_intervals"]["slab_transfer_not_identified"] == 1
+    assert room["status"] == "provisional_residual_evidence_available"
+    assert room["residual_confidence"] == "provisional"
+    assert room["eligible_intervals"] == 1
+    assert room["median_net_unattributed_residual_w"] is not None
+    assert room["solver_input_enabled"] is False
+    assert result["solver_input_enabled"] is False
+    assert result["capacity_validation_required_for_diagnostic"] is False
+    assert result["capacity_validation_required_for_solver_promotion"] is True

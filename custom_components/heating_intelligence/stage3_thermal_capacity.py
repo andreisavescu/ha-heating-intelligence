@@ -138,6 +138,17 @@ def build_stage3_thermal_capacity(
         results[rid] = {
             "name": room.get("name", rid),
             "effective_room_capacity": anchored,
+            "response_evidence": {
+                "status": anchored.get("status", "absolute_parameters_withheld"),
+                "training_intervals": anchored.get("training_intervals", 0),
+                "holdout_intervals": anchored.get("holdout_intervals", 0),
+                "capacity_validation_status": anchored.get("capacity_validation_status", "not_validated"),
+                "capacity_estimate_available": anchored.get("effective_room_capacity_wh_per_k") is not None,
+                "capacity_range_wh_per_k": anchored.get("effective_room_capacity_range_wh_per_k"),
+                "envelope_anchor_w_per_k": anchored.get("envelope_anchor_w_per_k"),
+                "envelope_anchor_source": anchored.get("envelope_anchor_source"),
+                "gates": anchored.get("gates", {}),
+            },
             "ufh_screed": {
                 "status": "geometric_material_prior" if slab_capacity is not None else "withheld_missing_room_area",
                 "floor_area_m2": area,
@@ -184,6 +195,15 @@ def build_stage3_thermal_capacity(
         "stage": 3,
         "method": "effective_room_capacity_from_outdoor_UA_anchor_and_identified_envelope_G_over_C_rate; separate geometric UFH screed prior",
         "rooms_with_provisional_effective_capacity": absolute.get("rooms_with_provisional_absolute_parameters", 0),
+        "rooms_with_capacity_estimate": sum(
+            1 for value in results.values()
+            if value.get("response_evidence", {}).get("capacity_estimate_available")
+        ),
+        "rooms_with_validated_capacity": sum(
+            1 for value in results.values()
+            if value.get("response_evidence", {}).get("capacity_validation_status")
+            == "chronological_holdout_beats_persistence"
+        ),
         "configured_rooms": len(rooms),
         "rooms": results,
         "solver_parameter_promotion": "withheld_pending_independent_physical_validation",

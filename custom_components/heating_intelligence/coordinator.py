@@ -363,7 +363,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             # Recorder events. The legacy cadence dataset remains for descriptive
             # diagnostics only; it is not the physical-model source of truth.
             summary["water_side_thermal_output"] = build_water_side_thermal_output(
-                identification_samples, max_age_minutes=90, max_gap_minutes=90,
+                identification_samples, max_age_minutes=45, max_gap_minutes=90,
             )
             summary["solar_internal_gain_diagnostics"] = build_gain_diagnostics(
                 identification_samples, recorder_rooms,

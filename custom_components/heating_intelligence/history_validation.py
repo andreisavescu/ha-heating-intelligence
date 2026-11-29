@@ -1874,7 +1874,7 @@ def build_solar_room_response_analysis(
 def build_water_side_thermal_output(
     samples: list[dict[str, Any]],
     interval_minutes: int = 30,
-    max_age_minutes: int = 90,
+    max_age_minutes: int = 45,
     water_density_kg_m3: float = 997.0,
     specific_heat_j_kg_k: float = 4186.0,
     max_gap_minutes: float = 90.0,

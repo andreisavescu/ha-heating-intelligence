@@ -157,4 +157,4 @@ def test_stage5_exposes_measured_system_water_input_without_inventing_room_trans
     assert result["transfer_identification_status"] == "measured_water_side_input_available_room_transfer_still_withheld"
     assert result["rooms"]["living"]["slab_to_room_conductance_w_per_k"] is None
     assert result["rooms"]["living"]["screed"]["capacity_wh_per_k"] is not None
-    assert result["rooms"]["living"]["floor_finish"]["capacity_wh_per_k"] is None
+    assert result["rooms"]["living"]["floor_finish"]["capacity_wh_per_k"] == 0.0

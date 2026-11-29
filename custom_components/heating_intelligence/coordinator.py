@@ -33,7 +33,7 @@ from .validated_learning import build_validated_learning_state, validated_learni
 from .thermal_storage import build_thermal_storage_response_analysis
 from .ufh_hydraulics import build_ufh_hydraulic_snapshot
 from .ufh_calibration import build_ufh_topology_audit, build_heat_delivery_calibration
-from .boiler_energy_model import update_boiler_energy_model
+from .boiler_energy_model import daily_room_energy_for_day, update_boiler_energy_model
 from .system_history import record_system_sample
 from .pump_countdown import start_deadline, timer_snapshot
 from .absolute_thermal_identification import identify_absolute_room_parameters
@@ -1368,23 +1368,15 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # Restored history may contain legacy/malformed nested room values.
         # Keep valid numeric allocations, but never let one bad historical value
         # abort the entire coordinator refresh or silently count a mapping as energy.
-        raw_modulation_room_energy = (
-            result["boiler_energy_experiment"]
-            .get("boiler_daily_modulation_room_energy_kwh", {})
-            .get(day_key, {})
-        )
-        modulation_room_energy = {}
-        if isinstance(raw_modulation_room_energy, dict):
-            for room_id, value in raw_modulation_room_energy.items():
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    modulation_room_energy[str(room_id)] = round(float(value), 6)
-                elif value is not None:
-                    _LOGGER.warning(
-                        "Ignoring non-numeric modulation room energy for %s on %s (%s)",
-                        room_id,
-                        day_key,
-                        type(value).__name__,
-                    )
+        modulation_room_energy = {
+            room_id: round(value, 6)
+            for room_id, value in daily_room_energy_for_day(
+                result["boiler_energy_experiment"].get(
+                    "boiler_daily_modulation_room_energy_kwh", {}
+                ),
+                day_key,
+            ).items()
+        }
         modulation_total_energy = float(
             result["boiler_energy_experiment"].get("boiler_daily_modulation_generated_heat_kwh", {}).get(day_key, 0.0)
         )

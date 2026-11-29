@@ -34,6 +34,31 @@ def _modulation_output_kw(modulation_percent: float | None) -> float | None:
     )
 
 
+
+def daily_room_energy_for_day(daily_ledger: Any, day_key: str) -> dict[str, float]:
+    """Return numeric room allocations for one day, tolerating one legacy date wrapper.
+
+    The expected shape is {date: {room_id: kWh}}. Some persisted snapshots
+    have an extra {date: ...} layer; unwrap it only when the key exactly
+    matches the requested day so ordinary room IDs are never reinterpreted.
+    This is a read/normalization helper and does not alter energy generation.
+    """
+    if not isinstance(daily_ledger, dict):
+        return {}
+    room_values = daily_ledger.get(day_key, {})
+    if not isinstance(room_values, dict):
+        return {}
+    nested_day_values = room_values.get(day_key)
+    if isinstance(nested_day_values, dict):
+        room_values = {**{k: v for k, v in room_values.items() if k != day_key}, **nested_day_values}
+    normalized: dict[str, float] = {}
+    for room_id, value in room_values.items():
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            number = float(value)
+            if math.isfinite(number) and number >= 0:
+                normalized[str(room_id)] = number
+    return normalized
+
 def update_boiler_energy_model(
     history: dict[str, Any],
     heating_gas_m3: float | None,

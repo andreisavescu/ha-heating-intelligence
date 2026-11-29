@@ -2,6 +2,9 @@
 
 import json
 
+# Fixed sensor slots allow payloads to grow without silently losing later chunks.
+DIAGNOSTIC_PAYLOAD_PARTS = 16
+
 
 def serialize_payload_chunks(payload, chunk_size: int = 9000) -> tuple[list[str], int]:
     """Serialize a payload as deterministic ASCII JSON and split it into safe chunks."""

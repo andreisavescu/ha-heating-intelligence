@@ -40,6 +40,9 @@ from .absolute_thermal_identification import identify_absolute_room_parameters
 from .stage3_thermal_capacity import build_stage3_thermal_capacity
 from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_water_return_temperature, update_global_return_temperature_estimate
 from .stage6_gain_model import build_stage6_gain_model
+from .ventilation_learning import build_ventilation_learning
+from .learning_events import build_learning_questions
+from .occupancy_gain_learning import build_occupancy_gain_model
 from .thermal_experiments import build_physical_model_validation, build_predictive_forecast, build_what_if_simulator, build_simulation_audit, build_coupled_network_forecast, build_coupled_network_validation, select_predictive_forecast
 from .recorder_diagnostics import (
     RECORDER_HISTORY_ANALYSIS_VERSION,
@@ -110,6 +113,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
         self._store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_pump_history")
+        self._learning_store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_learning_feedback")
+        self.learning_answers: dict = {}
+        self._learning_notification_signature = ""
         self._history: dict = {"pumps": {}, "sync_mismatch_count": 0, "last_sync_result": "unknown"}
         self._calibration_dataset_samples: list[dict] = []
         self._identification_dataset_samples: list[dict] = []
@@ -149,6 +155,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
     async def async_load_history(self) -> None:
         """Restore pump cycle counters and active-cycle timestamps."""
+        learning = await self._learning_store.async_load()
+        if isinstance(learning, dict):
+            self.learning_answers = learning.get("answers", {}) if isinstance(learning.get("answers"), dict) else {}
+            self._learning_notification_signature = str(learning.get("notification_signature") or "")
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self._history.update(stored)
@@ -176,7 +186,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         entity_ids = set()
         option_keys = (
             CONF_OUTDOOR_TEMPERATURE_ENTITY, CONF_SOLAR_RADIATION_ENTITY,
-            CONF_ATTIC_TEMPERATURE_ENTITY, CONF_ATTIC_HUMIDITY_ENTITY,
+            CONF_ATTIC_TEMPERATURE_ENTITY, CONF_ATTIC_HUMIDITY_ENTITY, CONF_OUTDOOR_HUMIDITY_ENTITY,
             CONF_GAS_CONSUMPTION_ENTITY, CONF_WATER_TEMPERATURE_ENTITY,
             CONF_RETURN_WATER_TEMPERATURE_ENTITY, CONF_WATER_FLOW_RATE_ENTITY,
             CONF_GROUND_FLOOR_THERMAL_OUTPUT_ENTITY, CONF_UPSTAIRS_THERMAL_OUTPUT_ENTITY, CONF_AC_POWER_ENTITY,
@@ -311,6 +321,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "attic_temperature": self.entry.options.get(CONF_ATTIC_TEMPERATURE_ENTITY),
                 "ground_temperature": self.entry.options.get(CONF_GROUND_TEMPERATURE_ENTITY),
                 "attic_humidity": self.entry.options.get(CONF_ATTIC_HUMIDITY_ENTITY),
+                "outdoor_humidity": self.entry.options.get(CONF_OUTDOOR_HUMIDITY_ENTITY),
                 "gas_consumption": self.entry.options.get(CONF_GAS_CONSUMPTION_ENTITY),
                 "boiler_power": self.entry.options.get(CONF_ELECTRICITY_BOILER_POWER_ENTITY),
                 "boiler_energy": self.entry.options.get(CONF_ELECTRICITY_BOILER_ENERGY_ENTITY) or self.entry.options.get(CONF_ELECTRICITY_BOILER_ENTITY),
@@ -584,6 +595,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
     def _apply_physical_model_experiments(self, snapshot: dict, validation: dict) -> None:
         """Expose physical experiments on the coordinator snapshot using live inputs."""
+        snapshot["entry_id"] = self.entry.entry_id
         absolute_parameters = validation.get("absolute_parameter_identification") or {}
         configured_rooms = [
             {
@@ -728,6 +740,63 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             validation.get("multizone_identification_dataset", {}),
             validation.get("multizone_response_identification", {}),
         )
+        outdoor_humidity = (snapshot.get("weather") or {}).get("outdoor_humidity")
+        if isinstance(outdoor_humidity, dict):
+            outdoor_humidity = outdoor_humidity.get("value")
+        snapshot["ventilation_learning"] = build_ventilation_learning(
+            self._identification_dataset_samples or [],
+            configured_rooms,
+            outdoor_temperature_c=outdoor,
+            outdoor_humidity_percent=_as_float(outdoor_humidity),
+            current_room_temperatures={
+                room_id: room_data.get("temperature")
+                for room_id, room_data in (snapshot.get("rooms") or {}).items()
+            },
+        )
+        snapshot["learning_questions"] = build_learning_questions(
+            self._identification_dataset_samples or [],
+            configured_rooms,
+            self.learning_answers,
+        )
+        snapshot["occupancy_gain_learning"] = build_occupancy_gain_model(
+            self.learning_answers,
+            snapshot.get("stage6_gain_model", {}),
+        )
+
+    async def async_answer_learning_question(self, event_id: str, answer: str, notes: str = "") -> None:
+        """Persist a user-labelled contextual observation."""
+        questions = (self.data or {}).get("learning_questions") or {}
+        known_ids = {item.get("event_id") for item in questions.get("recent_questions", [])}
+        if event_id not in known_ids:
+            raise ValueError("Learning question is no longer available")
+        allowed = {"occupied", "unoccupied", "unsure", "shower", "cooking", "laundry_or_cleaning", "other_moisture_source", "none", "window_opened", "door_opened", "sensor_false_positive"}
+        if answer not in allowed:
+            raise ValueError("Unsupported learning answer")
+        event = next(item for item in questions.get("recent_questions", []) if item.get("event_id") == event_id)
+        self.learning_answers[event_id] = {"event": event, "answer": answer, "notes": str(notes or "")[:500], "answered_at": dt_util.utcnow().isoformat(), "label_type": "user_confirmed_context_not_heat_measurement"}
+        await self._learning_store.async_save({"answers": self.learning_answers, "notification_signature": self._learning_notification_signature})
+        updated = dict(self.data or {})
+        updated["learning_questions"] = build_learning_questions(self._identification_dataset_samples or [], self.entry.options.get(CONF_ROOMS, []), self.learning_answers)
+        updated["occupancy_gain_learning"] = build_occupancy_gain_model(
+            self.learning_answers, updated.get("stage6_gain_model", {}),
+        )
+        self.async_set_updated_data(updated)
+        await self._async_update_learning_notification(updated["learning_questions"])
+
+    async def _async_update_learning_notification(self, questions: dict) -> None:
+        """Maintain one deduplicated persistent notification per config entry."""
+        pending = questions.get("pending") or []
+        notification_id = f"{DOMAIN}_{self.entry.entry_id}_learning_questions"
+        signature = "|".join(sorted(str(item.get("event_id")) for item in pending))
+        if signature == self._learning_notification_signature:
+            return
+        self._learning_notification_signature = signature
+        await self._learning_store.async_save({"answers": self.learning_answers, "notification_signature": signature})
+        if pending:
+            message = (f"{len(pending)} room event question(s) are waiting in the Heating Intelligence card Learning tab. " "These observations label occupancy/moisture context; they are not measured heat gains.")
+            await self.hass.services.async_call("persistent_notification", "create", {"notification_id": notification_id, "title": "Heating Intelligence: learning observations", "message": message}, blocking=False)
+        else:
+            await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": notification_id}, blocking=False)
 
     async def _async_refresh_historical_validation(self) -> None:
         """Run expensive Recorder analysis after live data is already available."""
@@ -786,6 +855,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             current["thermal_model"] = thermal_model
             self._apply_physical_model_experiments(current, validation)
             self.async_set_updated_data(current)
+            await self._async_update_learning_notification(current.get("learning_questions") or {})
             await self._store.async_save(self._history)
         except Exception:
             _LOGGER.exception("Background Recorder thermal validation failed")

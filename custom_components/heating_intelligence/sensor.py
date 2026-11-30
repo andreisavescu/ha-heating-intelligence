@@ -543,6 +543,7 @@ def _diagnostic_payload(coordinator, source: str) -> dict:
                 "heat_delivery_calibration",
                 "solar_radiation_source_audit",
                 "solar_internal_gain_diagnostics",
+                "ventilation_learning",
             )
         }
     return data.get(source, {})
@@ -623,6 +624,11 @@ def _build_overview_attributes(data: dict) -> dict:
         "house_assessment": data.get("house_assessment", {}),
         "indoor_air_quality": data.get("indoor_air_quality", {}),
         "thermal_model": data.get("thermal_model", {}),
+        "predictive_forecast": data.get("predictive_forecast", {}),
+        "ventilation_learning": data.get("ventilation_learning", {}),
+        "learning_questions": data.get("learning_questions", {}),
+        "occupancy_gain_learning": data.get("occupancy_gain_learning", {}),
+        "entry_id": data.get("entry_id"),
         "weather": data.get("weather", {}),
         "attic_thermal": data.get("attic_thermal", {}),
         "room_count": len(rooms),

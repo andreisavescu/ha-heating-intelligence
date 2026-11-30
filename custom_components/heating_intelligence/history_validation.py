@@ -985,7 +985,7 @@ def build_recorder_event_calibration_dataset(
     event_stamps = sorted({
         stamp
         for rid in room_fields
-        for field in ("temperature", "demand", "window")
+        for field in ("temperature", "demand", "window", "humidity", "co2")
         for stamp, raw, _ in timelines.get(f"room:{rid}:{field}", [])
         if first <= stamp <= last and raw not in (None, "unknown", "unavailable")
     })

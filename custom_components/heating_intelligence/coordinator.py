@@ -764,7 +764,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         known_ids = {item.get("event_id") for item in questions.get("recent_questions", [])}
         if event_id not in known_ids:
             raise ValueError("Learning question is no longer available")
-        allowed = {"occupied", "unoccupied", "unsure", "shower", "cooking", "laundry_or_cleaning", "other_moisture_source", "none"}
+        allowed = {"occupied", "unoccupied", "unsure", "shower", "cooking", "laundry_or_cleaning", "other_moisture_source", "none", "window_opened", "door_opened", "sensor_false_positive"}
         if answer not in allowed:
             raise ValueError("Unsupported learning answer")
         self.learning_answers[event_id] = {"answer": answer, "notes": str(notes or "")[:500], "answered_at": dt_util.utcnow().isoformat(), "label_type": "user_confirmed_context_not_heat_measurement"}

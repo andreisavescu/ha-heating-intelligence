@@ -718,6 +718,7 @@ class HeatingIntelligenceCard extends HTMLElement {
         .heat-flow-column{fill:var(--secondary-text-color);font-size:9px;font-weight:700;letter-spacing:.7px}
         .subhead{color:var(--secondary-text-color);font-size:.75rem;margin:-4px 0 9px}
         .tab-label{display:inline-flex;align-items:center;gap:6px}
+        .learning-answers{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}.learning-answer{border:1px solid var(--divider-color);border-radius:8px;padding:6px 9px;background:var(--secondary-background-color);color:var(--primary-text-color);cursor:pointer;font-size:.8rem}.learning-answer:hover{border-color:var(--primary-color)}
         .tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#c62828;color:#fff;font-size:.7rem;font-weight:800;line-height:18px}
         @media(min-width:560px){.overview,.detail-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pumps{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
@@ -729,7 +730,7 @@ class HeatingIntelligenceCard extends HTMLElement {
           <button type="button" class="tab" role="tab" data-view="system" aria-selected="false">System</button>
           <button type="button" class="tab" role="tab" data-view="demand" aria-selected="false">Demand</button>
           <button type="button" class="tab" role="tab" data-view="predict" aria-selected="false">Predictions</button>
-          <button type="button" class="tab" role="tab" data-view="learning" aria-selected="false"><span class="tab-label">Learning <span class="tab-badge" data-learning-badge hidden>0</span></span></button>
+          <button type="button" class="tab" role="tab" data-view="learning" aria-selected="false"><span class="tab-label">Learning <span class="tab-badge" data-learning-badge ${pendingLearningCount ? "" : "hidden"}>${pendingLearningCount}</span></span></button>
         </nav>
         <div class="simple-home">
           <div class="simple-summary">
@@ -994,6 +995,20 @@ class HeatingIntelligenceCard extends HTMLElement {
         <div class="section"><div class="section-title">Seasonal energy - modulation</div><div class="section-content">${this._modulationPeriodSankey(attrs.boiler_energy_experiment,rooms,"season")}</div></div>
         <div class="section"><div class="section-title">Seasonal energy - gas reconciled</div><div class="section-content">${this._gasReconciledPeriodSankey(attrs.boiler_energy_experiment,rooms,"season")}</div></div>
         <div class="section"><div class="section-title">System trends</div><div class="section-content"><div class="system-ranges"><button data-system-range="24" aria-pressed="${(this._systemRange||24)===24}">24h</button><button data-system-range="168" aria-pressed="${(this._systemRange||24)===168}">7d</button><button data-system-range="720" aria-pressed="${(this._systemRange||24)===720}">30d</button></div>${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"modulation_output_kw",label:"Modulation output"},{key:"boiler_power_w",label:"Boiler electrical"}],"Boiler power and modulation","kW / W")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"water_supply_c",label:"Supply"},{key:"water_return_c",label:"Return"},{key:"indoor_average_c",label:"Indoor"},{key:"outdoor_c",label:"Outdoor"}],"Temperature behaviour","°C")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"active_flow_l_min",label:"Active configured flow"}],"Hydraulic flow","L/min")}${this._energyChart(attrs.energy_history,this._systemRange||720)}</div></div>
+        <div class="section"><div class="section-title">Learning questions</div>
+          <div class="subtle">These prompts label what happened during observed room events. They are contextual observations, not measured heat gains.</div>
+          <div class="pumps">
+            ${(attrs.learning_questions?.pending || []).map((question) => {
+              const signalText = (question.signals || []).map(signal => `${this._esc(signal.kind.replaceAll("_"," "))} +${this._fmt(signal.delta, signal.unit, 1)}`).join(" · ");
+              const choices = (question.answer_options || []).map(answer => {
+                const labels = {occupied:"Someone was present",unoccupied:"Room was empty",unsure:"Not sure",shower:"Shower",cooking:"Cooking",laundry_or_cleaning:"Laundry / cleaning",other_moisture_source:"Other moisture source",none:"None"};
+                return `<button type="button" class="learning-answer" data-learning-event="${this._esc(question.event_id)}" data-learning-answer="${this._esc(answer)}">${labels[answer] || this._esc(answer)}</button>`;
+              }).join("");
+              return `<article class="metric"><span>${this._esc(question.room_name)} · ${this._esc(new Date(question.timestamp).toLocaleString())}</span><strong>${this._esc(question.question)}</strong><div class="subtle">${signalText} · ${question.duration_minutes} min observation interval</div><div class="learning-answers">${choices}</div></article>`;
+            }).join("") || '<p class="subtle">No unanswered event questions. New prompts appear when Recorder history contains a clear CO₂ or humidity rise.</p>'}
+          </div>
+          <div class="subtle">Answered labels remain stored as user-confirmed context and are not automatically converted into watts or RC parameters.</div>
+        </div>
         <div class="section"><div class="section-title">Forecasts</div>
           <div class="subtle">Explainable short-term projections · confidence reflects sample coverage and trend consistency.</div>
           <div class="overview">
@@ -1074,6 +1089,16 @@ class HeatingIntelligenceCard extends HTMLElement {
     const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="Learning questions"?"learning":["Demand timeline","UFH circuit flow"].includes(h)?"demand":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
     this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>applyView(b.dataset.view)));applyView(this._activeView||"home");
     this.shadowRoot.querySelectorAll("[data-hours]").forEach(b=>b.addEventListener("click",()=>{this._demandHours=Number(b.dataset.hours);this._render();}));
+    this.shadowRoot.querySelectorAll("[data-learning-event]").forEach(button=>button.addEventListener("click",async()=>{
+      const entryId=attrs.entry_id;
+      if(!entryId||!button.dataset.learningEvent||!button.dataset.learningAnswer)return;
+      button.disabled=true;
+      try{
+        await this._hass.callService("heating_intelligence","answer_learning_question",{
+          entry_id:entryId,event_id:button.dataset.learningEvent,answer:button.dataset.learningAnswer
+        });
+      }catch(error){console.error("Unable to save Heating Intelligence learning answer",error);button.disabled=false;}
+    }));
     this.shadowRoot.querySelectorAll("[data-system-range]").forEach(b=>b.addEventListener("click",()=>{this._systemRange=Number(b.dataset.systemRange);this._render();}));
     const select = this.shadowRoot.querySelector("select");
     if (select) select.addEventListener("change", (event) => { this._selectedRoom = event.target.value; this._render(); });

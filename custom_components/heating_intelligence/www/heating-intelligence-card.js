@@ -1001,7 +1001,7 @@ class HeatingIntelligenceCard extends HTMLElement {
             ${(attrs.learning_questions?.pending || []).map((question) => {
               const signalText = (question.signals || []).map(signal => `${this._esc(signal.kind.replaceAll("_"," "))} +${this._fmt(signal.delta, signal.unit, 1)}`).join(" · ");
               const choices = (question.answer_options || []).map(answer => {
-                const labels = {occupied:"Someone was present",unoccupied:"Room was empty",unsure:"Not sure",shower:"Shower",cooking:"Cooking",laundry_or_cleaning:"Laundry / cleaning",other_moisture_source:"Other moisture source",none:"None"};
+                const labels = {occupied:"Someone was present",unoccupied:"Room was empty",unsure:"Not sure",shower:"Shower",cooking:"Cooking",laundry_or_cleaning:"Laundry / cleaning",other_moisture_source:"Other moisture source",none:"None",window_opened:"Window opened",door_opened:"Door opened",sensor_false_positive:"False sensor event"};
                 return `<button type="button" class="learning-answer" data-learning-event="${this._esc(question.event_id)}" data-learning-answer="${this._esc(answer)}">${labels[answer] || this._esc(answer)}</button>`;
               }).join("");
               return `<article class="metric"><span>${this._esc(question.room_name)} · ${this._esc(new Date(question.timestamp).toLocaleString())}</span><strong>${this._esc(question.question)}</strong><div class="subtle">${signalText} · ${question.duration_minutes} min observation interval</div><div class="learning-answers">${choices}</div></article>`;

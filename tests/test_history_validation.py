@@ -3122,3 +3122,10 @@ def test_ground_and_attic_predictors_are_selected_per_room_floor():
     assert "attic" in result["rooms"]["upstairs"]["predictors"]
     assert "ground" not in result["rooms"]["upstairs"]["predictors"]
     assert result["ground_temperature_prior_c"] == 12.0
+
+
+
+def test_relative_coefficient_range_withholds_near_zero_coefficients():
+    assert MODULE._relative_coefficient_range([0.0, 0.0, 0.0]) is None
+    assert MODULE._relative_coefficient_range([1e-7, 2e-7, 3e-7]) is None
+    assert MODULE._relative_coefficient_range([0.01, 0.02, 0.03]) == pytest.approx(1.0)

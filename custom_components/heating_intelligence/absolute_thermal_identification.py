@@ -105,7 +105,11 @@ def identify_absolute_room_parameters(
             capacity_low = envelope_g / rate_high
             capacity_high = envelope_g / rate_low
             capacity_source = "explicit_outdoor_anchor_times_multizone_G_over_C"
-            for path, rate_value in rates.items():
+        if physical_fit_available:
+            gates["capacity_estimate_available"] = True
+            gates["chronological_holdout_beats_persistence"] = bool(physical_fit.get("validated"))
+            gates["capacity_validation_passed"] = bool(physical_fit.get("validated"))
+        for path, rate_value in rates.items():
                 rate = _number(rate_value)
                 if rate is None or rate < 0:
                     continue

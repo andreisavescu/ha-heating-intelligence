@@ -454,7 +454,7 @@ def test_air_only_capacity_enables_labelled_exploratory_forecast_but_not_validat
     assert validation["rooms"]["living"]["mae_c"] is None
 
 
-def test_coupled_forecast_uses_air_only_capacity_as_explicit_exploratory_fallback():
+def test_coupled_forecast_withholds_air_only_capacity_instead_of_predicting_rapid_cooling():
     rooms = [{
         "id": "living", "volume_m3": 90.0,
         "envelope_conductance_w_per_k": 7.0,
@@ -469,12 +469,16 @@ def test_coupled_forecast_uses_air_only_capacity_as_explicit_exploratory_fallbac
         "conductance_w_per_k": 7.0, "path": "room_envelope",
     }]}
     result = MODULE.build_coupled_network_forecast(
-        {"living": {"temperature": 21.0}}, rooms, parameters, 5.0,
+        {"living": {"temperature": 21.7}}, rooms, parameters, 5.0,
         network, {}, horizons_hours=(1,),
     )
-    assert result["rooms_simulated"] == 1
-    assert result["rooms"]["living"]["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
-    assert "not a validated free-running prediction" in result["limitations"][-1]
+    assert result["rooms_simulated"] == 0
+    assert result["status"] == "coupled_forecast_withheld_air_only_capacity"
+    assert result["rooms"]["living"]["initial_temperature_c"] == 21.7
+    assert result["rooms"]["living"]["initial_temperature_source"] == "live_room_sensor"
+    assert result["rooms"]["living"]["status"] == (
+        "withheld_effective_room_capacity_not_identified_air_only_lower_bound"
+    )
 
 
 def test_stage3_nested_room_capacity_and_geometric_sensitivity_feed_forecast():
@@ -511,18 +515,18 @@ def test_coupled_forecast_derives_air_only_capacity_from_configured_room_volume(
         {"living": {"temperature": 21.0}}, rooms,
         {"rooms": {"living": {}}}, 5.0, network, {}, horizons_hours=(1,),
     )
-    assert result["rooms_simulated"] == 1
-    assert result["rooms"]["living"]["capacity_basis"] == (
-        "exploratory_air_only_sensible_capacity_lower_bound"
+    assert result["rooms_simulated"] == 0
+    assert result["rooms"]["living"]["initial_temperature_c"] == 21.0
+    assert result["rooms"]["living"]["status"] == (
+        "withheld_effective_room_capacity_not_identified_air_only_lower_bound"
     )
 
 
 def test_coupled_forecast_simulates_room_level_ufh_slab_as_exploratory_state():
     rooms = [{"id": "living", "area_m2": 20.0, "volume_m3": 60.0,
               "envelope_conductance_w_per_k": 7.0}]
-    air_capacity = 1.2 * 1005.0 / 3600.0 * 60.0
     parameters = {"rooms": {"living": {
-        "experimental_room_capacity_wh_per_k": air_capacity,
+        "effective_room_capacity_wh_per_k": 900.0,
         "envelope_anchor_w_per_k": 7.0,
     }}}
     network = {
@@ -550,6 +554,8 @@ def test_coupled_forecast_simulates_room_level_ufh_slab_as_exploratory_state():
         "room_air_temperature_initialisation_assumption"
     )
     assert room["ufh_slab"]["heat_input_w"] == 200.0
+    assert room["initial_temperature_c"] == 21.0
+    assert room["initial_temperature_source"] == "live_room_sensor"
     assert room["ufh_slab"]["forecast"][0]["temperature_c"] > 21.0
     assert room["ufh_slab"]["lower_boundary_path"] == "omitted_not_independently_configured"
     assert result["ufh_slab_assumptions"]["solver_parameter_promotion"] is False

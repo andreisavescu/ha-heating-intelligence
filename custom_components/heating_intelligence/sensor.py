@@ -23,7 +23,7 @@ from .const import (
 from .coordinator import HeatingIntelligenceCoordinator
 from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin
 from .insights import build_heating_insights
-from .recorder_payloads import DIAGNOSTIC_PAYLOAD_PARTS, serialize_payload_chunks
+from .recorder_payloads import DIAGNOSTIC_PAYLOAD_PARTS, OVERVIEW_PAYLOAD_PARTS, serialize_payload_chunks
 
 
 # Human-readable calculation metadata surfaced in Home Assistant entity details.
@@ -98,7 +98,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             "stage3_thermal_capacity",
             "stage5_ufh_slab_model",
         )
-        for part in range(DIAGNOSTIC_PAYLOAD_PARTS)
+        for part in range(
+            OVERVIEW_PAYLOAD_PARTS if source == "overview" else DIAGNOSTIC_PAYLOAD_PARTS
+        )
     )
     if entry.options.get(CONF_HEATING_GAS_ENTITY):
         entities.extend(BoilerExperimentSensor(coordinator, metric) for metric in (

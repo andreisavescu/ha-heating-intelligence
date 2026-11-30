@@ -444,9 +444,31 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
                 "method": "coupled_multi_zone_rc_with_calibrated_room_heat_inputs",
                 "rooms": {}, "rooms_simulated": 0, "excluded_rooms": excluded}
     if not dynamic:
-        return {"status": "withheld_no_rooms_with_live_temperature_and_accepted_capacity",
-                "method": "coupled_multi_zone_rc_with_calibrated_room_heat_inputs",
-                "rooms": {}, "rooms_simulated": 0, "excluded_rooms": excluded}
+        air_only_withheld = bool(excluded) and all(
+            reason == "effective_room_capacity_not_identified_air_only_lower_bound"
+            for reason in excluded.values()
+        )
+        withheld_rooms = {}
+        for room_id, reason in excluded.items():
+            initial, source = _initial(room_id, current_rooms)
+            withheld_rooms[room_id] = {
+                "status": "withheld_" + reason,
+                "initial_temperature_c": initial,
+                "initial_temperature_source": source,
+                "forecast": [],
+            }
+        return {
+            "status": (
+                "coupled_forecast_withheld_air_only_capacity"
+                if air_only_withheld
+                else "withheld_no_rooms_with_live_temperature_and_accepted_capacity"
+            ),
+            "method": "coupled_multi_zone_rc_with_calibrated_room_heat_inputs",
+            "rooms": withheld_rooms,
+            "rooms_simulated": 0,
+            "rooms_withheld": len(excluded),
+            "excluded_rooms": excluded,
+        }
 
     nodes = dict(dynamic)
     nodes["boundary:outdoors"] = {"fixed_temperature_c": outside}

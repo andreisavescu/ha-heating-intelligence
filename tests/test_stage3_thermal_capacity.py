@@ -26,7 +26,7 @@ def test_stage3_uses_per_room_screed_thickness_and_computes_material_prior():
     result = MODULE.build_stage3_thermal_capacity(
         {},
         [{"id": "living", "name": "Living", "area_m2": 35.66,
-          "ufh_screed_thickness_cm": 6.0}],
+          "volume_m3": 94.5, "ufh_screed_thickness_cm": 6.0}],
     )
     slab = result["rooms"]["living"]["ufh_screed"]
     sensitivity = result["rooms"]["living"]["exploratory_capacity_sensitivity"]

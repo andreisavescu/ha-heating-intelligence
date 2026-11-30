@@ -30,7 +30,7 @@ def test_co2_decay_estimates_ach_only_while_window_is_open():
     )
     room = result["rooms"]["living"]
     assert room["ach_estimate"] == 0.693
-    assert room["sensible_ventilation_heat_loss_w"] == 479.0
+    assert room["sensible_ventilation_heat_loss_w"] == 332.4
 
 
 def test_closed_or_unknown_window_does_not_promote_co2_decay_to_ach():

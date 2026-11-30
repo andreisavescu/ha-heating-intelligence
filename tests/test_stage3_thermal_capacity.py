@@ -29,6 +29,10 @@ def test_stage3_uses_per_room_screed_thickness_and_computes_material_prior():
           "ufh_screed_thickness_cm": 6.0}],
     )
     slab = result["rooms"]["living"]["ufh_screed"]
+    sensitivity = result["rooms"]["living"]["exploratory_capacity_sensitivity"]
+    assert sensitivity["status"] == "geometric_scenario_bounds_not_statistical_confidence_interval"
+    assert sensitivity["capacity_range_wh_per_k"]["lower"] > 0
+    assert sensitivity["capacity_range_wh_per_k"]["upper"] > sensitivity["capacity_range_wh_per_k"]["lower"]
     assert slab["thickness_cm"] == 6.0
     assert slab["thickness_source"] == "configured_per_room"
     assert slab["screed_volume_m3"] == 2.1396

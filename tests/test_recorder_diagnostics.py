@@ -57,9 +57,9 @@ def test_legacy_successful_history_pass_is_invalidated():
     assert MODULE.recorder_history_cache_ttl({"status": "ok"}) == 0
 
 
-def test_v0239_room_coupling_cache_is_invalidated():
-    assert MODULE.RECORDER_HISTORY_ANALYSIS_VERSION == 6
-    previous = {"status": "ok", "analysis_schema_version": 4}
+def test_v0272_solar_recorder_metadata_audit_invalidates_previous_cache():
+    assert MODULE.RECORDER_HISTORY_ANALYSIS_VERSION == 7
+    previous = {"status": "ok", "analysis_schema_version": 6}
     assert MODULE.recorder_history_cache_ttl(previous) == 0
 
 

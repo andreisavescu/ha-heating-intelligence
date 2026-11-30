@@ -824,11 +824,18 @@ class HeatingIntelligenceCard extends HTMLElement {
           <div class="subtle">${this._esc(attrs.thermal_model?.multi_zone?.plant?.note || "Plant telemetry is observational; heat output is not inferred from pump electricity.")}</div>
           <div class="subtle">Solar / internal gains: ${this._esc(attrs.thermal_model?.multi_zone?.gain_context?.status || "Not assessed")} · radiation ${this._fmt(attrs.thermal_model?.multi_zone?.gain_context?.solar_radiation_w_m2, "W/m²", 0)} · ${this._esc(attrs.thermal_model?.multi_zone?.gain_context?.note || "")}</div>
           <div class="subsection-title">Exploratory room + UFH slab model</div>
-          <div class="subtle">Exploratory only: air-only capacities and material priors are not validated room predictions.</div>
+          <div class="subtle">Forecasts are withheld when only air's sensible heat capacity is available; that lower bound causes unrealistically rapid cooling and is not an effective room capacity.</div>
           <div class="pumps">${Object.entries(attrs.predictive_forecast?.rooms || {}).map(([id, item]) => {
             const room = rooms[id] || {}; const slab = item.ufh_slab || {};
             const air = item.forecast || []; const floor = slab.forecast || [];
-            return `<div class="metric"><span>${this._esc(room.name || id)} · ${this._esc(item.status || "waiting")}</span><strong>Air ${this._fmt(air.find(x => x.hours === 1)?.temperature_c)} · slab ${this._fmt(floor.find(x => x.hours === 1)?.temperature_c)}</strong><div class="subtle">3h air ${this._fmt(air.find(x => x.hours === 3)?.temperature_c)} · slab ${this._fmt(floor.find(x => x.hours === 3)?.temperature_c)} · input ${this._fmt(item.heat_input_w, "W", 0)}</div><div class="subtle">${this._esc(item.capacity_basis || "capacity unavailable")} · ${this._esc(slab.capacity_basis || "slab prior unavailable")}</div></div>`;
+            const live = item.initial_temperature_c;
+            const airSummary = air.length
+              ? `Now ${this._fmt(live)} → 1h ${this._fmt(air.find(x => x.hours === 1)?.temperature_c)}`
+              : `Live air ${this._fmt(live)} · forecast withheld`;
+            const detail = air.length
+              ? `3h air ${this._fmt(air.find(x => x.hours === 3)?.temperature_c)} · slab ${this._fmt(floor.find(x => x.hours === 3)?.temperature_c)} · input ${this._fmt(item.heat_input_w, "W", 0)}`
+              : this._esc(item.status || "Waiting for identified room capacity");
+            return `<div class="metric"><span>${this._esc(room.name || id)} · ${this._esc(item.status || "waiting")}</span><strong>${airSummary} · slab ${this._fmt(floor.find(x => x.hours === 1)?.temperature_c)}</strong><div class="subtle">${detail}</div><div class="subtle">${this._esc(item.capacity_basis || "effective room capacity not identified")} · ${this._esc(slab.capacity_basis || "slab prior unavailable")}</div></div>`;
           }).join("") || '<p class="subtle">Waiting for the coupled room/slab forecast payload.</p>'}</div>
           <div class="subsection-title">Window ventilation and heat loss</div>
           <div class="overview"><div class="metric"><span>Ventilation analysis</span><strong>${this._esc(attrs.ventilation_learning?.status || "Waiting for Recorder events")}</strong></div><div class="metric"><span>Rooms with ACH candidates</span><strong>${attrs.ventilation_learning?.rooms_with_ach_candidates ?? 0} / ${attrs.ventilation_learning?.rooms_configured ?? 0}</strong></div></div>

@@ -80,3 +80,16 @@ def test_window_open_transition_creates_window_context_question():
     assert result["pending_count"] == 1
     assert "window opened" in result["pending"][0]["question"]
     assert "window_opened" in result["pending"][0]["answer_options"]
+
+
+def test_same_signal_events_are_deduplicated_only_within_30_minutes():
+    now = datetime(2026, 11, 30, 13, tzinfo=timezone.utc)
+    samples = [
+        {"timestamp": "2026-11-30T11:00:00+00:00", "rooms": {"living": {"co2": 500}}},
+        {"timestamp": "2026-11-30T11:20:00+00:00", "rooms": {"living": {"co2": 750}}},
+        {"timestamp": "2026-11-30T11:40:00+00:00", "rooms": {"living": {"co2": 500}}},
+        {"timestamp": "2026-11-30T12:00:00+00:00", "rooms": {"living": {"co2": 760}}},
+    ]
+    result = MODULE.build_learning_questions(samples, [{"id": "living"}], now=now)
+    assert result["pending_count"] == 2
+    assert len({item["event_id"] for item in result["pending"]}) == 2

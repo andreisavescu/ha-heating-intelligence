@@ -282,6 +282,20 @@ def build_multizone_observation_model(
             "allocated_useful_heat_power_w": _finite_or_none(
                 stage5_room.get("allocated_useful_heat_power_w")
             ),
+            "allocated_measured_water_side_heat_power_w": _finite_or_none(
+                stage5_room.get("allocated_measured_water_side_heat_power_w")
+            ),
+            "allocated_measured_water_side_energy_kwh": _finite_or_none(
+                stage5_room.get("allocated_measured_water_side_energy_kwh")
+            ),
+            "measured_water_side_allocation_share": _finite_or_none(
+                stage5_room.get("measured_water_side_allocation_share")
+            ),
+            "measured_water_side_allocation_basis": stage5_room.get(
+                "measured_water_side_allocation_basis"
+            ),
+            "room_level_heat_delivery_measured": False,
+            "water_side_heat_input_solver_enabled": False,
             "slab_to_room_conductance_w_per_k": None,
             "slab_to_lower_boundary_conductance_w_per_k": None,
             "transfer_coefficients_status": (
@@ -752,6 +766,10 @@ def build_multizone_observation_model(
         },
         "unresolved_room_paths": unresolved_room_paths,
         "room_ufh_topology": room_ufh_topology,
+        "measured_water_side_room_allocation": (
+            plant.get("stage5_ufh_slab_model", {}).get("measured_water_side_room_allocation")
+            if isinstance(plant.get("stage5_ufh_slab_model"), dict) else None
+        ),
         "ventilation_paths": ventilation_paths,
         "house_heat_loss_decomposition": envelope_decomposition,
         "aggregate_capacity_budget": capacity_budget,

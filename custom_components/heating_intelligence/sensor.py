@@ -1813,8 +1813,10 @@ class Stage3ThermalCapacitySensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
 
     @property
     def native_value(self):
-        return self.coordinator.data.get("stage3_thermal_capacity", {}).get(
-            "rooms_with_provisional_effective_capacity", 0
+        stage3 = self.coordinator.data.get("stage3_thermal_capacity", {})
+        return stage3.get(
+            "rooms_with_exploratory_room_capacity",
+            stage3.get("rooms_with_provisional_effective_capacity", 0),
         )
 
     @property

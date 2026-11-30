@@ -77,3 +77,51 @@ def test_current_failed_history_pass_retries_after_five_minutes():
         "analysis_schema_version": MODULE.RECORDER_HISTORY_ANALYSIS_VERSION,
     }
     assert MODULE.recorder_history_cache_ttl(summary) == 300
+
+
+
+class RecorderState:
+    def __init__(self, attributes=None):
+        self.attributes = attributes or {}
+
+
+def test_solar_recorder_metadata_audit_distinguishes_missing_history():
+    assert MODULE.audit_solar_history_metadata([]) == {
+        "history_metadata_status": "no_history",
+        "history_state_count": 0,
+        "history_states_with_attributes": 0,
+        "history_states_with_unit": 0,
+        "recorder_query_unit_counts": {},
+    }
+
+
+def test_solar_recorder_metadata_audit_distinguishes_missing_attributes():
+    result = MODULE.audit_solar_history_metadata([RecorderState(), RecorderState()])
+    assert result["history_metadata_status"] == "attributes_missing"
+    assert result["history_state_count"] == 2
+    assert result["history_states_with_attributes"] == 0
+    assert result["history_states_with_unit"] == 0
+
+
+def test_solar_recorder_metadata_audit_reports_attribute_rows_without_unit():
+    result = MODULE.audit_solar_history_metadata([
+        RecorderState({"friendly_name": "Solar"}),
+        RecorderState({"device_class": "irradiance"}),
+    ])
+    assert result["history_metadata_status"] == "attributes_present_unit_missing"
+    assert result["history_states_with_attributes"] == 2
+    assert result["history_states_with_unit"] == 0
+
+
+def test_solar_recorder_metadata_audit_counts_explicit_units():
+    result = MODULE.audit_solar_history_metadata([
+        RecorderState({"unit_of_measurement": "W/m²"}),
+        RecorderState({"unit_of_measurement": "W/m²"}),
+        RecorderState({"unit_of_measurement": "kW/m²"}),
+        RecorderState({}),
+    ])
+    assert result["history_metadata_status"] == "attributes_available"
+    assert result["history_state_count"] == 4
+    assert result["history_states_with_attributes"] == 3
+    assert result["history_states_with_unit"] == 3
+    assert result["recorder_query_unit_counts"] == {"W/m²": 2, "kW/m²": 1}

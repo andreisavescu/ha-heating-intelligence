@@ -1012,6 +1012,7 @@ class RoomConductanceSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
 class EstimatedWaterReturnTemperatureSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
     """Flow-weighted estimated UFH return temperature; never a measured input."""
 
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = "°C"
     _attr_should_poll = False
     _attr_state_class = SensorStateClass.MEASUREMENT

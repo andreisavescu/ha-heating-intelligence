@@ -100,7 +100,13 @@ def build_learning_questions(samples: list[dict], rooms: list[dict], answers: di
         "pending_count":len(pending),
         "pending":pending,
         "recent_questions":deduped,
-        "answered_observation_count":sum(1 for q in deduped if q.get("answer")),
+        "labelled_observations":[
+            {**(item.get("event") or {}), "answer":item.get("answer"),
+             "notes":item.get("notes",""), "answered_at":item.get("answered_at"),
+             "label_type":item.get("label_type","user_confirmed_context_not_heat_measurement")}
+            for item in answers.values() if isinstance(item, dict)
+        ],
+        "answered_observation_count":len(answers),
         "answer_storage":"persistent_per_config_entry",
         "interpretation":"Answers label event context only; they are not watts and do not directly update RC parameters.",
     }

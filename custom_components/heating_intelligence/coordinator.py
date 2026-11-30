@@ -49,6 +49,7 @@ from .recorder_diagnostics import (
 )
 from .history_validation import build_recorder_history_summary, build_recorder_room_response, build_preliminary_room_calibration, build_held_out_room_validation, build_house_effective_rc_calibration, build_recorder_calibration_dataset, build_recorder_event_calibration_dataset, build_multizone_response_identification, build_multizone_physical_calibration_readiness, build_ufh_slab_observability, build_thermal_input_energy_observability, build_thermal_input_room_response_alignment, build_room_level_excitation_identifiability, build_water_side_thermal_output, build_floor_thermal_output_observability, build_floor_room_heat_allocation_inference, build_floor_room_demand_lag_analysis, build_solar_room_response_analysis, build_control_event_inventory
 
+from .identification_constants import MULTIZONE_MINIMUM_TRAIN_INTERVALS, MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
 from .const import (
     CONF_DEMAND_ENTITY,
     CONF_CALIBRATION_HISTORY_DAYS,
@@ -426,19 +427,33 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "history_unsupported_unit_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("unsupported_or_invalid_unit_samples", 0),
                 "normalization_policy": "only explicitly unit-labelled global irradiance is converted to W/m2; it remains a covariate, not façade irradiance",
             }
+            ground_temperature_c = 12.0
+            ground_temperature_source = "default_12_c_prior"
+            ground_entity_id = self.entry.options.get(CONF_GROUND_TEMPERATURE_ENTITY)
+            ground_state = self.hass.states.get(ground_entity_id) if ground_entity_id else None
+            if ground_state is not None:
+                try:
+                    configured_ground_temperature = float(ground_state.state)
+                    if math.isfinite(configured_ground_temperature):
+                        ground_temperature_c = configured_ground_temperature
+                        ground_temperature_source = "configured_ground_temperature_entity"
+                except (TypeError, ValueError):
+                    pass
             response_identification = build_multizone_response_identification(
                 identification_samples,
                 recorder_rooms,
                 interval_minutes=30,
                 train_fraction=0.7,
-                minimum_train_intervals=24,
-                minimum_holdout_intervals=8,
+                minimum_train_intervals=MULTIZONE_MINIMUM_TRAIN_INTERVALS,
+                minimum_holdout_intervals=MULTIZONE_MINIMUM_HOLDOUT_INTERVALS,
                 require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
                 require_boiler_burner_off=False,
                 require_boiler_modulation_zero=False,
                 max_age_minutes=90,
                 max_interval_minutes=120,
                 room_connections=(self.entry.options.get("house_assessment", {}) or {}).get("room_connections", []),
+                post_demand_off_holdoff_hours=6.0,
+                ground_temperature_c=ground_temperature_c,
             )
             # Make the actual input path auditable. This is deliberately
             # distinct from the legacy fixed-cadence calibration dataset used
@@ -461,6 +476,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "core_eligible_sample_count": identification_dataset.get("core_eligible_sample_count", 0),
                 "complete_room_state_sample_count": identification_dataset.get("complete_room_state_sample_count", 0),
             }
+            response_identification["ground_temperature_source"] = ground_temperature_source
+            response_identification["ground_temperature_entity_id"] = ground_entity_id
             summary["multizone_response_identification"] = response_identification
             envelope_inventory = build_envelope_conductance(self.entry.options)
             # Use the same explicit surface inventory as Thermal Readiness.

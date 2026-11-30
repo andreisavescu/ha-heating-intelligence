@@ -2589,7 +2589,7 @@ def test_multizone_identification_accepts_variable_target_intervals_and_missing_
     room = fit["rooms"]["room"]
     assert room["candidate_intervals"] > 0
     assert room["eligible_intervals"] >= 8, room["excluded_intervals"]
-    assert room["predictors"] == ["envelope"]
+    assert room["predictors"] == ["envelope", "ground"]
     assert room["excluded_intervals"]["solar_missing_intervals_retained"] > 0
     assert room["excluded_intervals"]["ac_power_missing_intervals_retained"] > 0
 
@@ -2973,13 +2973,152 @@ def test_native_event_coasting_accepts_short_windows_between_25_minute_pwm_pulse
         minimum_holdout_intervals=1,
         max_age_minutes=90,
         max_interval_minutes=120,
+        post_demand_off_holdoff_hours=0.0,
     )
     room = result["rooms"]["room"]
+    # This isolates interval segmentation from the production slab-release
+    # hold-off, which is enabled by the coordinator for physical identification.
     # The 25-minute PWM pulses invalidate only intervals containing a pulse.
-    # Clean 10-minute coasting windows remain usable; no 30-minute cooldown is
-    # required to accumulate response evidence across repeated PWM cycles.
     assert room["eligible_intervals"] >= 4
     assert room["interval_audit"]["minimum_interval_minutes"] == 5
     assert room["interval_audit"]["maximum_interval_minutes"] == 120
     assert room["excluded_intervals"]["target_demand_or_window_not_confirmed_off_closed"] >= 2
 
+
+
+def test_missing_window_contact_is_reported_as_a_blocker_not_generic_ineligibility():
+    start = datetime(2026, 11, 30, 0, 0, tzinfo=timezone.utc)
+    samples = []
+    for index in range(4):
+        stamp = start + timedelta(minutes=30 * index)
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "channels": {
+                "outdoor_temperature": 5.0,
+                "solar_radiation": 0.0, "solar_radiation_unit": "W/m²",
+                "ac_power": 0.0, "ac_power_unit": "W",
+            },
+            "rooms": {
+                "room": {
+                    "temperature": 21.0 - index * 0.01,
+                    "temperature_timestamp": stamp.isoformat(),
+                    "temperature_is_event": True,
+                    "demand": "off",
+                }
+            },
+        })
+    result = MODULE.build_multizone_response_identification(
+        samples, [{"id": "room"}],
+        minimum_train_intervals=1, minimum_holdout_intervals=1,
+        max_age_minutes=90, max_interval_minutes=120,
+    )
+    assert result["rooms"]["room"]["status"] == "window_sensor_missing"
+    assert result["rooms"]["room"]["window_sensor_status"] == "missing"
+
+
+def test_seeded_moving_block_bootstrap_has_bootstrap_level_row_multiplicity():
+    indices = MODULE._moving_block_bootstrap_indices(228, 4, 20261130)
+    assert len(indices) == 228
+    assert min(indices) >= 0
+    assert max(indices) < 228
+    multiplicities = [indices.count(index) for index in range(228)]
+    mean = sum(multiplicities) / len(multiplicities)
+    standard_deviation = math.sqrt(
+        sum((count - mean) ** 2 for count in multiplicities) / len(multiplicities)
+    )
+    assert standard_deviation >= 0.8
+    assert indices == MODULE._moving_block_bootstrap_indices(228, 4, 20261130)
+
+
+def test_post_demand_off_holdoff_excludes_ufh_slab_release_intervals():
+    start = datetime(2026, 11, 30, 0, 0, tzinfo=timezone.utc)
+    samples = []
+    for index in range(17):
+        stamp = start + timedelta(minutes=30 * index)
+        temperature = 21.0 - index * 0.01
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "channels": {
+                "outdoor_temperature": 5.0,
+                "outdoor_temperature_age_minutes": 0,
+                "solar_radiation": 0.0,
+                "solar_radiation_unit": "W/m²",
+                "solar_radiation_age_minutes": 0,
+                "ac_power": 0.0,
+                "ac_power_unit": "W",
+                "ac_power_age_minutes": 0,
+            },
+            "rooms": {
+                "room": {
+                    "temperature": temperature,
+                    "temperature_timestamp": stamp.isoformat(),
+                    "temperature_is_event": True,
+                    "demand": "off",
+                    "window": "off",
+                }
+            },
+        })
+    result = MODULE.build_multizone_response_identification(
+        samples,
+        [{"id": "room"}],
+        minimum_train_intervals=1,
+        minimum_holdout_intervals=1,
+        max_age_minutes=90,
+        max_interval_minutes=120,
+        post_demand_off_holdoff_hours=6.0,
+    )
+    room = result["rooms"]["room"]
+    assert room["eligible_intervals"] == 4
+    assert room["excluded_intervals"]["post_demand_off_holdoff"] == 12
+    assert result["post_demand_off_holdoff_hours"] == 6.0
+
+
+def test_ground_and_attic_predictors_are_selected_per_room_floor():
+    start = datetime(2026, 11, 30, 0, 0, tzinfo=timezone.utc)
+    samples = []
+    for index in range(20):
+        stamp = start + timedelta(minutes=30 * index)
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "channels": {
+                "outdoor_temperature": 5.0 + index * 0.02,
+                "outdoor_temperature_age_minutes": 0,
+                "attic_temperature": 10.0 + index * 0.04,
+                "attic_temperature_age_minutes": 0,
+                "solar_radiation": 0.0,
+                "solar_radiation_unit": "W/m²",
+                "solar_radiation_age_minutes": 0,
+                "ac_power": 0.0,
+                "ac_power_unit": "W",
+                "ac_power_age_minutes": 0,
+            },
+            "rooms": {
+                "ground": {
+                    "temperature": 21.0 - index * 0.01,
+                    "temperature_timestamp": stamp.isoformat(),
+                    "temperature_is_event": True,
+                    "demand": "off", "window": "off",
+                },
+                "upstairs": {
+                    "temperature": 21.5 - index * 0.012,
+                    "temperature_timestamp": stamp.isoformat(),
+                    "temperature_is_event": True,
+                    "demand": "off", "window": "off",
+                },
+            },
+        })
+    result = MODULE.build_multizone_response_identification(
+        samples,
+        [{"id": "ground", "floor": "ground_floor"},
+         {"id": "upstairs", "floor": "upstairs"}],
+        minimum_train_intervals=1,
+        minimum_holdout_intervals=1,
+        max_age_minutes=90,
+        max_interval_minutes=120,
+        ground_temperature_c=12.0,
+    )
+    assert "ground" in result["rooms"]["ground"]["predictors"]
+    assert "attic" not in result["rooms"]["ground"]["predictors"]
+    assert "attic" in result["rooms"]["upstairs"]["predictors"]
+    assert "ground" not in result["rooms"]["upstairs"]["predictors"]
+    assert result["ground_temperature_prior_c"] == 12.0

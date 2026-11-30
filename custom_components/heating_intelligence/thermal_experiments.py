@@ -341,6 +341,14 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
 
     nodes = dict(dynamic)
     nodes["boundary:outdoors"] = {"fixed_temperature_c": outside}
+    # Hold measured attic and configured ground boundaries at their latest
+    # observed/prior temperatures for this experimental forecast. They are
+    # boundary conditions, not invented dynamic capacities.
+    for boundary_id in ("attic:air", "boundary:ground"):
+        boundary = source_nodes.get(boundary_id) or {}
+        boundary_temperature = _number(boundary.get("temperature_c"))
+        if boundary_temperature is not None:
+            nodes[boundary_id] = {"fixed_temperature_c": boundary_temperature}
     usable_paths = []
     skipped_paths = []
     for path in connections:
@@ -354,22 +362,28 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
         if source in dynamic and target in dynamic:
             usable_paths.append({**path, "from": source, "to": target,
                                  "conductance_w_per_k": conductance})
-        elif source in dynamic and target == "boundary:outdoors":
+        elif source in dynamic and target in nodes and "fixed_temperature_c" in nodes[target]:
             usable_paths.append({**path, "from": source, "to": target,
                                  "conductance_w_per_k": conductance})
-        elif target in dynamic and source == "boundary:outdoors":
+        elif target in dynamic and source in nodes and "fixed_temperature_c" in nodes[source]:
             usable_paths.append({**path, "from": source, "to": target,
                                  "conductance_w_per_k": conductance})
         else:
             skipped_paths.append({"path": path.get("path"), "from": source,
                                   "to": target, "reason": "boundary_or_node_not_observed"})
 
-    # Ventilation is a separate configured heat-loss path and is included
-    # alongside opaque/window envelope conductance.
+    # Ventilation is a separate configured heat-loss path. Add it only when
+    # the topology has not already supplied that same ventilation edge.
     for path in model.get("ventilation_paths") or []:
         room_node = path.get("from")
         g = _number(path.get("conductance_w_per_k"))
-        if room_node in dynamic and g is not None and g > 0:
+        already_present = any(
+            link.get("from") == room_node and link.get("to") == "boundary:outdoors"
+            and link.get("path") == "ventilation"
+            and abs((_number(link.get("conductance_w_per_k")) or 0) - (g or 0)) < 1e-6
+            for link in usable_paths
+        )
+        if room_node in dynamic and g is not None and g > 0 and not already_present:
             usable_paths.append({"from": room_node, "to": "boundary:outdoors",
                                  "conductance_w_per_k": g, "path": "ventilation"})
 
@@ -416,11 +430,15 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
         "network_paths_skipped": skipped_paths,
         "energy_balance_checks": energy_checks,
         "outdoor_temperature_c": outside,
-        "boundary_assumption": "outdoor temperature held constant; future weather and gains are not forecast",
+        "boundary_temperatures_c": {
+            key: value["fixed_temperature_c"] for key, value in nodes.items()
+            if key.startswith("boundary:") or key == "attic:air"
+        },
+        "boundary_assumption": "outdoor, attic and ground temperatures are held at their latest observed/configured values; future weather and gains are not forecast",
         "heating_input_assumption": "current calibrated modulation room allocation held constant over each forecast horizon",
         "limitations": [
             "Only rooms with live temperature and accepted effective capacity are simulated.",
-            "Inter-room, envelope and configured ventilation conductances are included when both endpoints are available.",
+            "Inter-room, outdoor-envelope, measured-attic, configured-ground and ventilation paths are included when their boundary temperatures are available.",
             "UFH slab storage is not yet a dynamic state: slab-to-room conductance and slab temperature are not identified, so allocated heat is applied as a room-side input proxy.",
             "Solar and occupancy gains are not converted to watts without calibrated gain parameters.",
             "This is an experimental coupled forecast, not a validated free-running prediction.",

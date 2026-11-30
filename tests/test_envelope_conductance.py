@@ -121,3 +121,25 @@ def test_absolute_anchor_excludes_non_outdoor_and_incomplete_records():
     anchored = build_absolute_anchor_rooms([{"id": "room"}], inventory)
     assert anchored[0]["envelope_conductance_w_per_k"] is None
     assert anchored[0]["envelope_anchor_source"] == "withheld_no_complete_outdoor_UA"
+
+
+def test_partial_outdoor_surface_inventory_cannot_be_used_as_absolute_anchor():
+    from custom_components.heating_intelligence.envelope_conductance import (
+        build_absolute_anchor_rooms,
+    )
+
+    inventory = build_envelope_conductance({
+        "rooms": [{"id": "bedroom", "area_m2": 12.0}],
+        "envelope_surfaces": [
+            {"id": "valid_wall", "room_id": "bedroom", "boundary": "outdoor",
+             "area_m2": 10.0, "u_value_w_m2k": 0.2},
+            {"id": "missing_u_wall", "room_id": "bedroom", "boundary": "outdoor",
+             "area_m2": 4.0},
+        ],
+    })
+    room_inventory = inventory["rooms"]["bedroom"]
+    assert room_inventory["conductance_by_boundary_w_per_k"]["outdoor"] == 2.0
+    assert room_inventory["anchor_complete"] is False
+    anchored = build_absolute_anchor_rooms([{"id": "bedroom"}], inventory)
+    assert anchored[0]["envelope_conductance_w_per_k"] is None
+    assert anchored[0]["envelope_anchor_source"] == "withheld_incomplete_outdoor_surface_inventory"

@@ -104,7 +104,7 @@ def identify_absolute_room_parameters(
             capacity = envelope_g / envelope_rate
             capacity_low = envelope_g / rate_high
             capacity_high = envelope_g / rate_low
-            capacity_source = "explicit_outdoor_anchor_times_multizone_G_over_C"
+            capacity_source = "explicit_outdoor_surface_plus_configured_ventilation_anchor_times_bootstrapped_normalized_G_over_C_rate"
         if physical_fit_available:
             gates["capacity_estimate_available"] = True
             gates["chronological_holdout_beats_persistence"] = bool(physical_fit.get("validated"))

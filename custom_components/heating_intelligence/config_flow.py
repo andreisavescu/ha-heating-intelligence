@@ -145,9 +145,9 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                       "area_m2": float(user_input["area_m2"]),
                       "u_value_w_m2k": float(user_input["u_value_w_m2k"]),
                       "thermal_mass_material": user_input.get("thermal_mass_material", "not_configured"),
-                      "material_thickness_mm": float(user_input["material_thickness_mm"]) if user_input.get("material_thickness_mm") not in (None, "") else None,
-                      "material_density_kg_m3": float(user_input["material_density_kg_m3"]) if user_input.get("material_density_kg_m3") not in (None, "") else None,
-                      "material_specific_heat_j_kgk": float(user_input["material_specific_heat_j_kgk"]) if user_input.get("material_specific_heat_j_kgk") not in (None, "") else None}
+                      "material_thickness_mm": float(user_input["material_thickness_mm"]) if user_input.get("material_thickness_mm") not in (None, "") else (240.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None),
+                      "material_density_kg_m3": float(user_input["material_density_kg_m3"]) if user_input.get("material_density_kg_m3") not in (None, "") else (740.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None),
+                      "material_specific_heat_j_kgk": float(user_input["material_specific_heat_j_kgk"]) if user_input.get("material_specific_heat_j_kgk") not in (None, "") else (840.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)}
             data = dict(self.config_entry.options)
             data["envelope_surfaces"] = [x for x in surfaces if x.get("id") != surface_id] + [record]
             return self.async_create_entry(title="", data=data)

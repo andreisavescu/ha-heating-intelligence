@@ -300,3 +300,40 @@ def test_stage3_exposes_air_only_capacity_as_exploratory_room_model_input():
     assert result["rooms_with_experimental_air_only_capacity"] == 1
     assert result["rooms_with_exploratory_room_capacity"] == 1
     assert result["rooms_with_provisional_effective_capacity"] == 0
+
+
+
+def test_stage3_calculates_static_opaque_envelope_material_capacity():
+    result = MODULE.build_stage3_thermal_capacity(
+        {},
+        [{"id": "living", "name": "Living", "area_m2": 35.0, "volume_m3": 90.0}],
+        {"rooms": {"living": {"conductance_by_boundary_w_per_k": {"outdoor": 5.0}}},
+         "surfaces": [{
+             "id": "external_wall", "name": "External wall", "room_id": "living",
+             "boundary": "outdoor", "area_m2": 10.0,
+             "thermal_mass_material": "cemacon_evoceramic_24_lm",
+             "material_thickness_mm": 240.0,
+             "material_density_kg_m3": 740.0,
+             "material_specific_heat_j_kgk": 840.0,
+         }]},
+    )
+    mass = result["rooms"]["living"]["opaque_envelope_thermal_mass"]
+    assert mass["status"] == "configured_static_material_prior"
+    assert mass["total_mass_kg"] == 1776.0
+    assert mass["total_capacity_wh_per_k"] == 414.4
+    assert mass["layers"][0]["material"] == "cemacon_evoceramic_24_lm"
+    assert "learned separately" in mass["interpretation"]
+
+
+def test_stage3_withholds_opaque_capacity_when_material_properties_are_incomplete():
+    result = MODULE.build_stage3_thermal_capacity(
+        {}, [{"id": "room", "area_m2": 12.0}],
+        {"surfaces": [{
+            "id": "wall", "room_id": "room", "area_m2": 8.0,
+            "material_thickness_mm": 240.0, "material_density_kg_m3": 740.0,
+        }]},
+    )
+    mass = result["rooms"]["room"]["opaque_envelope_thermal_mass"]
+    assert mass["status"] == "not_configured"
+    assert mass["total_capacity_wh_per_k"] is None
+    assert mass["layers"][0]["status"] == "thermal_mass_not_configured"

@@ -2327,6 +2327,7 @@ def test_multizone_identification_adds_measured_attic_boundary_for_upstairs_only
         interval_minutes=30,
         minimum_train_intervals=1,
         minimum_holdout_intervals=1,
+        boundary_conductances_by_room={"upstairs": {"attic": 8.0}},
     )
     assert "attic" in result["rooms"]["upstairs"]["predictors"]
     assert "attic" not in result["rooms"]["living"]["predictors"]
@@ -3116,6 +3117,7 @@ def test_ground_and_attic_predictors_are_selected_per_room_floor():
         max_age_minutes=90,
         max_interval_minutes=120,
         ground_temperature_c=12.0,
+        boundary_conductances_by_room={"upstairs": {"attic": 8.0}},
     )
     assert "ground" in result["rooms"]["ground"]["predictors"]
     assert "attic" not in result["rooms"]["ground"]["predictors"]

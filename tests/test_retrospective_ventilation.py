@@ -50,8 +50,8 @@ def test_window_event_without_co2_decay_is_still_retained():
     samples = [
         _sample("2026-12-01T09:55:00+00:00", "off"),
         _sample("2026-12-01T10:00:00+00:00", "on", co2=600),
-        _sample("2026-12-01T10:03:00+00:00", "on", co2=590),
-        _sample("2026-12-01T10:06:00+00:00", "on", co2=580),
+        _sample("2026-12-01T10:03:00+00:00", "on", co2=610),
+        _sample("2026-12-01T10:06:00+00:00", "on", co2=620),
         _sample("2026-12-01T10:07:00+00:00", "off"),
     ]
     result = build_retrospective_ventilation_learning(

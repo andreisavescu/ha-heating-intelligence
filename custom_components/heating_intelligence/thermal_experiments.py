@@ -14,18 +14,24 @@ def _number(value: Any):
         return None
     return result if math.isfinite(result) else None
 
-def _parameters(rooms, absolute_parameters):
+def _parameters(rooms, absolute_parameters, include_experimental=False):
     result = {}
     for room in rooms:
         room_id = str(room.get("id", "unknown"))
         fit = (absolute_parameters.get("rooms") or {}).get(room_id) or {}
         capacity = _number(fit.get("effective_room_capacity_wh_per_k"))
+        capacity_basis = "identified_or_anchored_room_capacity"
+        if (capacity is None or capacity <= 0) and include_experimental:
+            capacity = _number(fit.get("experimental_room_capacity_wh_per_k"))
+            if capacity is not None and capacity > 0:
+                capacity_basis = "exploratory_air_only_sensible_capacity_lower_bound"
         envelope = _number(fit.get("envelope_anchor_w_per_k"))
         if envelope is None:
             envelope = _number(room.get("envelope_conductance_w_per_k"))
         if capacity is not None and capacity > 0 and envelope is not None and envelope > 0:
             result[room_id] = {
                 "capacity": capacity,
+                "capacity_basis": capacity_basis,
                 "envelope": envelope,
                 "capacity_range": fit.get("effective_room_capacity_range_wh_per_k"),
                 "capacity_validation_status": fit.get("capacity_validation_status"),
@@ -105,7 +111,7 @@ def _initial(room_id, current_rooms):
 def build_predictive_forecast(current_rooms, rooms, absolute_parameters, outdoor_temperature_c,
                               horizons_hours=(1, 3, 6, 12, 24)):
     outside = _number(outdoor_temperature_c)
-    parameters = _parameters(rooms, absolute_parameters)
+    parameters = _parameters(rooms, absolute_parameters, include_experimental=True)
     forecasts = {}
     for room in rooms:
         room_id = str(room.get("id", "unknown"))
@@ -136,7 +142,7 @@ def build_predictive_forecast(current_rooms, rooms, absolute_parameters, outdoor
 
 def build_what_if_simulator(current_rooms, rooms, absolute_parameters, outdoor_temperature_c):
     outside = _number(outdoor_temperature_c)
-    parameters = _parameters(rooms, absolute_parameters)
+    parameters = _parameters(rooms, absolute_parameters, include_experimental=True)
     scenarios = {
         "baseline": {"outdoor_delta_c": 0.0, "additional_gains_w": 0.0},
         "colder_outdoor_5c": {"outdoor_delta_c": -5.0, "additional_gains_w": 0.0},
@@ -309,7 +315,7 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
     source_nodes = model.get("nodes") or {}
     connections = model.get("configured_connections") or []
     room_heat_inputs_w = room_heat_inputs_w or {}
-    params = _parameters(rooms, absolute_parameters)
+    params = _parameters(rooms, absolute_parameters, include_experimental=True)
     dynamic = {}
     room_ids = []
     excluded = {}
@@ -416,6 +422,7 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             "initial_temperature_c": nodes["room:" + room_id]["temperature_c"],
             "initial_temperature_source": "live_room_sensor",
             "heat_input_w": nodes["room:" + room_id]["gains_w"],
+            "capacity_basis": params[room_id].get("capacity_basis"),
             "forecast": room_points[room_id],
         }
     for room_id, reason in excluded.items():
@@ -437,7 +444,8 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
         "boundary_assumption": "outdoor, attic and ground temperatures are held at their latest observed/configured values; future weather and gains are not forecast",
         "heating_input_assumption": "current calibrated modulation room allocation held constant over each forecast horizon",
         "limitations": [
-            "Only rooms with live temperature and accepted effective capacity are simulated.",
+            "Rooms with accepted effective capacity use it; otherwise forecasts may use an explicitly labelled air-only lower-bound capacity.",
+            "Air-only lower-bound forecasts exclude walls, furnishings, floors and UFH slab storage and are not effective room RC models.",
             "Inter-room, outdoor-envelope, measured-attic, configured-ground and ventilation paths are included when their boundary temperatures are available.",
             "UFH slab storage is not yet a dynamic state: slab-to-room conductance and slab temperature are not identified, so allocated heat is applied as a room-side input proxy.",
             "Solar and occupancy gains are not converted to watts without calibrated gain parameters.",

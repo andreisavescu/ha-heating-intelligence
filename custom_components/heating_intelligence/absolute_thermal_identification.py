@@ -105,6 +105,18 @@ def identify_absolute_room_parameters(
             capacity_low = envelope_g / rate_high
             capacity_high = envelope_g / rate_low
             capacity_source = "explicit_outdoor_surface_plus_configured_ventilation_anchor_times_bootstrapped_normalized_G_over_C_rate"
+        elif (
+            envelope_g is not None and envelope_g > 0
+            and envelope_rate is not None and envelope_rate > 1e-8
+        ):
+            # Exploratory fallback: use the best available historical G/C
+            # response even when sample-count or bootstrap gates are not met.
+            # This is deliberately broad and explicitly low-confidence; it is
+            # not eligible for physical validation or solver promotion.
+            capacity = envelope_g / envelope_rate
+            capacity_low = capacity * 0.5
+            capacity_high = capacity * 2.0
+            capacity_source = "low_confidence_historical_envelope_g_over_c_exploratory_estimate"
         if physical_fit_available:
             gates["capacity_estimate_available"] = True
             gates["chronological_holdout_beats_persistence"] = bool(physical_fit.get("validated"))
@@ -174,7 +186,15 @@ def identify_absolute_room_parameters(
                 if gates["capacity_validation_passed"]
                 else "provisional_not_validated"
                 if gates["capacity_estimate_available"]
+                else "exploratory_low_confidence_not_validated"
+                if capacity_source == "low_confidence_historical_envelope_g_over_c_exploratory_estimate"
                 else "withheld_insufficient_identification_evidence"
+            ),
+            "capacity_estimate_quality": (
+                "low_confidence_exploratory"
+                if capacity_source == "low_confidence_historical_envelope_g_over_c_exploratory_estimate"
+                else "provisional_bootstrapped"
+                if capacity is not None else "unavailable"
             ),
             "effective_room_capacity_range_wh_per_k": (
                 {"lower": round(capacity_low, 2), "upper": round(capacity_high, 2)}
@@ -204,8 +224,8 @@ def identify_absolute_room_parameters(
                 "The envelope coefficient is an NNLS boundary solution at zero; this is a non-identifiable "
                 "allocation result, not evidence of zero physical heat loss. Capacity remains withheld. "
                 if zero_boundary_solution else
-                "Insufficient positive response rate, bootstrap uncertainty or training/holdout coverage "
-                "to estimate capacity. No capacity or absolute conductance is inferred."
+                "No positive historical envelope G/C response and configured absolute envelope anchor "
+                "were simultaneously available. Capacity remains withheld."
             ),
         }
     return {

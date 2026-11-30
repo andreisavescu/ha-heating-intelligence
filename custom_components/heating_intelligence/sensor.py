@@ -92,6 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     entities.extend(
         DiagnosticPayloadPartSensor(coordinator, source, part)
         for source in (
+            "overview",
             "physical_model_experiments",
             "physical_model_experiments_diagnostics",
             "stage3_thermal_capacity",
@@ -516,6 +517,8 @@ class UFHHydraulicAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity)
 DIAGNOSTIC_PAYLOAD_PART_SIZE = 9000
 def _diagnostic_payload(coordinator, source: str) -> dict:
     data = coordinator.data
+    if source == "overview":
+        return _build_overview_attributes(data)
     if source == "physical_model_experiments":
         return {
             key: data.get(key, {})
@@ -544,10 +547,24 @@ def _diagnostic_payload(coordinator, source: str) -> dict:
 
 
 def _diagnostic_payload_chunk(coordinator, source: str, part: int) -> tuple[str, int, int]:
-    chunks, total_chars = serialize_payload_chunks(
-        _diagnostic_payload(coordinator, source),
-        DIAGNOSTIC_PAYLOAD_PART_SIZE,
-    )
+    if source == "overview":
+        # The overview is requested by 16 entities on every coordinator update.
+        # Build and serialize it once per data snapshot, not once per chunk.
+        cache = getattr(coordinator, "_overview_payload_cache", None)
+        snapshot = coordinator.data
+        if cache is None or cache[0] is not snapshot:
+            chunks, total_chars = serialize_payload_chunks(
+                _diagnostic_payload(coordinator, source),
+                DIAGNOSTIC_PAYLOAD_PART_SIZE,
+            )
+            coordinator._overview_payload_cache = (snapshot, chunks, total_chars)
+        else:
+            _, chunks, total_chars = cache
+    else:
+        chunks, total_chars = serialize_payload_chunks(
+            _diagnostic_payload(coordinator, source),
+            DIAGNOSTIC_PAYLOAD_PART_SIZE,
+        )
     return (
         chunks[part] if part < len(chunks) else "",
         total_chars,
@@ -567,6 +584,7 @@ class DiagnosticPayloadPartSensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
         self._source = source
         self._part = part
         labels = {
+            "overview": "Overview Payload",
             "physical_model_experiments": "Physical Model Experiments Payload",
             "physical_model_experiments_diagnostics": "Physical Model Diagnostics Payload",
             "stage3_thermal_capacity": "Stage 3 Thermal Capacity Payload",
@@ -593,8 +611,57 @@ class DiagnosticPayloadPartSensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
             "payload_json_chunk": chunk,
         }
 
+def _build_overview_attributes(data: dict) -> dict:
+    """Build the complete overview-card payload once per coordinator snapshot."""
+    rooms = data.get("rooms", {})
+    valid_temps = [r["temperature"] for r in rooms.values() if r.get("temperature") is not None]
+    pumps = data.get("pumps", {})
+    attributes = {
+        "rooms": rooms,
+        "house_assessment": data.get("house_assessment", {}),
+        "indoor_air_quality": data.get("indoor_air_quality", {}),
+        "thermal_model": data.get("thermal_model", {}),
+        "weather": data.get("weather", {}),
+        "attic_thermal": data.get("attic_thermal", {}),
+        "room_count": len(rooms),
+        "heating_rooms": sum(1 for room in rooms.values() if room.get("demand")),
+        "average_room_temperature": round(sum(valid_temps) / len(valid_temps), 1) if valid_temps else None,
+        "water_temperature": data.get("water_temperature"),
+        "water_temperature_entity": data.get("water_temperature_entity"),
+        "water_return_temperature": data.get("water_return_temperature"),
+        "water_return_temperature_entity": data.get("water_return_temperature_entity"),
+        "advanced_heating": data.get("advanced_heating", {}),
+        "pumps": pumps,
+        "pwm_timers": data.get("pwm_timers", {}),
+        "running_pumps": sum(1 for pump in pumps.values() if pump.get("running")),
+        "total_pump_power": round(sum(p["power"] for p in pumps.values() if p.get("power") is not None), 1),
+        "total_pump_energy": round(sum(p["energy"] for p in pumps.values() if p.get("energy") is not None), 3),
+        "pump_synchronization": data.get("sync", {}),
+        "boiler_context": data.get("boiler_context", {}),
+        "pump_sequence": data.get("pump_sequence", {}),
+        "ufh_hydraulics": data.get("ufh_hydraulics", {}),
+        "ufh_topology_audit": data.get("ufh_topology_audit", {}),
+        "heat_delivery_calibration": data.get("heat_delivery_calibration", {}),
+        "boiler_energy_experiment": data.get("boiler_energy_experiment", {}),
+        "algorithm_daily_comparison": data.get("algorithm_daily_comparison", [])[-14:],
+        "daily_heating": data.get("daily", {}),
+        "floor_analysis": data.get("floor_analysis", {}),
+        "floor_performance": data.get("floor_performance", {}),
+        "efficiency": data.get("efficiency", {}),
+        "insights": build_heating_insights(data),
+        "predictions": data.get("predictions", {}),
+        "energy_history": data.get("energy_history", [])[-14:],
+        "system_history": data.get("system_history", [])[-14:],
+        "advanced_diagnostics_summary": {
+            "status": data.get("advanced_diagnostics", {}).get("status"),
+            "checks": data.get("advanced_diagnostics", {}).get("checks", {}),
+        },
+    }
+    return attributes
+
+
 class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
-    """Master sensor used by the Lovelace overview card."""
+    """Master sensor used by the Lovelace overview card; large data is chunked."""
 
     _attr_should_poll = False
 
@@ -613,15 +680,22 @@ class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
     def extra_state_attributes(self):
         data = self.coordinator.data
         rooms = data.get("rooms", {})
-        valid_temps = [r["temperature"] for r in rooms.values() if r.get("temperature") is not None]
         pumps = data.get("pumps", {})
-        attributes = {
-            "rooms": rooms,
-            "house_assessment": data.get("house_assessment", {}),
-            "indoor_air_quality": data.get("indoor_air_quality", {}),
-            "thermal_model": data.get("thermal_model", {}),
-            "weather": data.get("weather", {}),
-            "attic_thermal": data.get("attic_thermal", {}),
+        valid_temps = [
+            room["temperature"] for room in rooms.values()
+            if room.get("temperature") is not None
+        ]
+        _, total_chars, count = _diagnostic_payload_chunk(
+            self.coordinator, "overview", 0
+        )
+        # Retain compact, commonly consumed top-level values for automations.
+        # The complete card contract is served by bounded JSON chunk entities.
+        return {
+            "overview_payload_format": "json_chunks",
+            "overview_payload_part_count": count,
+            "overview_payload_characters": total_chars,
+            "pumps": pumps,
+            "pwm_timers": data.get("pwm_timers", {}),
             "room_count": len(rooms),
             "heating_rooms": sum(1 for room in rooms.values() if room.get("demand")),
             "average_room_temperature": round(sum(valid_temps) / len(valid_temps), 1) if valid_temps else None,
@@ -629,46 +703,19 @@ class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
             "water_temperature_entity": data.get("water_temperature_entity"),
             "water_return_temperature": data.get("water_return_temperature"),
             "water_return_temperature_entity": data.get("water_return_temperature_entity"),
-            "advanced_heating": data.get("advanced_heating", {}),
-            "pumps": pumps,
-            "pwm_timers": data.get("pwm_timers", {}),
             "running_pumps": sum(1 for pump in pumps.values() if pump.get("running")),
-            "total_pump_power": round(sum(p["power"] for p in pumps.values() if p.get("power") is not None), 1),
-            "total_pump_energy": round(sum(p["energy"] for p in pumps.values() if p.get("energy") is not None), 3),
+            "total_pump_power": round(sum(pump["power"] for pump in pumps.values() if pump.get("power") is not None), 1),
+            "total_pump_energy": round(sum(pump["energy"] for pump in pumps.values() if pump.get("energy") is not None), 3),
             "pump_synchronization": data.get("sync", {}),
-            "boiler_context": data.get("boiler_context", {}),
-            "pump_sequence": data.get("pump_sequence", {}),
-            "ufh_hydraulics": data.get("ufh_hydraulics", {}),
-            "ufh_topology_audit": data.get("ufh_topology_audit", {}),
-            "heat_delivery_calibration": data.get("heat_delivery_calibration", {}),
-            "boiler_energy_experiment": data.get("boiler_energy_experiment", {}),
-            "algorithm_daily_comparison": data.get("algorithm_daily_comparison", []),
-            "daily_heating": data.get("daily", {}),
-            "floor_analysis": data.get("floor_analysis", {}),
-            "floor_performance": data.get("floor_performance", {}),
-            "efficiency": data.get("efficiency", {}),
-            "insights": build_heating_insights(data),
-            "predictions": data.get("predictions", {}),
-            "energy_history": data.get("energy_history", [])[-14:],
-            "system_history": data.get("system_history", [])[-14:],
         }
-        attributes["algorithm_daily_comparison"] = data.get("algorithm_daily_comparison", [])[-14:]
-        attributes["advanced_diagnostics_summary"] = {
-            "status": data.get("advanced_diagnostics", {}).get("status"),
-            "checks": data.get("advanced_diagnostics", {}).get("checks", {}),
-        }
-        # The overview is a live card contract, not a diagnostics archive.
-        # Keep histories bounded and remove optional panels only if needed.
-        for optional_key in (
-            "system_history", "energy_history", "algorithm_daily_comparison",
-            "predictions", "advanced_diagnostics_summary", "attic_thermal",
-            "weather", "indoor_air_quality",
-        ):
-            if len(json.dumps(attributes, ensure_ascii=True, separators=(",", ":"), default=str)) <= 12000:
-                break
-            attributes.pop(optional_key, None)
+        # Preserve the legacy room map when it fits comfortably under the
+        # Recorder limit; the complete room map is always present in chunks.
+        room_json = json.dumps(rooms, ensure_ascii=True, separators=(",", ":"), default=str)
+        if len(room_json) <= 7000:
+            attributes["rooms"] = rooms
+        if len(json.dumps(attributes, ensure_ascii=True, separators=(",", ":"), default=str)) > 12000:
+            attributes.pop("rooms", None)
         return attributes
-
 
 
 class AtticTemperatureSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):

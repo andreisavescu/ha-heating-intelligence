@@ -44,6 +44,7 @@ from .thermal_experiments import build_physical_model_validation, build_predicti
 from .recorder_diagnostics import (
     RECORDER_HISTORY_ANALYSIS_VERSION,
     build_recorder_failure_summary,
+    audit_solar_history_metadata,
     recorder_history_cache_ttl,
 )
 from .history_validation import build_recorder_history_summary, build_recorder_room_response, build_preliminary_room_calibration, build_held_out_room_validation, build_house_effective_rc_calibration, build_recorder_calibration_dataset, build_recorder_event_calibration_dataset, build_multizone_response_identification, build_multizone_physical_calibration_readiness, build_ufh_slab_observability, build_thermal_input_energy_observability, build_thermal_input_room_response_alignment, build_room_level_excitation_identifiability, build_water_side_thermal_output, build_floor_thermal_output_observability, build_floor_room_heat_allocation_inference, build_floor_room_demand_lag_analysis, build_solar_room_response_analysis, build_control_event_inventory
@@ -257,6 +258,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             # unit disappears and valid W/m² observations are rejected.
             solar_entity = self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)
             solar_history_metadata_status = "not_configured"
+            solar_history_state_count = 0
+            solar_history_states_with_attributes = 0
+            solar_history_states_with_unit = 0
+            solar_history_unit_counts = {}
             if solar_entity:
                 try:
                     solar_history = await recorder.async_add_executor_job(
@@ -264,13 +269,17 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                         self.hass, start, now, [solar_entity], None,
                         True, False, False, False,
                     )
-                    if solar_entity in solar_history and solar_history[solar_entity]:
-                        history[solar_entity] = solar_history[solar_entity]
-                        solar_history_metadata_status = "available"
-                    else:
-                        solar_history_metadata_status = "no_attribute_history"
+                    solar_states = solar_history.get(solar_entity, []) or []
+                    solar_audit = audit_solar_history_metadata(solar_states)
+                    solar_history_metadata_status = solar_audit["history_metadata_status"]
+                    solar_history_state_count = solar_audit["history_state_count"]
+                    solar_history_states_with_attributes = solar_audit["history_states_with_attributes"]
+                    solar_history_states_with_unit = solar_audit["history_states_with_unit"]
+                    solar_history_unit_counts = solar_audit["recorder_query_unit_counts"]
+                    if solar_states:
+                        history[solar_entity] = solar_states
                 except Exception as err:
-                    solar_history_metadata_status = "unavailable"
+                    solar_history_metadata_status = "query_failed"
                     _LOGGER.warning(
                         "Unable to retrieve solar irradiance Recorder attributes: %s", err
                     )
@@ -406,6 +415,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "current_age_minutes": round(solar_age_minutes, 2) if solar_age_minutes is not None else None,
                 "current_fresh_within_90_minutes": solar_age_minutes is not None and solar_age_minutes <= 90,
                 "history_metadata_status": solar_history_metadata_status,
+                "history_state_count": solar_history_state_count,
+                "history_states_with_attributes": solar_history_states_with_attributes,
+                "history_states_with_unit": solar_history_states_with_unit,
+                "recorder_query_unit_counts": solar_history_unit_counts,
                 "history_unit_counts": identification_dataset.get("solar_radiation_measurement_audit", {}).get("observed_unit_counts", {}),
                 "history_fresh_supported_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("fresh_supported_unit_samples", 0),
                 "history_stale_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("stale_samples", 0),

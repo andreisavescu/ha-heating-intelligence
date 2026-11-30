@@ -463,10 +463,30 @@ class HeatingIntelligenceCard extends HTMLElement {
     this._updatePwmCountdownDisplay();
     this._pwmTicker = setInterval(() => this._updatePwmCountdownDisplay(), 1000);
   }
+  _overviewAttributes(state) {
+    const fallback = state?.attributes || {};
+    const prefix = this._config.entity + "_payload_part_";
+    const expected = Number(fallback.overview_payload_part_count || 0);
+    const parts = Object.entries(this._hass?.states || {})
+      .filter(([entityId]) => entityId.startsWith(prefix))
+      .map(([entityId, partState]) => ({
+        index: Number(entityId.slice(prefix.length)),
+        chunk: partState?.attributes?.payload_json_chunk
+      }))
+      .filter(part => Number.isInteger(part.index) && part.index > 0 && typeof part.chunk === "string")
+      .sort((a, b) => a.index - b.index);
+    if (!parts.length || (expected > 0 && parts.length < expected)) return fallback;
+    try {
+      return JSON.parse(parts.map(part => part.chunk).join(""));
+    } catch (error) {
+      console.warn("Heating Intelligence overview payload is incomplete; using legacy attributes", error);
+      return fallback;
+    }
+  }
   _render() {
     if (!this.shadowRoot || !this._hass || !this._config) return;
     const state = this._hass.states[this._config.entity];
-    const attrs = state?.attributes || {};
+    const attrs = this._overviewAttributes(state);
     const rooms = attrs.rooms || {};
     const pumpEntries = Object.entries(attrs.pumps || {});
     const pumps = pumpEntries.map(([id, pump]) => ({id, ...pump})).sort((a,b) => a.name.localeCompare(b.name));

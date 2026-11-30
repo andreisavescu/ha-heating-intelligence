@@ -3290,6 +3290,8 @@ def build_multizone_response_identification(
     room_connections: list[dict[str, Any]] | None = None,
     post_demand_off_holdoff_hours: float = 0.0,
     ground_temperature_c: float = 12.0,
+    boundary_conductances_by_room: dict[str, dict[str, float]] | None = None,
+    include_ground_prior_in_physical_fit: bool = False,
 ) -> dict[str, Any]:
     """Identify normalized passive room-to-room and envelope response rates from actual room events.
 
@@ -4342,6 +4344,117 @@ def build_multizone_response_identification(
                 })
             else:
                 result["status"] = "non_identifiable_predictor_variation"
+
+        # Independent one-parameter physical fit. Configured path conductances
+        # are held fixed; only inverse room capacity is fitted. The ground
+        # temperature prior is excluded unless the caller confirms a measured
+        # ground sensor, because a fixed prior is not an independent boundary.
+        configured_paths = (boundary_conductances_by_room or {}).get(room_id) or {}
+        path_conductances = {}
+        outdoor_g = numeric(configured_paths.get("outdoor"))
+        if outdoor_g is not None and outdoor_g > 0:
+            path_conductances["envelope"] = outdoor_g
+        for neighbor in room_neighbors.get(room_id, []):
+            neighbor_g = numeric(configured_paths.get("adjacent:" + neighbor))
+            if neighbor_g is not None and neighbor_g > 0:
+                path_conductances[neighbor] = neighbor_g
+        ground_g = numeric(configured_paths.get("ground"))
+        if include_ground_prior_in_physical_fit and ground_g is not None and ground_g > 0:
+            path_conductances["ground"] = ground_g
+        attic_g = numeric(configured_paths.get("attic"))
+        if attic_g is not None and attic_g > 0 and "attic" in predictors:
+            path_conductances["attic"] = attic_g
+        path_indexes = {name: predictors.index(name) for name in path_conductances if name in predictors}
+        physical_rows = []
+        if path_indexes and len(path_indexes) == len(path_conductances):
+            for row in rows:
+                q_w = sum(path_conductances[name] * row[1][index]
+                          for name, index in path_indexes.items())
+                physical_rows.append((row[0], q_w, row[2], row[3]))
+        physical_split = int(len(physical_rows) * train_fraction)
+        physical_train = physical_rows[:physical_split]
+        physical_holdout = physical_rows[physical_split:]
+        physical_fit = {
+            "status": "withheld_insufficient_physical_paths_or_intervals",
+            "method": "configured_conductance_weighted_boundary_flux_single_parameter",
+            "unknown_parameter": "inverse_effective_room_capacity",
+            "configured_path_conductances_w_per_k": path_conductances,
+            "included_paths": list(path_indexes),
+            "excluded_ground_prior": bool("ground" in predictors and not include_ground_prior_in_physical_fit),
+            "training_intervals": len(physical_train),
+            "holdout_intervals": len(physical_holdout),
+            "effective_room_capacity_wh_per_k": None,
+            "capacity_range_90_percent_wh_per_k": None,
+            "holdout_mae_c": None,
+            "persistence_baseline_mae_c": None,
+            "validated": False,
+        }
+        def scalar_fit(selected):
+            if len(selected) < 3:
+                return None
+            weights = [(item[3] / 60.0) ** 2 for item in selected]
+            sw = sum(weights)
+            xbar = sum(w * item[1] for w, item in zip(weights, selected)) / sw
+            ybar = sum(w * item[2] for w, item in zip(weights, selected)) / sw
+            denom = sum(w * (item[1] - xbar) ** 2 for w, item in zip(weights, selected))
+            if denom <= 1e-8:
+                return None
+            slope = sum(w * (item[1] - xbar) * (item[2] - ybar)
+                        for w, item in zip(weights, selected)) / denom
+            intercept = ybar - slope * xbar
+            if not math.isfinite(slope) or slope <= 1e-10:
+                return None
+            return 3600.0 / slope, slope, intercept
+        if (len(physical_train) >= minimum_train_intervals
+                and len(physical_holdout) >= minimum_holdout_intervals):
+            estimate = scalar_fit(physical_train)
+            if estimate is not None:
+                capacity, slope, scalar_intercept = estimate
+                holdout_predictions = [
+                    (scalar_intercept + slope * item[1]) * item[3] / 60.0
+                    for item in physical_holdout
+                ]
+                holdout_changes = [item[2] * item[3] / 60.0 for item in physical_holdout]
+                holdout_mae = sum(abs(a-b) for a,b in zip(holdout_predictions, holdout_changes)) / len(holdout_changes)
+                baseline_mae = sum(abs(value) for value in holdout_changes) / len(holdout_changes)
+                bootstrap_capacities = []
+                if len(physical_train) >= 40:
+                    block = min(4, max(1, len(physical_train)//4))
+                    for replicate in range(80):
+                        indices = _moving_block_bootstrap_indices(
+                            len(physical_train), block, 20261130 + 700001 + replicate
+                        )
+                        boot = scalar_fit([physical_train[index] for index in indices])
+                        if boot is not None:
+                            bootstrap_capacities.append(boot[0])
+                capacity_range = None
+                if len(bootstrap_capacities) >= 40:
+                    ordered = sorted(bootstrap_capacities)
+                    capacity_range = {
+                        "lower": round(ordered[int(.05*(len(ordered)-1))], 2),
+                        "median": round(ordered[int(.50*(len(ordered)-1))], 2),
+                        "upper": round(ordered[int(.95*(len(ordered)-1))], 2),
+                        "successful_replicates": len(ordered),
+                        "requested_replicates": 80,
+                        "block_length_intervals": block,
+                    }
+                physical_fit.update({
+                    "status": "provisional_estimate" if capacity_range else "withheld_insufficient_bootstrap",
+                    "effective_room_capacity_wh_per_k": round(capacity, 2) if capacity_range else None,
+                    "capacity_range_90_percent_wh_per_k": capacity_range,
+                    "inverse_capacity_slope_k_per_hour_per_w": round(slope, 9),
+                    "intercept_c_per_hour": round(scalar_intercept, 6),
+                    "holdout_mae_c": round(holdout_mae, 4),
+                    "persistence_baseline_mae_c": round(baseline_mae, 4),
+                    "validated": bool(capacity_range and holdout_mae < baseline_mae),
+                    "validation_status": "holdout_beats_persistence" if capacity_range and holdout_mae < baseline_mae else "provisional_not_validated",
+                    "capacity_conversion": "C_wh_per_k = 3600 / fitted_slope; response y is K/hour and configured heat flow is W",
+                    "interpretation": "One scalar capacity is fitted against the sum of configured conductance × measured boundary temperature difference. It remains provisional; the chronological holdout is not used for fitting.",
+                })
+            else:
+                physical_fit["status"] = "withheld_nonpositive_or_unexcited_physical_response"
+        result["single_parameter_physical_capacity_fit"] = physical_fit
+
         result["excluded_intervals"] = exclusions
         room_results[room_id] = result
 

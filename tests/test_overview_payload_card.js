@@ -4,6 +4,7 @@ const vm = require("node:vm");
 
 global.HTMLElement = class HTMLElement {};
 global.customElements = { get: () => undefined, define: () => undefined };
+global.window = { customCards: [] };
 const source = fs.readFileSync(
   "custom_components/heating_intelligence/www/heating-intelligence-card.js",
   "utf8"

@@ -126,6 +126,31 @@ def build_stage3_thermal_capacity(
         )
         anchored = absolute.get("rooms", {}).get(rid, {})
         anchor_audit = anchor_audits.get(rid, {})
+        opaque_layers = []
+        opaque_capacity = 0.0
+        opaque_mass = 0.0
+        for surface in (envelope_conductance or {}).get("surfaces", []) or []:
+            if str(surface.get("room_id")) != rid:
+                continue
+            layer_thickness = _positive(surface.get("material_thickness_mm"))
+            layer_density = _positive(surface.get("material_density_kg_m3"))
+            layer_specific_heat = _positive(surface.get("material_specific_heat_j_kgk"))
+            surface_area = _positive(surface.get("area_m2"))
+            valid_layer = all(value is not None for value in (layer_thickness, layer_density, layer_specific_heat, surface_area))
+            layer_mass = surface_area * layer_thickness / 1000.0 * layer_density if valid_layer else None
+            layer_capacity = layer_mass * layer_specific_heat / 3600.0 if layer_mass is not None else None
+            if valid_layer:
+                opaque_mass += layer_mass
+                opaque_capacity += layer_capacity
+            opaque_layers.append({
+                "surface_id": surface.get("id"), "name": surface.get("name"),
+                "boundary": surface.get("boundary"), "material": surface.get("thermal_mass_material", "custom"),
+                "area_m2": surface_area, "thickness_mm": layer_thickness,
+                "density_kg_m3": layer_density, "specific_heat_j_kgk": layer_specific_heat,
+                "mass_kg": round(layer_mass, 2) if layer_mass is not None else None,
+                "thermal_capacity_wh_per_k": round(layer_capacity, 2) if layer_capacity is not None else None,
+                "status": "configured_static_material_prior" if valid_layer else "thermal_mass_not_configured",
+            })
         finish_zones = []
         finish_conductance_area = 0.0
         finish_capacity = 0.0
@@ -221,6 +246,13 @@ def build_stage3_thermal_capacity(
                     "dynamic slab capacity and excludes tile, structural slab, pipe/water and "
                     "temperature-gradient effects."
                 ),
+            },
+            "opaque_envelope_thermal_mass": {
+                "status": "configured_static_material_prior" if opaque_capacity > 0 else "not_configured",
+                "layers": opaque_layers,
+                "total_mass_kg": round(opaque_mass, 2) if opaque_mass > 0 else None,
+                "total_capacity_wh_per_k": round(opaque_capacity, 2) if opaque_capacity > 0 else None,
+                "interpretation": "Static material capacity from configured surface area, layer thickness, dry density and specific heat. It is not assumed to be instantaneously coupled to room air; dynamic participation and wall-to-air conductance must be learned separately.",
             },
             "floor_finish": {
                 "status": "configured" if finish_zones else "not_configured",

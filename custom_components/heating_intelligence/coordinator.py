@@ -42,6 +42,7 @@ from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_
 from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
 from .learning_events import build_learning_questions
+from .occupancy_gain_learning import build_occupancy_gain_model
 from .thermal_experiments import build_physical_model_validation, build_predictive_forecast, build_what_if_simulator, build_simulation_audit, build_coupled_network_forecast, build_coupled_network_validation, select_predictive_forecast
 from .recorder_diagnostics import (
     RECORDER_HISTORY_ANALYSIS_VERSION,
@@ -757,6 +758,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             configured_rooms,
             self.learning_answers,
         )
+        snapshot["occupancy_gain_learning"] = build_occupancy_gain_model(
+            self.learning_answers,
+            snapshot.get("stage6_gain_model", {}),
+        )
 
     async def async_answer_learning_question(self, event_id: str, answer: str, notes: str = "") -> None:
         """Persist a user-labelled contextual observation."""
@@ -772,6 +777,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         await self._learning_store.async_save({"answers": self.learning_answers, "notification_signature": self._learning_notification_signature})
         updated = dict(self.data or {})
         updated["learning_questions"] = build_learning_questions(self._identification_dataset_samples or [], self.entry.options.get(CONF_ROOMS, []), self.learning_answers)
+        updated["occupancy_gain_learning"] = build_occupancy_gain_model(
+            self.learning_answers, updated.get("stage6_gain_model", {}),
+        )
         self.async_set_updated_data(updated)
         await self._async_update_learning_notification(updated["learning_questions"])
 

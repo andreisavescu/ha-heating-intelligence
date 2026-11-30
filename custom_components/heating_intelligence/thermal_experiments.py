@@ -22,6 +22,12 @@ def _parameters(rooms, absolute_parameters, include_experimental=False):
         physical_fit = fit.get("effective_room_capacity") or fit
         capacity = _number(physical_fit.get("effective_room_capacity_wh_per_k"))
         capacity_basis = "identified_or_anchored_room_capacity"
+        estimate_quality = physical_fit.get("capacity_estimate_quality")
+        if estimate_quality == "low_confidence_exploratory":
+            if include_experimental:
+                capacity_basis = "exploratory_low_confidence_historical_response_capacity"
+            else:
+                capacity = None
         if (capacity is None or capacity <= 0) and include_experimental:
             capacity = _number(physical_fit.get("experimental_room_capacity_wh_per_k"))
             if capacity is not None and capacity > 0:
@@ -49,6 +55,7 @@ def _parameters(rooms, absolute_parameters, include_experimental=False):
                 "envelope": envelope,
                 "capacity_range": fit.get("effective_room_capacity_range_wh_per_k"),
                 "capacity_validation_status": fit.get("capacity_validation_status"),
+                "capacity_estimate_quality": fit.get("capacity_estimate_quality"),
                 "bootstrap_successful_replicates": int(fit.get("bootstrap_successful_replicates") or 0),
             }
     return result

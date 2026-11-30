@@ -4,7 +4,22 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from bisect import bisect_right
 import math
+import random
 from typing import Any
+
+
+def _moving_block_bootstrap_indices(length: int, block_length: int, seed: int) -> list[int]:
+    """Return a seeded moving-block bootstrap sample of row indices."""
+    if length <= 0:
+        return []
+    block_length = max(1, min(int(block_length), length))
+    rng = random.Random(int(seed))
+    selected: list[int] = []
+    max_start = length - block_length
+    while len(selected) < length:
+        start = rng.randrange(max_start + 1)
+        selected.extend(range(start, start + block_length))
+    return selected[:length]
 
 
 def _timestamp(state: Any) -> datetime | None:
@@ -611,14 +626,10 @@ def build_house_effective_rc_calibration(
     bootstrap_replicates = 80 if n >= 40 else 0
     if bootstrap_replicates:
         for replicate in range(bootstrap_replicates):
-            selected = []
-            block_number = 0
-            while len(selected) < n:
-                max_start = n - bootstrap_block_length
-                start_index = (replicate * 37 + block_number * 17) % (max_start + 1)
-                selected.extend(observations[start_index:start_index + bootstrap_block_length])
-                block_number += 1
-            selected = selected[:n]
+            selected_indices = _moving_block_bootstrap_indices(
+                n, bootstrap_block_length, 20261130 + replicate
+            )
+            selected = [observations[index] for index in selected_indices]
             bx = [item[0] for item in selected]
             by = [item[1] for item in selected]
             bx_bar, by_bar = sum(bx) / n, sum(by) / n
@@ -2539,14 +2550,9 @@ def _partial_correlation_block_sensitivity(
     block = min(block_length, max(1, n // 4))
     values = []
     for replicate in range(replicates):
-        selected = []
-        block_number = 0
-        while len(selected) < n:
-            max_start = n - block
-            start_index = (replicate * 37 + block_number * 17) % (max_start + 1)
-            selected.extend(range(start_index, start_index + block))
-            block_number += 1
-        selected = selected[:n]
+        selected = _moving_block_bootstrap_indices(
+            n, block, 20261130 + 200_003 + replicate
+        )
         sample_covariates = {
             name: [series[index] for index in selected]
             for name, series in covariates.items()
@@ -3215,14 +3221,10 @@ def _multizone_holdout_diagnostics(
     requested = replicates if count >= 20 else 0
     if requested:
         for replicate in range(requested):
-            selected = []
-            block_number = 0
-            while len(selected) < count:
-                max_start = count - block_length
-                start_index = (replicate * 29 + block_number * 13) % (max_start + 1)
-                selected.extend(residuals[start_index:start_index + block_length])
-                block_number += 1
-            selected = selected[:count]
+            selected_indices = _moving_block_bootstrap_indices(
+                count, block_length, 20261130 + 100_003 + replicate
+            )
+            selected = [residuals[index] for index in selected_indices]
             mae_values.append(sum(abs(value) for value in selected) / count)
             rmse_values.append(math.sqrt(sum(value * value for value in selected) / count))
     def percentile(values, fraction):
@@ -3286,6 +3288,8 @@ def build_multizone_response_identification(
     max_age_minutes: float = 45.0,
     max_interval_minutes: float = 120.0,
     room_connections: list[dict[str, Any]] | None = None,
+    post_demand_off_holdoff_hours: float = 0.0,
+    ground_temperature_c: float = 12.0,
 ) -> dict[str, Any]:
     """Identify normalized passive room-to-room and envelope response rates from actual room events.
 
@@ -3304,6 +3308,10 @@ def build_multizone_response_identification(
         raise ValueError("Maximum predictor condition number must be finite and greater than 1")
     if not math.isfinite(max_age_minutes) or max_age_minutes < 0:
         raise ValueError("Maximum sensor age must be finite and non-negative")
+    if not math.isfinite(post_demand_off_holdoff_hours) or post_demand_off_holdoff_hours < 0:
+        raise ValueError("Post-demand-off hold-off must be finite and non-negative")
+    if not math.isfinite(ground_temperature_c):
+        raise ValueError("Ground temperature prior must be finite")
     configured_room_ids = [str(room.get("id", "unknown")) for room in rooms]
     room_by_id = {str(room.get("id", "unknown")): room for room in rooms}
     # A room without any numeric Recorder temperature observation cannot be
@@ -3398,7 +3406,21 @@ def build_multizone_response_identification(
             [other for other in room_ids if other != room_id]
             if not event_mode else list(room_neighbors.get(room_id, []))
         )
-        if room_by_id.get(room_id, {}).get("floor") == "upstairs" and attic_predictor_available:
+        room_floor = str(room_by_id.get(room_id, {}).get("floor") or "").lower()
+        room_attic_samples = sum(
+            numeric((sample.get("channels") or {}).get("attic_temperature")) is not None
+            and (numeric((sample.get("channels") or {}).get("attic_temperature_age_minutes")) is None
+                 or numeric((sample.get("channels") or {}).get("attic_temperature_age_minutes")) <= max_age_minutes)
+            for sample in samples
+        )
+        room_attic_predictor_available = (
+            room_floor == "upstairs" and bool(samples)
+            and room_attic_samples / len(samples) >= 0.7
+        )
+        room_ground_predictor_available = room_floor in {"ground_floor", "ground", "downstairs"}
+        if room_ground_predictor_available:
+            predictors.append("ground")
+        if room_attic_predictor_available:
             predictors.append("attic")
         rows = []
         exclusions = {
@@ -3418,8 +3440,14 @@ def build_multizone_response_identification(
             "stale_ac_or_boiler_telemetry": 0,
             "unsupported_solar_unit": 0,
             "attic_missing_or_stale": 0,
+            "post_demand_off_holdoff": 0,
+            "window_sensor_missing": 0,
             "invalid_interval": 0,
         }
+        window_sensor_available = any(
+            _switch_state(((sample.get("rooms") or {}).get(room_id) or {}).get("window")) is not None
+            for sample in samples
+        )
         if event_mode:
             # The input is a union of room temperature and control events. A
             # target room's own temperature observation is present only when
@@ -3519,7 +3547,21 @@ def build_multizone_response_identification(
                 (stamp0, first, stamp1, second, [])
                 for (stamp0, first), (stamp1, second) in zip(parsed, parsed[1:])
             ]
+        demand_off_timestamps: list[datetime] = []
+        previous_demand_state = None
+        for event_stamp, event_row in parsed:
+            event_demand = _switch_state(
+                ((event_row.get("rooms") or {}).get(room_id) or {}).get("demand")
+            )
+            if event_demand is False and previous_demand_state is not False:
+                demand_off_timestamps.append(event_stamp)
+            if event_demand is not None:
+                previous_demand_state = event_demand
+
         for stamp0, first, stamp1, second, intermediate_rows in interval_pairs:
+            if not window_sensor_available:
+                exclusions["window_sensor_missing"] += 1
+                continue
             first_rooms, second_rooms = first.get("rooms", {}), second.get("rooms", {})
             target_first = first_rooms.get(room_id, {})
             target_second = second_rooms.get(room_id, {})
@@ -3579,6 +3621,13 @@ def build_multizone_response_identification(
             if not clean_states:
                 exclusions["target_demand_or_window_not_confirmed_off_closed"] += 1
                 continue
+            if post_demand_off_holdoff_hours > 0:
+                off_index = bisect_right(demand_off_timestamps, stamp0) - 1
+                if (off_index < 0 or
+                        (stamp0 - demand_off_timestamps[off_index]).total_seconds()
+                        < post_demand_off_holdoff_hours * 3600):
+                    exclusions["post_demand_off_holdoff"] += 1
+                    continue
             first_channels, second_channels = first.get("channels", {}), second.get("channels", {})
             solar0 = numeric(first_channels.get("solar_radiation"))
             solar1 = numeric(second_channels.get("solar_radiation"))
@@ -3700,7 +3749,8 @@ def build_multizone_response_identification(
                 exclusions["non_contiguous_or_missing_temperature"] += 1
                 continue
             dt_hours = elapsed_minutes / 60
-            x = [(outside0 + outside1) / 2 - (temps0[room_id] + temps1[room_id]) / 2]
+            room_mean_temperature = (temps0[room_id] + temps1[room_id]) / 2
+            x = [(outside0 + outside1) / 2 - room_mean_temperature]
             if event_mode:
                 # A configured neighbour is a predictor only when both endpoint
                 # temperatures are present and fresh. Never substitute a stale
@@ -3728,6 +3778,8 @@ def build_multizone_response_identification(
                     (temps0[other] + temps1[other] - temps0[room_id] - temps1[room_id]) / 2
                     for other in room_ids if other != room_id
                 )
+            if "ground" in predictors:
+                x.append(ground_temperature_c - room_mean_temperature)
             if "attic" in predictors:
                 attic0 = numeric(first_channels.get("attic_temperature"))
                 attic1 = numeric(second_channels.get("attic_temperature"))
@@ -3793,13 +3845,31 @@ def build_multizone_response_identification(
                 },
             },
         }
+        if not window_sensor_available:
+            result["status"] = "window_sensor_missing"
+            result["window_sensor_status"] = "missing"
+            result["interpretation"] = (
+                "Room response identification is withheld because no usable window-contact "
+                "history was supplied; the model does not silently treat an unobserved window "
+                "as confirmed closed."
+            )
+            room_results[room_id] = result
+            continue
+        result["window_sensor_status"] = "available"
         if len(train) >= minimum_train_intervals and len(holdout) >= minimum_holdout_intervals:
-            # Non-negative coordinate descent with an unpenalized intercept.
-            # Scale predictors by their RMS magnitude for numerical stability.
+            # Fit integrated temperature changes: weighting rate residuals by
+            # interval_hours**2 is equivalent to fitting ΔT on gradient × Δt.
+            # This matches the held-out ΔT loss and reduces quantization bias.
             p = len(predictors)
-            means = [sum(row[1][j] for row in train) / len(train) for j in range(p)]
+            weights = [(row[3] / 60.0) ** 2 for row in train]
+            weight_sum = sum(weights)
+            means = [
+                sum(weight * row[1][j] for weight, row in zip(weights, train)) / weight_sum
+                for j in range(p)
+            ]
             scales = [
-                math.sqrt(sum((row[1][j] - means[j]) ** 2 for row in train) / len(train))
+                math.sqrt(sum(weight * (row[1][j] - means[j]) ** 2
+                              for weight, row in zip(weights, train)) / weight_sum)
                 for j in range(p)
             ]
             # Report the actual temperature-gradient excitation for each
@@ -3916,10 +3986,15 @@ def build_multizone_response_identification(
                     room_results[room_id] = result
                     continue
                 ys = [row[2] for row in train]
-                y_mean = sum(ys) / len(ys)
-                design = [[(row[1][j] - means[j]) / scales[j] for j in range(p)] for row in train]
+                y_mean = sum(weight * y for weight, y in zip(weights, ys)) / weight_sum
+                root_weights = [math.sqrt(weight) for weight in weights]
+                design = [
+                    [(row[1][j] - means[j]) / scales[j] * root_weight for j in range(p)]
+                    for row, root_weight in zip(train, root_weights)
+                ]
                 coefficients = [0.0] * p
-                residual = [y - y_mean for y in ys]
+                residual = [(y - y_mean) * root_weight
+                            for y, root_weight in zip(ys, root_weights)]
                 for _ in range(1200):
                     largest_change = 0.0
                     for j in range(p):
@@ -3947,26 +4022,31 @@ def build_multizone_response_identification(
                 # deterministic and reproducible without a random seed.
                 bootstrap_block_length = min(4, max(1, len(train) // 4))
                 bootstrap_replicates = 80 if len(train) >= 40 else 0
+                bootstrap_seed = 20261130
                 bootstrap_coefficients = [[] for _ in range(p)]
                 bootstrap_rejected_non_identifiable = 0
 
                 def fit_bootstrap_rows(bootstrap_rows):
                     nonlocal bootstrap_rejected_non_identifiable
                     count = len(bootstrap_rows)
+                    local_weights = [(row[3] / 60.0) ** 2 for row in bootstrap_rows]
+                    local_weight_sum = sum(local_weights)
+                    local_root_weights = [math.sqrt(weight) for weight in local_weights]
                     local_means = [
-                        sum(row[1][j] for row in bootstrap_rows) / count
+                        sum(weight * row[1][j] for weight, row in zip(local_weights, bootstrap_rows)) / local_weight_sum
                         for j in range(p)
                     ]
                     local_scales = [
-                        math.sqrt(sum((row[1][j] - local_means[j]) ** 2 for row in bootstrap_rows) / count)
+                        math.sqrt(sum(weight * (row[1][j] - local_means[j]) ** 2
+                                      for weight, row in zip(local_weights, bootstrap_rows)) / local_weight_sum)
                         for j in range(p)
                     ]
                     if any(scale <= 1e-5 for scale in local_scales):
                         bootstrap_rejected_non_identifiable += 1
                         return None
                     local_design = [
-                        [(row[1][j] - local_means[j]) / local_scales[j] for j in range(p)]
-                        for row in bootstrap_rows
+                        [(row[1][j] - local_means[j]) / local_scales[j] * root_weight for j in range(p)]
+                        for row, root_weight in zip(bootstrap_rows, local_root_weights)
                     ]
                     local_gram = [
                         [sum(row[i] * row[j] for row in local_design) / count for j in range(p)]
@@ -3985,9 +4065,10 @@ def build_multizone_response_identification(
                     if local_condition > max_predictor_condition_number:
                         bootstrap_rejected_non_identifiable += 1
                         return None
-                    local_y_mean = sum(row[2] for row in bootstrap_rows) / count
+                    local_y_mean = sum(weight * row[2] for weight, row in zip(local_weights, bootstrap_rows)) / local_weight_sum
                     local_coefficients = [0.0] * p
-                    local_residual = [row[2] - local_y_mean for row in bootstrap_rows]
+                    local_residual = [(row[2] - local_y_mean) * root_weight
+                                      for row, root_weight in zip(bootstrap_rows, local_root_weights)]
                     for _ in range(500):
                         largest_change = 0.0
                         for j in range(p):
@@ -4153,18 +4234,10 @@ def build_multizone_response_identification(
                 if bootstrap_replicates:
                     n_train = len(train)
                     for replicate in range(bootstrap_replicates):
-                        bootstrap_rows = []
-                        block_number = 0
-                        while len(bootstrap_rows) < n_train:
-                            max_start = n_train - bootstrap_block_length
-                            start_index = (
-                                replicate * 37 + block_number * 17
-                            ) % (max_start + 1)
-                            bootstrap_rows.extend(
-                                train[start_index:start_index + bootstrap_block_length]
-                            )
-                            block_number += 1
-                        bootstrap_rows = bootstrap_rows[:n_train]
+                        selected_indices = _moving_block_bootstrap_indices(
+                            n_train, bootstrap_block_length, bootstrap_seed + replicate
+                        )
+                        bootstrap_rows = [train[index] for index in selected_indices]
                         estimate = fit_bootstrap_rows(bootstrap_rows)
                         if estimate is not None:
                             for j, value in enumerate(estimate):
@@ -4217,8 +4290,10 @@ def build_multizone_response_identification(
                     "unmeasured gains, model misspecification or uncertainty in room heat delivery."
                 )
                 fitted = [intercept + sum(physical[j] * row[1][j] for j in range(p)) for row in train]
-                residual_sum = sum((pred - row[2]) ** 2 for pred, row in zip(fitted, train))
-                total_sum = sum((row[2] - y_mean) ** 2 for row in train)
+                residual_sum = sum(weight * (pred - row[2]) ** 2
+                                   for weight, pred, row in zip(weights, fitted, train))
+                total_sum = sum(weight * (row[2] - y_mean) ** 2
+                                for weight, row in zip(weights, train))
                 r2 = max(0.0, min(1.0, 1 - residual_sum / total_sum)) if total_sum > 1e-10 else None
                 errors, baseline = [], []
                 for _, x, observed_rate, elapsed in holdout:
@@ -4248,6 +4323,12 @@ def build_multizone_response_identification(
                     "holdout_rmse_c": round(rmse, 4),
                     "persistence_baseline_mae_c": round(baseline_mae, 4),
                     "nonzero_predictors": sum(value > 1e-5 for value in physical),
+                    "coefficient_boundary_status": (
+                        "envelope_at_zero_boundary" if physical[0] <= 1e-8 else "interior_envelope_solution"
+                    ),
+                    "zero_boundary_predictors": [
+                        key for key, value in zip(predictors, physical) if value <= 1e-8
+                    ],
                     "identifiability_note": (
                         "No severe pairwise predictor collinearity was detected in the training set; "
                         "this is a screening diagnostic, not proof of full multivariate identifiability."
@@ -4338,6 +4419,11 @@ def build_multizone_response_identification(
         "train_fraction": train_fraction,
         "max_predictor_correlation_threshold": max_predictor_correlation,
         "identifiability_method": "pairwise_correlation_and_full_standardized_training_matrix_condition_number",
+        "post_demand_off_holdoff_hours": post_demand_off_holdoff_hours,
+        "ground_temperature_prior_c": ground_temperature_c,
+        "regression_objective": "interval_integrated_temperature_change_weighted_least_squares",
+        "bootstrap_method": "seeded_moving_block_bootstrap_with_replacement",
+        "bootstrap_seed": 20261130,
         "configured_rooms": len(configured_room_ids),
         "observed_rooms": len(room_ids),
         "excluded_unobserved_rooms": excluded_unobserved_rooms,

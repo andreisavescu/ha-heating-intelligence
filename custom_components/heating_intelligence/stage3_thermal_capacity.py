@@ -60,7 +60,7 @@ def build_stage3_thermal_capacity(
             else legacy_anchor
         )
         anchor_source = (
-            "withheld_incomplete_surface_inventory_missing_opaque_outdoor_surface"
+            "withheld_incomplete_surface_inventory_missing_complete_outdoor_surface"
             if anchor_incomplete else
             "explicit_envelope_surface_outdoor_boundary"
             if has_surface_inventory and outdoor_ua is not None else
@@ -68,7 +68,7 @@ def build_stage3_thermal_capacity(
             if not has_surface_inventory and legacy_anchor is not None else "missing"
         )
         withheld_reason = (
-            "no_opaque_outdoor_surface_record" if anchor_incomplete else
+            "no_complete_outdoor_surface_record" if anchor_incomplete else
             "missing_or_invalid_outdoor_surface_ua" if anchor is None else None
         )
         anchor_audits[rid] = {
@@ -184,7 +184,7 @@ def build_stage3_thermal_capacity(
                 "available"
                 if _positive(anchored.get("envelope_anchor_w_per_k")) is not None
                 else "withheld_incomplete_surface_inventory"
-                if anchor_audit.get("withheld_reason") == "no_opaque_outdoor_surface_record"
+                if anchor_audit.get("withheld_reason") == "no_complete_outdoor_surface_record"
                 else "missing"
             ),
             "envelope_anchor_audit": anchor_audit,

@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from .const import MULTIZONE_MINIMUM_TRAIN_INTERVALS, MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
+
 
 def _number(value: Any) -> float | None:
     try:
@@ -64,16 +66,18 @@ def identify_absolute_room_parameters(
                 and int(envelope_range.get("successful_replicates") or 0) >= 40
             ),
             "fit_has_training_and_holdout": (
-                int(fit.get("training_intervals") or 0) >= 8
-                and int(fit.get("holdout_intervals") or 0) >= 4
+                int(fit.get("training_intervals") or 0) >= MULTIZONE_MINIMUM_TRAIN_INTERVALS
+                and int(fit.get("holdout_intervals") or 0) >= MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
             ),
         }
+        zero_boundary_solution = envelope_rate is not None and envelope_rate <= 1e-8
         promotion_gates = {
             **estimation_gates,
             "chronological_holdout_beats_persistence": holdout_better,
         }
         gates = {
             **estimation_gates,
+            "envelope_rate_boundary_solution": zero_boundary_solution,
             "chronological_holdout_beats_persistence": holdout_better,
             "capacity_estimate_available": all(estimation_gates.values()),
             "capacity_validation_passed": all(promotion_gates.values()),
@@ -102,7 +106,7 @@ def identify_absolute_room_parameters(
                         and path_low >= 0 and path_high >= path_low else None
                     ),
                     "source": (
-                        "configured_envelope_conductance_anchor_times_identified_normalized_rate"
+                        "configured_outdoor_surface_plus_ventilation_anchor_times_identified_normalized_rate"
                     ),
                 }
             identified += 1
@@ -112,11 +116,12 @@ def identify_absolute_room_parameters(
                 if capacity is not None and holdout_better
                 else "anchored_absolute_estimate_provisional_unvalidated"
                 if capacity is not None
-                else "absolute_parameters_withheld"
+                else "absolute_parameters_withheld_zero_boundary_solution"
+                if zero_boundary_solution else "absolute_parameters_withheld"
             ),
             "effective_room_capacity_wh_per_k": round(capacity, 2) if capacity is not None else None,
             "effective_room_capacity_source": (
-                "explicit_outdoor_envelope_UA_anchor_times_bootstrapped_normalized_G_over_C_rate"
+                "explicit_outdoor_surface_plus_configured_ventilation_anchor_times_bootstrapped_normalized_G_over_C_rate"
                 if capacity is not None else None
             ),
             "envelope_conductance_configured": envelope_g is not None and envelope_g > 0,
@@ -146,6 +151,9 @@ def identify_absolute_room_parameters(
                 "available for experimental simulation, but is not promoted as validated unless the "
                 "chronological holdout beats persistence. Bootstrap ranges omit anchor and model uncertainty."
                 if capacity is not None else
+                "The envelope coefficient is an NNLS boundary solution at zero; this is a non-identifiable "
+                "allocation result, not evidence of zero physical heat loss. Capacity remains withheld. "
+                if zero_boundary_solution else
                 "Insufficient positive response rate, bootstrap uncertainty or training/holdout coverage "
                 "to estimate capacity. No capacity or absolute conductance is inferred."
             ),

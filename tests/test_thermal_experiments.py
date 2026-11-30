@@ -382,3 +382,46 @@ def test_event_coupled_validation_rejects_unknown_solar_units_when_configured():
     )
     assert result["rooms_scored"] == 0
     assert result["rooms"]["living"]["rejected_intervals"]["solar_missing_stale_unsupported_or_high"] > 0
+
+
+def test_coupled_forecast_uses_measured_attic_and_configured_ground_boundaries():
+    rooms = [{"id": "living", "floor": "ground_floor", "envelope_conductance_w_per_k": 5.0}]
+    params = {"rooms": {"living": {"effective_room_capacity_wh_per_k": 1000.0}}}
+    network = {
+        "nodes": {
+            "attic:air": {"temperature_c": 12.0},
+            "boundary:ground": {"temperature_c": 11.5},
+        },
+        "configured_connections": [
+            {"from": "room:living", "to": "boundary:outdoors",
+             "conductance_w_per_k": 5.0, "path": "room_envelope"},
+            {"from": "room:living", "to": "attic:air",
+             "conductance_w_per_k": 2.0, "path": "attic_floor"},
+            {"from": "room:living", "to": "boundary:ground",
+             "conductance_w_per_k": 3.0, "path": "ground"},
+        ],
+    }
+    result = MODULE.build_coupled_network_forecast(
+        {"living": {"temperature": 21.0}}, rooms, params, 5.0,
+        network, {}, horizons_hours=(1,),
+    )
+    assert result["rooms_simulated"] == 1
+    assert result["network_paths_used"] == 3
+    assert result["boundary_temperatures_c"]["attic:air"] == 12.0
+    assert result["boundary_temperatures_c"]["boundary:ground"] == 11.5
+
+
+def test_coupled_forecast_does_not_add_duplicate_ventilation_path():
+    rooms = [{"id": "living", "envelope_conductance_w_per_k": 5.0}]
+    params = {"rooms": {"living": {"effective_room_capacity_wh_per_k": 1000.0}}}
+    ventilation = {"from": "room:living", "to": "boundary:outdoors",
+                   "conductance_w_per_k": 1.5, "path": "ventilation"}
+    network = {
+        "configured_connections": [ventilation],
+        "ventilation_paths": [ventilation],
+    }
+    result = MODULE.build_coupled_network_forecast(
+        {"living": {"temperature": 21.0}}, rooms, params, 5.0,
+        network, {}, horizons_hours=(1,),
+    )
+    assert result["network_paths_used"] == 1

@@ -63,7 +63,7 @@ def test_stage3_uses_explicit_outdoor_ua_not_other_boundaries_as_anchor():
         }}},
     )
     assert result["rooms"]["room"]["envelope_anchor_source"] == (
-        "explicit_envelope_surface_outdoor_boundary"
+        "explicit_outdoor_surface_ventilation_not_configured"
     )
     assert result["rooms"]["room"]["effective_room_capacity"]["envelope_anchor_w_per_k"] == 4.0
 
@@ -75,7 +75,7 @@ def test_stage3_withholds_screed_capacity_without_room_area():
     assert slab["estimated_capacity_wh_per_k"] is None
 
 
-def test_stage3_withholds_absolute_anchor_for_window_only_surface_inventory():
+def test_stage3_accepts_complete_window_only_surface_inventory():
     result = MODULE.build_stage3_thermal_capacity(
         {"rooms": {"room": {"normalized_rates_per_hour": {"envelope": 0.1}}}},
         [{"id": "room", "area_m2": 10, "envelope_conductance_w_per_k": 8.0}],
@@ -87,9 +87,9 @@ def test_stage3_withholds_absolute_anchor_for_window_only_surface_inventory():
     )
     room = result["rooms"]["room"]
     assert room["envelope_anchor_source"] == (
-        "withheld_incomplete_surface_inventory_missing_opaque_outdoor_surface"
+        "explicit_outdoor_surface_ventilation_not_configured"
     )
-    assert room["effective_room_capacity"]["envelope_anchor_w_per_k"] is None
+    assert room["effective_room_capacity"]["envelope_anchor_w_per_k"] == 2.0
 
 
 
@@ -102,12 +102,14 @@ def test_stage3_keeps_downstairs_incomplete_surface_inventory_withheld():
             "conductance_by_boundary_w_per_k": {"outdoor": 9.6945},
             "opaque_surface_counts": {"outdoor": 0},
             "window_record_count": 4,
+            "anchor_complete": False,
+            "incomplete_outdoor_record_count": 1,
         }}},
     )
     room = result["rooms"]["living"]
     assert room["effective_room_capacity"]["envelope_anchor_w_per_k"] is None
     assert room["envelope_anchor_source"] == (
-        "withheld_incomplete_surface_inventory_missing_opaque_outdoor_surface"
+        "withheld_incomplete_surface_inventory_missing_complete_outdoor_surface"
     )
     assert room["envelope_anchor_status"] == "withheld_incomplete_surface_inventory"
 
@@ -213,3 +215,43 @@ def test_stage3_keeps_each_rooms_outdoor_anchor_and_audit_metadata_isolated():
     assert rooms["window_only"]["envelope_anchor_audit"]["outdoor_surface_ua_w_per_k"] == 0.9158
     assert rooms["window_only"]["envelope_anchor_audit"]["anchor_used_w_per_k"] is None
     assert rooms["window_only"]["envelope_anchor_status"] == "withheld_incomplete_surface_inventory"
+
+
+def test_stage3_includes_configured_ventilation_in_outdoor_absolute_anchor():
+    result = MODULE.build_stage3_thermal_capacity(
+        {},
+        [{"id": "bedroom", "area_m2": 12.0, "volume_m3": 30.0,
+          "air_changes_per_hour": 0.5}],
+        {"rooms": {"bedroom": {
+            "conductance_by_boundary_w_per_k": {"outdoor": 4.0},
+            "opaque_surface_counts": {"outdoor": 1},
+            "window_record_count": 0,
+            "anchor_complete": True,
+        }}},
+    )
+    room = result["rooms"]["bedroom"]
+    assert room["effective_room_capacity"]["envelope_anchor_w_per_k"] == 9.025
+    assert room["envelope_anchor_audit"]["outdoor_surface_ua_w_per_k"] == 4.0
+    assert room["envelope_anchor_audit"]["ventilation_conductance_w_per_k"] == 5.025
+    assert room["envelope_anchor_audit"]["ventilation_source"] == "configured_room_volume_and_ach"
+
+
+def test_zero_envelope_nnls_boundary_is_reported_as_non_identifiable_not_zero_heat_loss():
+    result = MODULE.build_stage3_thermal_capacity(
+        {"rooms": {"bedroom": {
+            "normalized_rates_per_hour": {"envelope": 0.0},
+            "coefficient_uncertainty": {"envelope": {
+                "lower_90_percentile_1_per_hour": 0.0,
+                "median_1_per_hour": 0.0,
+                "upper_90_percentile_1_per_hour": 0.0,
+                "successful_replicates": 80,
+            }},
+            "training_intervals": 40,
+            "holdout_intervals": 12,
+        }}},
+        [{"id": "bedroom", "area_m2": 12.0, "envelope_conductance_w_per_k": 5.0}],
+    )
+    capacity = result["rooms"]["bedroom"]["effective_room_capacity"]
+    assert capacity["status"] == "absolute_parameters_withheld_zero_boundary_solution"
+    assert capacity["effective_room_capacity_wh_per_k"] is None
+    assert capacity["gates"]["envelope_rate_boundary_solution"] is True

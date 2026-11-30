@@ -34,6 +34,9 @@ def build_envelope_conductance(options: dict) -> dict:
     invalid = []
     records = []
     suspect_records = []
+    incomplete_by_room = {rid: 0 for rid in room_ids}
+    invalid_by_room = {rid: 0 for rid in room_ids}
+    suspect_by_room = {rid: 0 for rid in room_ids}
     opaque_counts = {rid: {boundary: 0 for boundary in BOUNDARIES} for rid in room_ids}
     window_counts = {rid: 0 for rid in room_ids}
     room_areas = {room.get("id"): _positive(room.get("area_m2")) for room in rooms}
@@ -42,9 +45,13 @@ def build_envelope_conductance(options: dict) -> dict:
         area, u_value = _positive(item.get("area_m2")), _positive(item.get("u_value_w_m2k"))
         if rid not in room_ids or boundary not in BOUNDARIES:
             invalid.append(item.get("name", item.get("id")))
+            if rid in room_ids and boundary == "outdoor":
+                invalid_by_room[rid] += 1
             continue
         if area is None or u_value is None:
             incomplete.append(item.get("name", item.get("id")))
+            if boundary == "outdoor":
+                incomplete_by_room[rid] += 1
             continue
         room_area = room_areas.get(rid)
         # This legacy record was explicitly confirmed by the user as the full
@@ -62,6 +69,7 @@ def build_envelope_conductance(options: dict) -> dict:
         max_ratio = 1.5 if boundary in ("ground", "attic") else 3.0
         if (allocation_scope != "building_level" and room_area is not None
                 and area > room_area * max_ratio):
+            suspect_by_room[rid] += 1
             suspect_records.append({
                 "id": item.get("id"), "name": item.get("name"), "room_id": rid,
                 "boundary": boundary, "area_m2": area, "room_floor_area_m2": room_area,
@@ -90,6 +98,8 @@ def build_envelope_conductance(options: dict) -> dict:
             continue
         if glass is None or frame is None or uw is None:
             incomplete.append(item.get("name", item.get("id")))
+            if rid in room_ids:
+                incomplete_by_room[rid] += 1
             continue
         gross = glass + frame
         ua = gross * uw
@@ -108,6 +118,14 @@ def build_envelope_conductance(options: dict) -> dict:
             "boundary_surface_counts": counts[rid],
             "opaque_surface_counts": opaque_counts[rid],
             "window_record_count": window_counts[rid],
+            "incomplete_outdoor_record_count": incomplete_by_room[rid],
+            "invalid_outdoor_record_count": invalid_by_room[rid],
+            "suspect_outdoor_record_count": suspect_by_room[rid],
+            "anchor_complete": (
+                incomplete_by_room[rid] == 0
+                and invalid_by_room[rid] == 0
+                and suspect_by_room[rid] == 0
+            ),
         }
     return {
         "status": "review_required" if suspect_records else "incomplete" if incomplete or invalid or not records and not window_records else "configured",
@@ -136,7 +154,8 @@ def build_absolute_anchor_rooms(rooms: list[dict], envelope_inventory: dict) -> 
 
     Outdoor windows are valid parts of the envelope when their gross area and
     whole-window Uw are known. Ground, attic and adjacent-heated paths are not
-    outdoor anchors. Missing or rejected outdoor records remain unanchored.
+    outdoor anchors. Any incomplete, invalid or rejected outdoor record blocks
+    the anchor rather than silently producing a partial UA.
     """
     calculated_rooms = (envelope_inventory or {}).get("rooms") or {}
     anchored_rooms = []
@@ -149,14 +168,18 @@ def build_absolute_anchor_rooms(rooms: list[dict], envelope_inventory: dict) -> 
             int((calculated.get("opaque_surface_counts") or {}).get("outdoor") or 0)
             + int(calculated.get("window_record_count") or 0)
         ) > 0
-        if not has_outdoor_records:
+        anchor_complete = calculated.get("anchor_complete", True)
+        if not has_outdoor_records or not anchor_complete:
             outdoor_anchor = None
         anchored_rooms.append({
             **room,
             "envelope_conductance_w_per_k": outdoor_anchor,
+            "envelope_anchor_complete": bool(anchor_complete and has_outdoor_records),
             "envelope_anchor_source": (
                 "explicit_outdoor_opaque_surfaces_and_or_complete_windows"
-                if outdoor_anchor is not None else "withheld_no_complete_outdoor_UA"
+                if outdoor_anchor is not None else
+                "withheld_incomplete_outdoor_surface_inventory"
+                if has_outdoor_records and not anchor_complete else "withheld_no_complete_outdoor_UA"
             ),
         })
     return anchored_rooms

@@ -44,6 +44,7 @@ from .thermal_experiments import build_physical_model_validation, build_predicti
 from .recorder_diagnostics import (
     RECORDER_HISTORY_ANALYSIS_VERSION,
     build_recorder_failure_summary,
+    audit_solar_history_metadata,
     recorder_history_cache_ttl,
 )
 from .history_validation import build_recorder_history_summary, build_recorder_room_response, build_preliminary_room_calibration, build_held_out_room_validation, build_house_effective_rc_calibration, build_recorder_calibration_dataset, build_recorder_event_calibration_dataset, build_multizone_response_identification, build_multizone_physical_calibration_readiness, build_ufh_slab_observability, build_thermal_input_energy_observability, build_thermal_input_room_response_alignment, build_room_level_excitation_identifiability, build_water_side_thermal_output, build_floor_thermal_output_observability, build_floor_room_heat_allocation_inference, build_floor_room_demand_lag_analysis, build_solar_room_response_analysis, build_control_event_inventory
@@ -269,28 +270,14 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                         True, False, False, False,
                     )
                     solar_states = solar_history.get(solar_entity, []) or []
-                    solar_history_state_count = len(solar_states)
-                    for solar_state_row in solar_states:
-                        row_attributes = getattr(solar_state_row, "attributes", {}) or {}
-                        if row_attributes:
-                            solar_history_states_with_attributes += 1
-                        unit = row_attributes.get("unit_of_measurement")
-                        if unit is not None and str(unit).strip():
-                            solar_history_states_with_unit += 1
-                            unit_label = str(unit).strip()
-                            solar_history_unit_counts[unit_label] = (
-                                solar_history_unit_counts.get(unit_label, 0) + 1
-                            )
+                    solar_audit = audit_solar_history_metadata(solar_states)
+                    solar_history_metadata_status = solar_audit["history_metadata_status"]
+                    solar_history_state_count = solar_audit["history_state_count"]
+                    solar_history_states_with_attributes = solar_audit["history_states_with_attributes"]
+                    solar_history_states_with_unit = solar_audit["history_states_with_unit"]
+                    solar_history_unit_counts = solar_audit["recorder_query_unit_counts"]
                     if solar_states:
                         history[solar_entity] = solar_states
-                        if solar_history_states_with_unit:
-                            solar_history_metadata_status = "attributes_available"
-                        elif solar_history_states_with_attributes:
-                            solar_history_metadata_status = "attributes_present_unit_missing"
-                        else:
-                            solar_history_metadata_status = "attributes_missing"
-                    else:
-                        solar_history_metadata_status = "no_history"
                 except Exception as err:
                     solar_history_metadata_status = "query_failed"
                     _LOGGER.warning(

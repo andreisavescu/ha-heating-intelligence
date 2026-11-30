@@ -59,3 +59,24 @@ def test_answered_context_is_not_pending_and_is_retained():
     result = MODULE.build_learning_questions(samples, room, answers, now=now)
     assert result["pending_count"] == 0
     assert result["recent_questions"][0]["answer"]["answer"] == "occupied"
+
+def test_temperature_rise_alone_does_not_create_question():
+    now = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+    samples = [
+        {"timestamp": "2026-11-30T11:00:00+00:00", "rooms": {"office": {"temperature": 21.0}}},
+        {"timestamp": "2026-11-30T11:30:00+00:00", "rooms": {"office": {"temperature": 21.4}}},
+    ]
+    result = MODULE.build_learning_questions(samples, [{"id": "office"}], now=now)
+    assert result["pending_count"] == 0
+
+
+def test_window_open_transition_creates_window_context_question():
+    now = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+    samples = [
+        {"timestamp": "2026-11-30T11:00:00+00:00", "rooms": {"bedroom": {"window": "off"}}},
+        {"timestamp": "2026-11-30T11:15:00+00:00", "rooms": {"bedroom": {"window": "on"}}},
+    ]
+    result = MODULE.build_learning_questions(samples, [{"id": "bedroom"}], now=now)
+    assert result["pending_count"] == 1
+    assert "window opened" in result["pending"][0]["question"]
+    assert "window_opened" in result["pending"][0]["answer_options"]

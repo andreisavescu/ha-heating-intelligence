@@ -49,6 +49,7 @@ from .recorder_diagnostics import (
 )
 from .history_validation import build_recorder_history_summary, build_recorder_room_response, build_preliminary_room_calibration, build_held_out_room_validation, build_house_effective_rc_calibration, build_recorder_calibration_dataset, build_recorder_event_calibration_dataset, build_multizone_response_identification, build_multizone_physical_calibration_readiness, build_ufh_slab_observability, build_thermal_input_energy_observability, build_thermal_input_room_response_alignment, build_room_level_excitation_identifiability, build_water_side_thermal_output, build_floor_thermal_output_observability, build_floor_room_heat_allocation_inference, build_floor_room_demand_lag_analysis, build_solar_room_response_analysis, build_control_event_inventory
 
+from .identification_constants import MULTIZONE_MINIMUM_TRAIN_INTERVALS, MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
 from .const import (
     CONF_DEMAND_ENTITY,
     CONF_CALIBRATION_HISTORY_DAYS,
@@ -95,8 +96,6 @@ from .const import (
     CONF_HUMIDITY_ENTITY,
     CONF_CO2_ENTITY,
     CONF_WINDOWS,
-    MULTIZONE_MINIMUM_TRAIN_INTERVALS,
-    MULTIZONE_MINIMUM_HOLDOUT_INTERVALS,
     DOMAIN,
 )
 

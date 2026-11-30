@@ -66,7 +66,3 @@ CONF_WINDOWS = "windows"
 
 CONF_BOILER_BURNER_ENTITY = "boiler_burner_entity"
 CONF_BOILER_MODULATION_ENTITY = "boiler_modulation_entity"
-
-# Shared evidence gates for normalized multi-zone identification and its absolute stage.
-MULTIZONE_MINIMUM_TRAIN_INTERVALS = 24
-MULTIZONE_MINIMUM_HOLDOUT_INTERVALS = 8

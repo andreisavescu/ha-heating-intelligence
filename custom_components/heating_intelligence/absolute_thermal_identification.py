@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .const import MULTIZONE_MINIMUM_TRAIN_INTERVALS, MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
+from .identification_constants import MULTIZONE_MINIMUM_TRAIN_INTERVALS, MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
 
 
 def _number(value: Any) -> float | None:

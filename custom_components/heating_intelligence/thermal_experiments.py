@@ -32,6 +32,7 @@ def _parameters(rooms, absolute_parameters, include_experimental=False):
             result[room_id] = {
                 "capacity": capacity,
                 "capacity_basis": capacity_basis,
+                "capacity_sensitivity_range": fit.get("exploratory_capacity_sensitivity", {}).get("capacity_range_wh_per_k"),
                 "envelope": envelope,
                 "capacity_range": fit.get("effective_room_capacity_range_wh_per_k"),
                 "capacity_validation_status": fit.get("capacity_validation_status"),
@@ -126,9 +127,29 @@ def build_predictive_forecast(current_rooms, rooms, absolute_parameters, outdoor
                 points.append({"hours": float(horizon), "temperature_c": round(_step(
                     initial, outside, parameter["capacity"], parameter["envelope"],
                     float(horizon) * 3600), 3)})
+        sensitivity = []
+        if status == "forecast_available_experimental" and parameter.get("capacity_sensitivity_range"):
+            capacity_range = parameter["capacity_sensitivity_range"]
+            low_capacity = _number(capacity_range.get("lower"))
+            high_capacity = _number(capacity_range.get("upper"))
+            if low_capacity is not None and high_capacity is not None and 0 < low_capacity <= high_capacity:
+                for horizon in horizons_hours:
+                    sensitivity.append({
+                        "hours": float(horizon),
+                        "lower_temperature_c": round(_step(
+                            initial, outside, low_capacity, parameter["envelope"], float(horizon) * 3600), 3),
+                        "upper_temperature_c": round(_step(
+                            initial, outside, high_capacity, parameter["envelope"], float(horizon) * 3600), 3),
+                    })
         forecasts[room_id] = {"status": status, "initial_temperature_c": initial,
                               "initial_temperature_source": source,
                               "capacity_basis": parameter.get("capacity_basis") if parameter else None,
+                              "capacity_sensitivity": sensitivity,
+                              "capacity_sensitivity_interpretation": (
+                                  "Geometric scenarios, not a statistical confidence interval; the upper case "
+                                  "assumes all configured screed and floor finish capacity is instantaneously "
+                                  "coupled to room air."
+                              ) if sensitivity else None,
                               "forecast": points}
     available = sum(v["status"] == "forecast_available_experimental" for v in forecasts.values())
     return {

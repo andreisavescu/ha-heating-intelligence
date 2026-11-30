@@ -78,12 +78,15 @@ def build_ventilation_learning(
         observations = []
         for sample in ordered:
             state = _room_observation(sample, rid)
+            channels = sample.get("channels") or {}
             observations.append({
                 "time": _stamp(sample),
                 "window": _window_open(state.get("window")),
                 "co2": _number(state.get("co2")),
                 "temperature": _number(state.get("temperature")),
                 "humidity": _number(state.get("humidity")),
+                "outdoor_humidity": _number(channels.get("outdoor_humidity")),
+                "outdoor_temperature": _number(channels.get("outdoor_temperature")),
             })
         co2_candidates = []
         humidity_candidates = []
@@ -108,11 +111,17 @@ def build_ventilation_learning(
                         "start_co2_ppm": c1, "end_co2_ppm": c2,
                         "method": "co2_decay_open_window",
                     })
-            if outside_ah is not None and first["temperature"] is not None and last["temperature"] is not None:
+            pair_outside_t = last["outdoor_temperature"] if last["outdoor_temperature"] is not None else outside_t
+            pair_outside_rh = last["outdoor_humidity"] if last["outdoor_humidity"] is not None else outside_rh
+            pair_outside_ah = (
+                _absolute_humidity_g_m3(pair_outside_t, pair_outside_rh)
+                if pair_outside_t is not None and pair_outside_rh is not None else None
+            )
+            if pair_outside_ah is not None and first["temperature"] is not None and last["temperature"] is not None:
                 ah1 = _absolute_humidity_g_m3(first["temperature"], first["humidity"]) if first["humidity"] is not None else None
                 ah2 = _absolute_humidity_g_m3(last["temperature"], last["humidity"]) if last["humidity"] is not None else None
-                if ah1 is not None and ah2 is not None and ah1 > ah2 > outside_ah + 0.3:
-                    ach_h = -math.log((ah2 - outside_ah) / (ah1 - outside_ah)) / hours
+                if ah1 is not None and ah2 is not None and ah1 > ah2 > pair_outside_ah + 0.3:
+                    ach_h = -math.log((ah2 - pair_outside_ah) / (ah1 - pair_outside_ah)) / hours
                     if 0 < ach_h <= 30:
                         humidity_candidates.append(ach_h)
         ach_values = [x["ach"] for x in co2_candidates]

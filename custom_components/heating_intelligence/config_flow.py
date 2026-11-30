@@ -93,7 +93,7 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         return self.async_show_menu(
             step_id="init",
-            menu_options=["house_assessment", "windows", "envelope_surfaces", "floor_finishes", "thermal_topology", "add_room", "edit_rooms", "remove_room", "global_settings", "pump_settings", "ufh_circuits"],
+            menu_options=["house_assessment", "windows", "envelope_surfaces", "envelope_layers", "internal_walls", "floor_finishes", "thermal_topology", "add_room", "edit_rooms", "remove_room", "global_settings", "pump_settings", "ufh_circuits"],
         )
 
     async def async_step_envelope_surfaces(self, user_input=None):
@@ -143,7 +143,11 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                       "boundary": user_input["boundary"],
                       "allocation_scope": user_input.get("allocation_scope", "room"),
                       "area_m2": float(user_input["area_m2"]),
-                      "u_value_w_m2k": float(user_input["u_value_w_m2k"])}
+                      "u_value_w_m2k": float(user_input["u_value_w_m2k"]),
+                      "thermal_mass_material": user_input.get("thermal_mass_material", "not_configured"),
+                      "material_thickness_mm": float(user_input["material_thickness_mm"]) if user_input.get("material_thickness_mm") not in (None, "") else (240.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None),
+                      "material_density_kg_m3": float(user_input["material_density_kg_m3"]) if user_input.get("material_density_kg_m3") not in (None, "") else (740.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None),
+                      "material_specific_heat_j_kgk": float(user_input["material_specific_heat_j_kgk"]) if user_input.get("material_specific_heat_j_kgk") not in (None, "") else (840.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)}
             data = dict(self.config_entry.options)
             data["envelope_surfaces"] = [x for x in surfaces if x.get("id") != surface_id] + [record]
             return self.async_create_entry(title="", data=data)
@@ -162,8 +166,178 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             }),
             area_marker: area_selector,
             u_marker: u_selector,
+            vol.Optional("thermal_mass_material", default=existing.get("thermal_mass_material", "not_configured")): vol.In({"not_configured": "Not configured", "cemacon_evoceramic_24_lm": "Cemacon Evoceramic 24 LM", "custom": "Custom material"}),
+            vol.Optional("material_thickness_mm", default=existing.get("material_thickness_mm", 240.0 if existing.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)): selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=2000, step=1, unit_of_measurement="mm", mode=selector.NumberSelectorMode.BOX)),
+            vol.Optional("material_density_kg_m3", default=existing.get("material_density_kg_m3", 740.0 if existing.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)): selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=5000, step=1, unit_of_measurement="kg/m³", mode=selector.NumberSelectorMode.BOX)),
+            vol.Optional("material_specific_heat_j_kgk", default=existing.get("material_specific_heat_j_kgk", 840.0 if existing.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)): selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=5000, step=1, unit_of_measurement="J/kg·K", mode=selector.NumberSelectorMode.BOX)),
         }
         return self.async_show_form(step_id="envelope_surface_details", data_schema=vol.Schema(fields))
+
+
+    async def async_step_envelope_layers(self, user_input=None):
+        """Manage reusable material layers attached to opaque envelope surfaces."""
+        layers = list(self.config_entry.options.get("envelope_layers", []))
+        surfaces = list(self.config_entry.options.get("envelope_surfaces", []))
+        if not surfaces:
+            return self.async_abort(reason="no_envelope_surfaces")
+        actions = {"add": "Add a material layer", "edit": "Edit a material layer", "remove": "Remove a material layer"}
+        if user_input is not None:
+            action = user_input["action"]
+            if action == "add":
+                self._envelope_layer_edit_id = None
+                return await self.async_step_envelope_layer_details()
+            self._envelope_layer_edit_id = user_input.get("layer")
+            if not self._envelope_layer_edit_id or self._envelope_layer_edit_id not in {x.get("id") for x in layers}:
+                return self.async_show_form(step_id="envelope_layers", data_schema=vol.Schema({
+                    vol.Required("action", default=action): vol.In(actions),
+                    vol.Required("layer"): vol.In({x["id"]: f'{x.get("name", x["id"])} — {x.get("surface_id")}' for x in layers}),
+                }), errors={"layer": "required"})
+            if action == "remove":
+                data = dict(self.config_entry.options)
+                data["envelope_layers"] = [x for x in layers if x.get("id") != self._envelope_layer_edit_id]
+                return self.async_create_entry(title="", data=data)
+            return await self.async_step_envelope_layer_details()
+        fields = {vol.Required("action", default="add"): vol.In(actions)}
+        if layers:
+            fields[vol.Optional("layer")] = vol.In({x["id"]: f'{x.get("name", x["id"])} — {x.get("surface_id")}' for x in layers})
+        return self.async_show_form(step_id="envelope_layers", data_schema=vol.Schema(fields))
+
+    async def async_step_envelope_layer_details(self, user_input=None):
+        """Store one construction layer; surface U-value remains the whole-assembly value."""
+        layers = list(self.config_entry.options.get("envelope_layers", []))
+        surfaces = list(self.config_entry.options.get("envelope_surfaces", []))
+        existing = next((x for x in layers if x.get("id") == self._envelope_layer_edit_id), {}) if self._envelope_layer_edit_id else {}
+        presets = {
+            "cemacon_evoceramic_24_lm": {"label": "Cemacon Evoceramic 24 LM", "thickness": 240.0, "density": 740.0, "specific_heat": 840.0, "conductivity": 0.30},
+            "eps_80": {"label": "EPS 80 (lambda 0.038)", "thickness": 150.0, "density": 20.0, "specific_heat": 1450.0, "conductivity": 0.038},
+            "custom": {"label": "Custom material", "thickness": 100.0, "density": 1000.0, "specific_heat": 1000.0, "conductivity": 0.5},
+        }
+        if user_input is not None:
+            preset = presets[user_input["material"]]
+            name = str(user_input.get("name") or preset["label"]).strip()
+            slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "envelope_layer"
+            layer_id = self._envelope_layer_edit_id or slug
+            if not self._envelope_layer_edit_id:
+                base, suffix = slug, 2
+                ids = {x.get("id") for x in layers}
+                while layer_id in ids:
+                    layer_id = f"{base}_{suffix}"
+                    suffix += 1
+            record = {
+                "id": layer_id, "name": name, "surface_id": user_input["surface_id"],
+                "material": user_input["material"],
+                "thickness_mm": float(user_input.get("thickness_mm") or preset["thickness"]),
+                "density_kg_m3": float(user_input.get("density_kg_m3") or preset["density"]),
+                "specific_heat_j_kgk": float(user_input.get("specific_heat_j_kgk") or preset["specific_heat"]),
+                "conductivity_w_mk": float(user_input.get("conductivity_w_mk") or preset["conductivity"]),
+            }
+            data = dict(self.config_entry.options)
+            data["envelope_layers"] = [x for x in layers if x.get("id") != layer_id] + [record]
+            return self.async_create_entry(title="", data=data)
+        material = existing.get("material", "custom")
+        preset = presets[material]
+        fields = {
+            vol.Required("surface_id", default=existing.get("surface_id", surfaces[0]["id"])): vol.In({x["id"]: x.get("name", x["id"]) for x in surfaces}),
+            vol.Optional("name", default=existing.get("name", preset["label"])): str,
+            vol.Required("material", default=material): vol.In({k: v["label"] for k, v in presets.items()}),
+        }
+        for key, default, minimum, maximum, step, unit in [
+            ("thickness_mm", preset["thickness"], 1, 2000, 1, "mm"),
+            ("density_kg_m3", preset["density"], 1, 5000, 1, "kg/m³"),
+            ("specific_heat_j_kgk", preset["specific_heat"], 1, 5000, 1, "J/kg·K"),
+            ("conductivity_w_mk", preset["conductivity"], 0.001, 10, 0.001, "W/m·K"),
+        ]:
+            fields[vol.Optional(key, default=existing.get(key, default))] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=minimum, max=maximum, step=step, unit_of_measurement=unit, mode=selector.NumberSelectorMode.BOX)
+            )
+        return self.async_show_form(step_id="envelope_layer_details", data_schema=vol.Schema(fields))
+
+    async def async_step_internal_walls(self, user_input=None):
+        """Manage internal partitions between two configured rooms."""
+        walls = list(self.config_entry.options.get("internal_walls", []))
+        rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
+        if len(rooms) < 2:
+            return self.async_abort(reason="need_two_rooms")
+        actions = {"add": "Add an internal wall", "edit": "Edit an internal wall", "remove": "Remove an internal wall"}
+        if user_input is not None:
+            action = user_input["action"]
+            if action == "add":
+                self._internal_wall_edit_id = None
+                return await self.async_step_internal_wall_details()
+            self._internal_wall_edit_id = user_input.get("wall")
+            if not self._internal_wall_edit_id or self._internal_wall_edit_id not in {x.get("id") for x in walls}:
+                return self.async_show_form(step_id="internal_walls", data_schema=vol.Schema({
+                    vol.Required("action", default=action): vol.In(actions),
+                    vol.Required("wall"): vol.In({x["id"]: x.get("name", x["id"]) for x in walls}),
+                }), errors={"wall": "required"})
+            if action == "remove":
+                data = dict(self.config_entry.options)
+                data["internal_walls"] = [x for x in walls if x.get("id") != self._internal_wall_edit_id]
+                return self.async_create_entry(title="", data=data)
+            return await self.async_step_internal_wall_details()
+        fields = {vol.Required("action", default="add"): vol.In(actions)}
+        if walls:
+            fields[vol.Optional("wall")] = vol.In({x["id"]: x.get("name", x["id"]) for x in walls})
+        return self.async_show_form(step_id="internal_walls", data_schema=vol.Schema(fields))
+
+    async def async_step_internal_wall_details(self, user_input=None):
+        """Store editable wall geometry, openings and material priors."""
+        walls = list(self.config_entry.options.get("internal_walls", []))
+        rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
+        existing = next((x for x in walls if x.get("id") == self._internal_wall_edit_id), {}) if self._internal_wall_edit_id else {}
+        if user_input is not None:
+            name = str(user_input["name"]).strip()
+            slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "internal_wall"
+            wall_id = self._internal_wall_edit_id or slug
+            if not self._internal_wall_edit_id:
+                base, suffix = slug, 2
+                ids = {x.get("id") for x in walls}
+                while wall_id in ids:
+                    wall_id = f"{base}_{suffix}"
+                    suffix += 1
+            record = {
+                "id": wall_id, "name": name,
+                "room_a_id": user_input["room_a_id"], "room_b_id": user_input["room_b_id"],
+                "length_m": float(user_input["length_m"]), "height_m": float(user_input["height_m"]),
+                "thickness_mm": float(user_input["thickness_mm"]),
+                "opening_area_m2": float(user_input.get("opening_area_m2") or 0),
+                "density_kg_m3": float(user_input.get("density_kg_m3") or 740),
+                "specific_heat_j_kgk": float(user_input.get("specific_heat_j_kgk") or 840),
+                "conductivity_w_mk": float(user_input["conductivity_w_mk"]) if user_input.get("conductivity_w_mk") not in (None, "") else None,
+                "plaster_a_thickness_mm": float(user_input.get("plaster_a_thickness_mm") or 0),
+                "plaster_b_thickness_mm": float(user_input.get("plaster_b_thickness_mm") or 0),
+                "plaster_density_kg_m3": float(user_input.get("plaster_density_kg_m3") or 1600),
+                "plaster_specific_heat_j_kgk": float(user_input.get("plaster_specific_heat_j_kgk") or 840),
+            }
+            data = dict(self.config_entry.options)
+            data["internal_walls"] = [x for x in walls if x.get("id") != wall_id] + [record]
+            return self.async_create_entry(title="", data=data)
+        room_choices = {r["id"]: r[CONF_NAME] for r in rooms}
+        fields = {
+            vol.Required("name", default=existing.get("name", "")): str,
+            vol.Required("room_a_id", default=existing.get("room_a_id", rooms[0]["id"])): vol.In(room_choices),
+            vol.Required("room_b_id", default=existing.get("room_b_id", rooms[1]["id"] if rooms[1]["id"] != rooms[0]["id"] else rooms[0]["id"])): vol.In(room_choices),
+        }
+        for key, default, minimum, maximum, step, unit in [
+            ("length_m", 3.0, 0.01, 100, 0.01, "m"),
+            ("height_m", 2.6, 0.01, 10, 0.01, "m"),
+            ("thickness_mm", 240.0, 1, 1000, 1, "mm"),
+            ("opening_area_m2", 0.0, 0, 100, 0.01, "m²"),
+            ("density_kg_m3", 740.0, 1, 5000, 1, "kg/m³"),
+            ("specific_heat_j_kgk", 840.0, 1, 5000, 1, "J/kg·K"),
+            ("plaster_a_thickness_mm", 0.0, 0, 100, 0.5, "mm"),
+            ("plaster_b_thickness_mm", 0.0, 0, 100, 0.5, "mm"),
+            ("plaster_density_kg_m3", 1600.0, 1, 5000, 1, "kg/m³"),
+            ("plaster_specific_heat_j_kgk", 840.0, 1, 5000, 1, "J/kg·K"),
+        ]:
+            fields[vol.Optional(key, default=existing.get(key, default))] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=minimum, max=maximum, step=step, unit_of_measurement=unit, mode=selector.NumberSelectorMode.BOX)
+            )
+        conductivity_marker = vol.Optional("conductivity_w_mk", default=existing["conductivity_w_mk"]) if existing.get("conductivity_w_mk") is not None else vol.Optional("conductivity_w_mk")
+        fields[conductivity_marker] = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=0.001, max=10, step=0.001, unit_of_measurement="W/m·K", mode=selector.NumberSelectorMode.BOX)
+        )
+        return self.async_show_form(step_id="internal_wall_details", data_schema=vol.Schema(fields))
 
     async def async_step_floor_finishes(self, user_input=None):
         """Add, edit or remove per-room floor-finish zones."""

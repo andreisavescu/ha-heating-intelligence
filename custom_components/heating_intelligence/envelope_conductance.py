@@ -85,6 +85,10 @@ def build_envelope_conductance(options: dict) -> dict:
         records.append({"id": item.get("id"), "name": item.get("name"), "room_id": rid,
                         "boundary": boundary, "allocation_scope": allocation_scope,
                         "area_m2": area, "u_value_w_m2k": u_value,
+                        "thermal_mass_material": item.get("thermal_mass_material", "not_configured"),
+                        "material_thickness_mm": _positive(item.get("material_thickness_mm")) if item.get("thermal_mass_material") not in (None, "", "not_configured") else None,
+                        "material_density_kg_m3": _positive(item.get("material_density_kg_m3")) if item.get("thermal_mass_material") not in (None, "", "not_configured") else None,
+                        "material_specific_heat_j_kgk": _positive(item.get("material_specific_heat_j_kgk")) if item.get("thermal_mass_material") not in (None, "", "not_configured") else None,
                         "conductance_w_per_k": round(ua, 4),
                         "allocation_scope_source": "user_confirmed_legacy_override" if legacy_building_level else "configured" if item.get("allocation_scope") else "default_room"})
     window_records = []

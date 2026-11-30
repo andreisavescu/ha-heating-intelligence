@@ -41,6 +41,7 @@ from .stage3_thermal_capacity import build_stage3_thermal_capacity
 from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_water_return_temperature, update_global_return_temperature_estimate
 from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
+from .retrospective_ventilation import build_retrospective_ventilation_learning
 from .learning_events import build_learning_questions
 from .occupancy_gain_learning import build_occupancy_gain_model
 from .thermal_experiments import build_physical_model_validation, build_predictive_forecast, build_what_if_simulator, build_simulation_audit, build_coupled_network_forecast, build_coupled_network_validation, select_predictive_forecast
@@ -743,7 +744,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         outdoor_humidity = (snapshot.get("weather") or {}).get("outdoor_humidity")
         if isinstance(outdoor_humidity, dict):
             outdoor_humidity = outdoor_humidity.get("value")
-        snapshot["ventilation_learning"] = build_ventilation_learning(
+        legacy_ventilation = build_ventilation_learning(
             self._identification_dataset_samples or [],
             configured_rooms,
             outdoor_temperature_c=outdoor,
@@ -753,6 +754,12 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 for room_id, room_data in (snapshot.get("rooms") or {}).items()
             },
         )
+        snapshot["ventilation_learning"] = build_retrospective_ventilation_learning(
+            self._identification_dataset_samples or [],
+            configured_rooms,
+            outdoor_temperature_c=outdoor,
+        )
+        snapshot["ventilation_learning"]["legacy_interval_analysis"] = legacy_ventilation
         snapshot["learning_questions"] = build_learning_questions(
             self._identification_dataset_samples or [],
             configured_rooms,

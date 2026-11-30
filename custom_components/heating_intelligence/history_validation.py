@@ -22,6 +22,17 @@ def _moving_block_bootstrap_indices(length: int, block_length: int, seed: int) -
     return selected[:length]
 
 
+def _relative_coefficient_range(values: list[float], minimum_magnitude: float = 1e-5) -> float | None:
+    """Return relative spread only when the median coefficient is meaningfully non-zero."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    median_value = ordered[len(ordered) // 2]
+    if abs(median_value) <= minimum_magnitude:
+        return None
+    return (ordered[-1] - ordered[0]) / abs(median_value)
+
+
 def _timestamp(state: Any) -> datetime | None:
     value = None
     if isinstance(state, dict):
@@ -3409,15 +3420,20 @@ def build_multizone_response_identification(
             if not event_mode else list(room_neighbors.get(room_id, []))
         )
         room_floor = str(room_by_id.get(room_id, {}).get("floor") or "").lower()
+        configured_room_paths = (boundary_conductances_by_room or {}).get(room_id) or {}
+        configured_attic_conductance = numeric(configured_room_paths.get("attic"))
         room_attic_samples = sum(
             numeric((sample.get("channels") or {}).get("attic_temperature")) is not None
             and (numeric((sample.get("channels") or {}).get("attic_temperature_age_minutes")) is None
                  or numeric((sample.get("channels") or {}).get("attic_temperature_age_minutes")) <= max_age_minutes)
             for sample in samples
         )
+        # The attic is a physical boundary predictor only when this room has
+        # an explicitly configured attic path and the measured boundary has
+        # sufficient coverage. Floor labels alone are not a physical path.
         room_attic_predictor_available = (
-            room_floor == "upstairs" and bool(samples)
-            and room_attic_samples / len(samples) >= 0.7
+            configured_attic_conductance is not None and configured_attic_conductance > 0
+            and bool(samples) and room_attic_samples / len(samples) >= 0.7
         )
         room_ground_predictor_available = room_floor in {"ground_floor", "ground", "downstairs"}
         if room_ground_predictor_available:
@@ -3732,10 +3748,8 @@ def build_multizone_response_identification(
                 or (modulation0 is not None and modulation0 > 0.1)
                 or (modulation1 is not None and modulation1 > 0.1)
             )
-            if boiler_active:
-                exclusions["boiler_active_intervals_retained"] += 1
-            elif burner0 is None or burner1 is None or modulation0 is None or modulation1 is None:
-                exclusions["boiler_telemetry_missing_intervals_retained"] += 1
+            # Retained counters are updated only after every subsequent
+            # eligibility gate has passed, immediately before appending a row.
             if require_boiler_burner_off and not (state_off(burner0) and state_off(burner1)):
                 exclusions["boiler_active_or_unavailable"] += 1
                 continue
@@ -3795,6 +3809,12 @@ def build_multizone_response_identification(
                     continue
                 x.append((attic0 + attic1 - temps0[room_id] - temps1[room_id]) / 2)
             y = (temps1[room_id] - temps0[room_id]) / dt_hours
+            # These counters describe rows actually retained by the fit, not
+            # intervals later rejected for missing boundaries or stale data.
+            if boiler_active:
+                exclusions["boiler_active_intervals_retained"] += 1
+            elif burner0 is None or burner1 is None or modulation0 is None or modulation1 is None:
+                exclusions["boiler_telemetry_missing_intervals_retained"] += 1
             rows.append((stamp1, x, y, elapsed_minutes))
         all_interval_counts["eligible"] += len(rows)
 
@@ -4193,9 +4213,7 @@ def build_multizone_response_identification(
                         median_value = values[len(values) // 2]
                         deviations = sorted(abs(value - median_value) for value in values)
                         mad = deviations[len(deviations) // 2]
-                        relative_range = (
-                            (values[-1] - values[0]) / max(abs(median_value), 1e-6)
-                        )
+                        relative_range = _relative_coefficient_range(values)
                         temporal_coefficient_stability[predictor] = {
                             "valid_windows": len(values),
                             "total_windows": temporal_window_count,
@@ -4203,9 +4221,11 @@ def build_multizone_response_identification(
                             "median_1_per_hour": round(median_value, 6),
                             "maximum_1_per_hour": round(values[-1], 6),
                             "median_absolute_deviation_1_per_hour": round(mad, 6),
-                            "relative_range": round(relative_range, 3),
+                            "relative_range": round(relative_range, 3) if relative_range is not None else None,
                             "stability": (
-                                "consistent_across_training_periods"
+                                "near_zero_or_unidentified"
+                                if relative_range is None
+                                else "consistent_across_training_periods"
                                 if len(values) == temporal_window_count and relative_range <= 1.0
                                 else "time_varying_or_insufficient_windows"
                             ),
@@ -4252,9 +4272,7 @@ def build_multizone_response_identification(
                         lower = estimates[int(0.05 * (len(estimates) - 1))]
                         median = estimates[int(0.50 * (len(estimates) - 1))]
                         upper = estimates[int(0.95 * (len(estimates) - 1))]
-                        relative_width = (
-                            (upper - lower) / max(abs(median), 1e-6)
-                        )
+                        relative_width = _relative_coefficient_range(estimates)
                         coefficient_uncertainty[predictor] = {
                             "method": "deterministic_moving_block_bootstrap",
                             "block_length_intervals": bootstrap_block_length,
@@ -4263,9 +4281,11 @@ def build_multizone_response_identification(
                             "lower_90_percentile_1_per_hour": round(lower, 6),
                             "median_1_per_hour": round(median, 6),
                             "upper_90_percentile_1_per_hour": round(upper, 6),
-                            "relative_90_percentile_width": round(relative_width, 3),
+                            "relative_90_percentile_width": round(relative_width, 3) if relative_width is not None else None,
                             "stability": (
-                                "relatively_stable" if relative_width <= 1.0
+                                "near_zero_or_unidentified"
+                                if relative_width is None
+                                else "relatively_stable" if relative_width <= 1.0
                                 else "high_uncertainty"
                             ),
                         }

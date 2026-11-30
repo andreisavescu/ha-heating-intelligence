@@ -425,3 +425,52 @@ def test_coupled_forecast_does_not_add_duplicate_ventilation_path():
         network, {}, horizons_hours=(1,),
     )
     assert result["network_paths_used"] == 1
+
+
+def test_air_only_capacity_enables_labelled_exploratory_forecast_but_not_validation():
+    rooms = [{
+        "id": "living",
+        "volume_m3": 90.0,
+        "envelope_conductance_w_per_k": 7.0,
+    }]
+    parameters = {"rooms": {"living": {
+        "effective_room_capacity_wh_per_k": None,
+        "experimental_room_capacity_wh_per_k": 1.2 * 1005.0 / 3600.0 * 90.0,
+        "experimental_capacity_source": "air_only_sensible_capacity_lower_bound_from_configured_room_volume",
+        "envelope_anchor_w_per_k": 7.0,
+    }}}
+    forecast = MODULE.build_predictive_forecast(
+        {"living": {"temperature": 21.0}}, rooms, parameters, 5.0,
+        horizons_hours=(1,),
+    )
+    assert forecast["rooms"]["living"]["status"] == "forecast_available_experimental"
+    assert forecast["rooms"]["living"]["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
+
+    validation = MODULE.build_physical_model_validation(
+        [], rooms, parameters,
+    )
+    assert validation["rooms"]["living"]["status"] == "withheld_missing_accepted_absolute_parameters_or_history"
+    assert validation["rooms"]["living"]["mae_c"] is None
+
+
+def test_coupled_forecast_uses_air_only_capacity_as_explicit_exploratory_fallback():
+    rooms = [{
+        "id": "living", "volume_m3": 90.0,
+        "envelope_conductance_w_per_k": 7.0,
+    }]
+    capacity = 1.2 * 1005.0 / 3600.0 * 90.0
+    parameters = {"rooms": {"living": {
+        "experimental_room_capacity_wh_per_k": capacity,
+        "envelope_anchor_w_per_k": 7.0,
+    }}}
+    network = {"configured_connections": [{
+        "from": "room:living", "to": "boundary:outdoors",
+        "conductance_w_per_k": 7.0, "path": "room_envelope",
+    }]}
+    result = MODULE.build_coupled_network_forecast(
+        {"living": {"temperature": 21.0}}, rooms, parameters, 5.0,
+        network, {}, horizons_hours=(1,),
+    )
+    assert result["rooms_simulated"] == 1
+    assert result["rooms"]["living"]["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
+    assert "not a validated free-running prediction" in result["limitations"][-1]

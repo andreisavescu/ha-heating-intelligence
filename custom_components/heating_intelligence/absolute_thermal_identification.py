@@ -134,6 +134,16 @@ def identify_absolute_room_parameters(
                     ),
                 }
             identified += 1
+        volume_m3 = _number(room.get("volume_m3"))
+        air_only_capacity = (
+            1.2 * 1005.0 / 3600.0 * volume_m3
+            if volume_m3 is not None and volume_m3 > 0 else None
+        )
+        experimental_capacity = (
+            air_only_capacity
+            if capacity is None and air_only_capacity is not None and air_only_capacity > 0
+            else None
+        )
         results[room_id] = {
             "status": (
                 "anchored_absolute_estimate_provisional_validated"
@@ -144,6 +154,18 @@ def identify_absolute_room_parameters(
                 if zero_boundary_solution else "absolute_parameters_withheld"
             ),
             "effective_room_capacity_wh_per_k": round(capacity, 2) if capacity is not None else None,
+            "experimental_room_capacity_wh_per_k": (
+                round(experimental_capacity, 2) if experimental_capacity is not None else None
+            ),
+            "experimental_capacity_source": (
+                "air_only_sensible_capacity_lower_bound_from_configured_room_volume"
+                if experimental_capacity is not None else None
+            ),
+            "experimental_capacity_status": (
+                "exploratory_lower_bound_excludes_walls_furnishings_floors_and_slab"
+                if experimental_capacity is not None else "not_available"
+            ),
+            "configured_room_volume_m3": volume_m3,
             "effective_room_capacity_source": capacity_source,
             "envelope_conductance_configured": envelope_g is not None and envelope_g > 0,
             "bootstrap_successful_replicates": int(envelope_range.get("successful_replicates") or 0),
@@ -193,6 +215,10 @@ def identify_absolute_room_parameters(
         ),
         "method": "configured_envelope_anchor_times_multizone_normalized_G_over_C",
         "rooms_with_provisional_absolute_parameters": identified,
+        "rooms_with_experimental_air_only_capacity": sum(
+            item.get("experimental_room_capacity_wh_per_k") is not None
+            for item in results.values()
+        ),
         "configured_rooms": len(rooms),
         "rooms": results,
         "ufh_slab_capacities": {
@@ -211,6 +237,8 @@ def identify_absolute_room_parameters(
             "A provisional estimate may be used for experimental simulation even when it fails the persistence promotion gate.",
             "Normalized free-coasting rates may include unmodelled coupling and residual gains.",
             "Bootstrap ranges do not include anchor, sensor-bias or model-structure uncertainty.",
+            "Air-only experimental capacities are lower-bound scenario inputs, not effective room capacities.",
+            "Air-only capacity excludes walls, furnishings, floor layers and UFH slab storage.",
             "UFH slab capacities are not inferred from pump timing or room-air response alone.",
         ],
     }

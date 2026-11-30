@@ -377,6 +377,14 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
         if parameter is None:
             excluded[room_id] = "missing_exploratory_or_accepted_room_capacity"
             continue
+        # Air-only heat capacity is a mathematical lower bound, not the
+        # effective capacity of a furnished room. Using it as the room-air
+        # state makes ordinary envelope losses produce multi-degree hourly
+        # drops. Keep the live observation visible, but withhold this forecast
+        # until an effective room capacity has been identified/anchored.
+        if parameter.get("capacity_basis") == "exploratory_air_only_sensible_capacity_lower_bound":
+            excluded[room_id] = "effective_room_capacity_not_identified_air_only_lower_bound"
+            continue
         heat_input = max(0.0, _number(room_heat_inputs_w.get(room_id)) or 0.0)
         slab_prior = source_nodes.get("slab:" + room_id) or {}
         slab_capacity = _number(slab_prior.get("combined_material_capacity_prior_wh_per_k"))
@@ -549,11 +557,26 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             }),
         }
     for room_id, reason in excluded.items():
-        output[room_id] = {"status": "withheld_" + reason, "forecast": []}
+        initial, source = _initial(room_id, current_rooms)
+        output[room_id] = {
+            "status": "withheld_" + reason,
+            "initial_temperature_c": initial,
+            "initial_temperature_source": source,
+            "forecast": [],
+        }
+    all_withheld_for_air_only_capacity = bool(excluded) and all(
+        reason == "effective_room_capacity_not_identified_air_only_lower_bound"
+        for reason in excluded.values()
+    ) and not room_ids
     return {
-        "status": "coupled_experimental_forecasts_available",
+        "status": (
+            "coupled_forecast_withheld_air_only_capacity"
+            if all_withheld_for_air_only_capacity
+            else "coupled_experimental_forecasts_available"
+        ),
         "method": "coupled_multi_zone_rc_with_exploratory_room_level_ufh_slab_nodes",
         "rooms_simulated": len(room_ids),
+        "rooms_withheld": len(excluded),
         "slab_nodes_simulated": len(slab_specs),
         "rooms_configured": len(rooms),
         "rooms": output,
@@ -1052,5 +1075,9 @@ def select_predictive_forecast(coupled_forecast, fallback_forecast):
     already the published forecast and must not be attached to itself.
     """
     if coupled_forecast.get("rooms_simulated", 0) > 0:
+        return coupled_forecast
+    # Do not silently fall back to the same physically invalid air-only
+    # capacity assumption in the legacy single-zone forecast.
+    if coupled_forecast.get("status") == "coupled_forecast_withheld_air_only_capacity":
         return coupled_forecast
     return {**fallback_forecast, "coupled_network_attempt": coupled_forecast}

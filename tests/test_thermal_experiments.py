@@ -449,6 +449,32 @@ def test_coupled_forecast_does_not_add_duplicate_ventilation_path():
     assert result["network_paths_used"] == 1
 
 
+
+def test_low_confidence_historical_capacity_is_used_only_by_exploratory_forecast():
+    rooms = [{"id": "bedroom", "volume_m3": 36.0,
+              "envelope_conductance_w_per_k": 4.8}]
+    parameters = {"rooms": {"bedroom": {
+        "effective_room_capacity_wh_per_k": 60.0,
+        "effective_room_capacity_range_wh_per_k": {"lower": 30.0, "upper": 120.0},
+        "capacity_estimate_quality": "low_confidence_exploratory",
+        "capacity_validation_status": "exploratory_low_confidence_not_validated",
+        "envelope_anchor_w_per_k": 4.8,
+    }}}
+    forecast = MODULE.build_predictive_forecast(
+        {"bedroom": {"temperature": 21.0}}, rooms, parameters, 5.0,
+        horizons_hours=(1,),
+    )
+    assert forecast["rooms"]["bedroom"]["status"] == "forecast_available_experimental"
+    assert forecast["rooms"]["bedroom"]["capacity_basis"] == (
+        "exploratory_low_confidence_historical_response_capacity"
+    )
+
+    validation = MODULE.build_physical_model_validation([], rooms, parameters)
+    assert validation["rooms"]["bedroom"]["valid_intervals"] == 0
+    assert validation["rooms"]["bedroom"]["mae_c"] is None
+
+
+
 def test_air_only_capacity_enables_labelled_exploratory_forecast_but_not_validation():
     rooms = [{
         "id": "living",

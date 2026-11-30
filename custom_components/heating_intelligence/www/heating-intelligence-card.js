@@ -465,23 +465,33 @@ class HeatingIntelligenceCard extends HTMLElement {
   }
   _overviewAttributes(state) {
     const fallback = state?.attributes || {};
-    const prefix = this._config.entity + "_payload_part_";
     const expected = Number(fallback.overview_payload_part_count || 0);
-    const parts = Object.entries(this._hass?.states || {})
-      .filter(([entityId]) => entityId.startsWith(prefix))
-      .map(([entityId, partState]) => ({
-        index: Number(entityId.slice(prefix.length)),
-        chunk: partState?.attributes?.payload_json_chunk
-      }))
-      .filter(part => Number.isInteger(part.index) && part.index > 0 && typeof part.chunk === "string")
-      .sort((a, b) => a.index - b.index);
-    if (!parts.length || (expected > 0 && parts.length < expected)) return fallback;
-    try {
-      return JSON.parse(parts.map(part => part.chunk).join(""));
-    } catch (error) {
-      console.warn("Heating Intelligence overview payload is incomplete; using legacy attributes", error);
-      return fallback;
+    // Overview payload entities are attached to the dedicated Audits device,
+    // so Home Assistant prefixes their entity IDs with "_audits_overview".
+    // Keep the original prefix as a compatibility fallback for older installs.
+    const prefixes = [
+      this._config.entity + "_payload_part_",
+      this._config.entity.replace(/_overview$/, "_audits_overview") + "_payload_part_"
+    ];
+    for (const prefix of prefixes) {
+      const parts = Object.entries(this._hass?.states || {})
+        .filter(([entityId]) => entityId.startsWith(prefix))
+        .map(([entityId, partState]) => ({
+          index: Number(entityId.slice(prefix.length)),
+          chunk: partState?.attributes?.payload_json_chunk
+        }))
+        .filter(part => Number.isInteger(part.index) && part.index > 0 && typeof part.chunk === "string")
+        .sort((a, b) => a.index - b.index);
+      if (!parts.length || (expected > 0 && parts.length !== expected)) continue;
+      if (parts.some((part, index) => part.index !== index + 1)) continue;
+      try {
+        return JSON.parse(parts.map(part => part.chunk).join(""));
+      } catch (error) {
+        console.warn("Heating Intelligence overview payload is incomplete; trying the next entity prefix", error);
+      }
     }
+    console.warn("Heating Intelligence overview payload chunks were not found or were incomplete; using legacy attributes");
+    return fallback;
   }
   _render() {
     if (!this.shadowRoot || !this._hass || !this._config) return;

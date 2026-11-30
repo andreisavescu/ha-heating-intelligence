@@ -180,7 +180,8 @@ def test_stage6_uses_exploratory_capacity_and_propagates_geometric_range_without
     assert room["status"] == "exploratory_residual_evidence_available"
     assert room["residual_confidence"] == "exploratory"
     assert room["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
-    assert room["capacity_sensitivity_residual_range_w"]["lower"] < room["capacity_sensitivity_residual_range_w"]["upper"]
+    sample_range = room["coasting_residual_samples"][0]["capacity_sensitivity_residual_range_w"]
+    assert sample_range["lower_w"] < sample_range["upper_w"]
     assert room["median_capacity_sensitivity_residual_range_w"] is not None
     assert room["solar_irradiance_coverage_intervals"] == 1
     assert room["solar_gain_w"] is None

@@ -3770,6 +3770,8 @@ def build_multizone_response_identification(
             "excluded_intervals": exclusions,
             "interval_audit": {
                 "timeline": "room_native_temperature_events" if event_mode else "aligned_sample_timestamps",
+                "minimum_interval_minutes": 5 if event_mode else None,
+                "maximum_interval_minutes": max_interval_minutes if event_mode else None,
                 "temperature_events": len(target_events) if event_mode else len(parsed),
                 "native_temperature_event_marker_used": has_explicit_event_markers,
                 "candidate_intervals": candidate_intervals,

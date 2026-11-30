@@ -251,6 +251,29 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 self.hass, start, now, sorted(entity_ids), None,
                 True, False, True, True,
             )
+            # Keep the broad Recorder read compact, but re-read the configured
+            # irradiance entity with attributes. The primary query intentionally
+            # omits attributes; without this targeted read the historical solar
+            # unit disappears and valid W/m² observations are rejected.
+            solar_entity = self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)
+            solar_history_metadata_status = "not_configured"
+            if solar_entity:
+                try:
+                    solar_history = await recorder.async_add_executor_job(
+                        get_significant_states,
+                        self.hass, start, now, [solar_entity], None,
+                        True, False, False, False,
+                    )
+                    if solar_entity in solar_history and solar_history[solar_entity]:
+                        history[solar_entity] = solar_history[solar_entity]
+                        solar_history_metadata_status = "available"
+                    else:
+                        solar_history_metadata_status = "no_attribute_history"
+                except Exception as err:
+                    solar_history_metadata_status = "unavailable"
+                    _LOGGER.warning(
+                        "Unable to retrieve solar irradiance Recorder attributes: %s", err
+                    )
             failed_stage = "history_processing"
             summary = build_recorder_history_summary(history, start, now)
             summary["requested_history_days"] = history_days
@@ -382,6 +405,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "last_updated": solar_state.last_updated.isoformat() if solar_state else None,
                 "current_age_minutes": round(solar_age_minutes, 2) if solar_age_minutes is not None else None,
                 "current_fresh_within_90_minutes": solar_age_minutes is not None and solar_age_minutes <= 90,
+                "history_metadata_status": solar_history_metadata_status,
                 "history_unit_counts": identification_dataset.get("solar_radiation_measurement_audit", {}).get("observed_unit_counts", {}),
                 "history_fresh_supported_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("fresh_supported_unit_samples", 0),
                 "history_stale_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("stale_samples", 0),

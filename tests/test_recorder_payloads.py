@@ -20,3 +20,11 @@ def test_payload_larger_than_eight_chunks_has_a_sensor_slot_for_every_chunk():
 def test_payload_sensor_capacity_allows_growth_beyond_current_nine_chunks():
     assert MODULE.DIAGNOSTIC_PAYLOAD_PARTS == 16
     assert MODULE.DIAGNOSTIC_PAYLOAD_PARTS * 9000 >= 144000
+
+
+def test_overview_payload_sensor_capacity_covers_large_room_history_payload():
+    # The current 959,110-character overview requires 107 chunks at 9 kB.
+    required_chunks = (959110 + 9000 - 1) // 9000
+    assert required_chunks == 107
+    assert MODULE.OVERVIEW_PAYLOAD_PARTS >= required_chunks
+    assert MODULE.OVERVIEW_PAYLOAD_PARTS * 9000 >= 959110

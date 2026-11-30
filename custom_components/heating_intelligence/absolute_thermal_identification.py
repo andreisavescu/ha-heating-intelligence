@@ -84,11 +84,34 @@ def identify_absolute_room_parameters(
             "capacity_validation_passed": all(promotion_gates.values()),
         }
         capacity = capacity_low = capacity_high = None
+        capacity_source = None
+        physical_fit = fit.get("single_parameter_physical_capacity_fit") or {}
+        physical_range = physical_fit.get("capacity_range_90_percent_wh_per_k") or {}
+        physical_capacity = _number(physical_fit.get("effective_room_capacity_wh_per_k"))
+        physical_low = _number(physical_range.get("lower"))
+        physical_high = _number(physical_range.get("upper"))
+        physical_fit_available = (
+            physical_capacity is not None and physical_capacity > 0
+            and physical_low is not None and physical_high is not None
+            and physical_low > 0 and physical_high >= physical_low
+            and int(physical_range.get("successful_replicates") or 0) >= 40
+        )
         conductances: dict[str, Any] = {}
-        if all(estimation_gates.values()):
+        if physical_fit_available:
+            capacity, capacity_low, capacity_high = physical_capacity, physical_low, physical_high
+            capacity_source = "single_parameter_configured_physical_conductance_fit"
+        elif all(estimation_gates.values()):
             capacity = envelope_g / envelope_rate
             capacity_low = envelope_g / rate_high
             capacity_high = envelope_g / rate_low
+            capacity_source = "explicit_outdoor_surface_plus_configured_ventilation_anchor_times_bootstrapped_normalized_G_over_C_rate"
+        if physical_fit_available:
+            gates["capacity_estimate_available"] = True
+            gates["chronological_holdout_beats_persistence"] = bool(physical_fit.get("validated"))
+            gates["capacity_validation_passed"] = bool(physical_fit.get("validated"))
+        if physical_fit_available:
+            holdout_better = bool(physical_fit.get("validated"))
+        if capacity is not None:
             for path, rate_value in rates.items():
                 rate = _number(rate_value)
                 if rate is None or rate < 0:
@@ -121,10 +144,7 @@ def identify_absolute_room_parameters(
                 if zero_boundary_solution else "absolute_parameters_withheld"
             ),
             "effective_room_capacity_wh_per_k": round(capacity, 2) if capacity is not None else None,
-            "effective_room_capacity_source": (
-                "explicit_outdoor_surface_plus_configured_ventilation_anchor_times_bootstrapped_normalized_G_over_C_rate"
-                if capacity is not None else None
-            ),
+            "effective_room_capacity_source": capacity_source,
             "envelope_conductance_configured": envelope_g is not None and envelope_g > 0,
             "bootstrap_successful_replicates": int(envelope_range.get("successful_replicates") or 0),
             "capacity_validation_status": (
@@ -148,9 +168,16 @@ def identify_absolute_room_parameters(
             "training_intervals": int(fit.get("training_intervals") or 0),
             "holdout_intervals": int(fit.get("holdout_intervals") or 0),
             "interpretation": (
-                "Provisional absolute RC estimate anchored to configured outdoor conductance. It is "
-                "available for experimental simulation, but is not promoted as validated unless the "
-                "chronological holdout beats persistence. Bootstrap ranges omit anchor and model uncertainty."
+                (
+                    "Provisional single-parameter physical capacity fit using configured path conductances. "
+                    "It is available for experimental simulation, but is not promoted as validated unless "
+                    "the chronological holdout beats persistence. Bootstrap ranges omit conductance and "
+                    "model-structure uncertainty."
+                    if capacity_source == "single_parameter_configured_physical_conductance_fit" else
+                    "Provisional absolute RC estimate anchored to configured outdoor conductance. It is "
+                    "available for experimental simulation, but is not promoted as validated unless the "
+                    "chronological holdout beats persistence. Bootstrap ranges omit anchor and model uncertainty."
+                )
                 if capacity is not None else
                 "The envelope coefficient is an NNLS boundary solution at zero; this is a non-identifiable "
                 "allocation result, not evidence of zero physical heat loss. Capacity remains withheld. "

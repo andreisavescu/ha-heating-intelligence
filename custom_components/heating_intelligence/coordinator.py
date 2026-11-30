@@ -439,6 +439,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                         ground_temperature_source = "configured_ground_temperature_entity"
                 except (TypeError, ValueError):
                     pass
+            envelope_inventory = build_envelope_conductance(self.entry.options)
             response_identification = build_multizone_response_identification(
                 identification_samples,
                 recorder_rooms,
@@ -454,6 +455,19 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 room_connections=(self.entry.options.get("house_assessment", {}) or {}).get("room_connections", []),
                 post_demand_off_holdoff_hours=6.0,
                 ground_temperature_c=ground_temperature_c,
+                boundary_conductances_by_room={
+                    room_id: {
+                        **(room_data.get("conductance_by_boundary_w_per_k") or {}),
+                        **{
+                            "adjacent:" + str(link.get("to_room") if str(link.get("from_room")) == str(room_id) else link.get("from_room")): float(link.get("conductance_w_per_k"))
+                            for link in (self.entry.options.get("house_assessment", {}) or {}).get("room_connections", [])
+                            if str(room_id) in {str(link.get("from_room")), str(link.get("to_room"))}
+                            and link.get("conductance_w_per_k") is not None
+                        },
+                    }
+                    for room_id, room_data in (envelope_inventory.get("rooms") or {}).items()
+                },
+                include_ground_prior_in_physical_fit=bool(ground_entity_id and ground_temperature_source == "configured_ground_temperature_entity"),
             )
             # Make the actual input path auditable. This is deliberately
             # distinct from the legacy fixed-cadence calibration dataset used
@@ -479,7 +493,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             response_identification["ground_temperature_source"] = ground_temperature_source
             response_identification["ground_temperature_entity_id"] = ground_entity_id
             summary["multizone_response_identification"] = response_identification
-            envelope_inventory = build_envelope_conductance(self.entry.options)
             # Use the same explicit surface inventory as Thermal Readiness.
             # Complete outdoor windows contribute valid UA alongside opaque walls.
             absolute_anchor_rooms = build_absolute_anchor_rooms(

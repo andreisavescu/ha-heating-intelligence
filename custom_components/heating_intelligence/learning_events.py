@@ -31,6 +31,41 @@ def build_learning_questions(samples: list[dict], rooms: list[dict], answers: di
     room_names = {str(r.get("id")): str(r.get("name") or r.get("id")) for r in rooms}
     ordered = sorted((( _time(s.get("timestamp")), s) for s in samples), key=lambda x: x[0] or datetime.min.replace(tzinfo=timezone.utc))
     candidates = []
+    # Window transitions are first-class events and must not inherit the
+    # 5–90 minute spacing requirement used for slower CO2/RH activity prompts.
+    for rid, name in room_names.items():
+        room_rows = []
+        for stamp, sample in ordered:
+            if stamp is None or stamp < now - timedelta(hours=window_hours) or stamp > now + timedelta(minutes=5):
+                continue
+            row = (sample.get("rooms") or {}).get(rid) or {}
+            room_rows.append((stamp, row))
+        previous_window = None
+        opened_at = None
+        for stamp, row in room_rows:
+            state = str(row.get("window") or "").strip().lower()
+            is_open = state in {"on", "open", "true", "1"}
+            is_closed = state in {"off", "closed", "false", "0"}
+            if not (is_open or is_closed):
+                continue
+            if previous_window is False and is_open:
+                opened_at = _time(row.get("window_timestamp")) or stamp
+            elif previous_window is True and is_closed and opened_at is not None:
+                closed_at = _time(row.get("window_timestamp")) or stamp
+                identity = f"{rid}|{opened_at.isoformat()}|window_opened"
+                event_id = hashlib.sha256(identity.encode()).hexdigest()[:20]
+                candidates.append({
+                    "event_id": event_id, "room_id": rid, "room_name": name,
+                    "timestamp": opened_at.isoformat(),
+                    "duration_minutes": round((closed_at - opened_at).total_seconds() / 60, 1),
+                    "signals": [{"kind": "window_opened", "delta": 1, "unit": "event"}],
+                    "question": "Was a window opened around this time?",
+                    "answer_options": ["window_opened", "door_opened", "sensor_false_positive", "unsure"],
+                    "interpretation": "user_context_label_only_not_a_measured_heat_gain",
+                })
+                opened_at = None
+            previous_window = is_open
+
     for rid, name in room_names.items():
         rows = []
         for stamp, sample in ordered:

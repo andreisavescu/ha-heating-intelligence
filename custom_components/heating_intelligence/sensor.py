@@ -626,6 +626,7 @@ def _build_overview_attributes(data: dict) -> dict:
         "thermal_model": data.get("thermal_model", {}),
         "predictive_forecast": data.get("predictive_forecast", {}),
         "ventilation_learning": data.get("ventilation_learning", {}),
+        "learning_questions": data.get("learning_questions", {}),
         "weather": data.get("weather", {}),
         "attic_thermal": data.get("attic_thermal", {}),
         "room_count": len(rooms),

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from bisect import bisect_right
 import math
+import random
 from typing import Any
 
 
@@ -3286,6 +3287,9 @@ def build_multizone_response_identification(
     max_age_minutes: float = 45.0,
     max_interval_minutes: float = 120.0,
     room_connections: list[dict[str, Any]] | None = None,
+    envelope_inventory: dict[str, Any] | None = None,
+    ground_temperature_assumption_c: float | None = None,
+    minimum_post_demand_off_minutes: float = 120.0,
 ) -> dict[str, Any]:
     """Identify normalized passive room-to-room and envelope response rates from actual room events.
 
@@ -3304,6 +3308,9 @@ def build_multizone_response_identification(
         raise ValueError("Maximum predictor condition number must be finite and greater than 1")
     if not math.isfinite(max_age_minutes) or max_age_minutes < 0:
         raise ValueError("Maximum sensor age must be finite and non-negative")
+    if (not math.isfinite(minimum_post_demand_off_minutes)
+            or minimum_post_demand_off_minutes < 0):
+        raise ValueError("Minimum post-demand-off time must be finite and non-negative")
     configured_room_ids = [str(room.get("id", "unknown")) for room in rooms]
     room_by_id = {str(room.get("id", "unknown")): room for room in rooms}
     # A room without any numeric Recorder temperature observation cannot be
@@ -3324,6 +3331,9 @@ def build_multizone_response_identification(
     # This avoids fitting every possible pair and keeps unconfigured links out
     # of the physical model. Legacy aligned datasets retain all observed rooms.
     room_neighbors: dict[str, list[str]] = {room_id: [] for room_id in room_ids}
+    room_link_conductances: dict[str, dict[str, float]] = {
+        room_id: {} for room_id in room_ids
+    }
     for link in room_connections or []:
         left = str(link.get("from_room") or "")
         right = str(link.get("to_room") or "")
@@ -3334,6 +3344,8 @@ def build_multizone_response_identification(
                 room_neighbors[left].append(right)
             if left not in room_neighbors[right]:
                 room_neighbors[right].append(left)
+            room_link_conductances[left][right] = room_link_conductances[left].get(right, 0.0) + conductance
+            room_link_conductances[right][left] = room_link_conductances[right].get(left, 0.0) + conductance
     excluded_unobserved_rooms = [
         room_id for room_id in configured_room_ids if room_id not in observed_room_ids
     ]
@@ -3342,6 +3354,30 @@ def build_multizone_response_identification(
         for sample in samples
     )
     attic_predictor_available = attic_valid_samples > 0
+    envelope_rooms = (envelope_inventory or {}).get("rooms") or {}
+
+    def boundary_ua(room_id: str, boundary: str) -> float:
+        inventory = envelope_rooms.get(room_id) or {}
+        conductances = inventory.get("conductance_by_boundary_w_per_k") or {}
+        return _finite_number_or_none(conductances.get(boundary)) or 0.0
+
+    def boundary_record_count(room_id: str, boundary: str) -> int:
+        inventory = envelope_rooms.get(room_id) or {}
+        counts = inventory.get("opaque_surface_counts") or {}
+        return int(_finite_number_or_none(counts.get(boundary)) or 0)
+
+    def has_attic_path(room_id: str) -> bool:
+        if envelope_inventory is None:
+            return room_by_id.get(room_id, {}).get("floor") == "upstairs"
+        return boundary_record_count(room_id, "attic") > 0 and boundary_ua(room_id, "attic") > 0
+
+    def has_ground_path(room_id: str) -> bool:
+        return (
+            envelope_inventory is not None
+            and boundary_record_count(room_id, "ground") > 0
+            and boundary_ua(room_id, "ground") > 0
+            and ground_temperature_assumption_c is not None
+        )
     if len(room_ids) < 1:
         return {
             "status": "insufficient_zones",
@@ -3357,6 +3393,21 @@ def build_multizone_response_identification(
 
     def state_off(value):
         return _switch_state(value) is False
+
+    # A recorded OFF state alone does not mean UFH screed heat release has
+    # ended. Track completed ON->OFF episodes and exclude a configurable
+    # post-demand coastdown period. When no prior transition is available in
+    # Recorder history, retain the interval but explicitly count that unknown.
+    last_demand_off_by_parsed_index = []
+    previous_demand_state = None
+    latest_demand_off = None
+    for parsed_stamp, parsed_sample in parsed:
+        parsed_room = (parsed_sample.get("rooms") or {}).get(room_id) or {}
+        demand_state = _switch_state(parsed_room.get("demand"))
+        if previous_demand_state is True and demand_state is False:
+            latest_demand_off = parsed_stamp
+        previous_demand_state = demand_state
+        last_demand_off_by_parsed_index.append(latest_demand_off)
 
     # Keep only contiguous rows. A missing cadence point must break an
     # interval rather than silently stretching the derivative horizon.
@@ -3398,9 +3449,15 @@ def build_multizone_response_identification(
             [other for other in room_ids if other != room_id]
             if not event_mode else list(room_neighbors.get(room_id, []))
         )
-        if room_by_id.get(room_id, {}).get("floor") == "upstairs" and attic_predictor_available:
+        has_room_attic_path = has_attic_path(room_id)
+        has_room_ground_path = has_ground_path(room_id)
+        if has_room_ground_path:
+            predictors.append("ground")
+        if has_room_attic_path and attic_predictor_available:
             predictors.append("attic")
         rows = []
+        configured_driver_values = []
+        configured_driver_unavailable_reasons = {}
         exclusions = {
             "non_contiguous_or_missing_temperature": 0,
             "target_demand_or_window_not_confirmed_off_closed": 0,
@@ -3419,6 +3476,9 @@ def build_multizone_response_identification(
             "unsupported_solar_unit": 0,
             "attic_missing_or_stale": 0,
             "invalid_interval": 0,
+            "post_demand_ufh_coastdown": 0,
+            "post_demand_off_history_unknown": 0,
+            "ground_missing_or_stale": 0,
         }
         if event_mode:
             # The input is a union of room temperature and control events. A
@@ -3506,7 +3566,7 @@ def build_multizone_response_identification(
                     parsed[index][1]
                     for index in range(global_index0 + 1, global_index1 + 1)
                 ]
-                interval_pairs.append((stamp0, first, stamp1, second, segment))
+                interval_pairs.append((stamp0, first, stamp1, second, segment, global_index0))
                 anchor_index = end_index
             exclusions["short_intervals_accumulated"] = short_accumulated
             exclusions["short_intervals_unusable_tail"] = short_unusable_tail
@@ -3516,10 +3576,11 @@ def build_multizone_response_identification(
             candidate_intervals = max(0, len(parsed) - 1)
             target_events = []
             interval_pairs = [
-                (stamp0, first, stamp1, second, [])
-                for (stamp0, first), (stamp1, second) in zip(parsed, parsed[1:])
+                (stamp0, first, stamp1, second, [], index)
+                for index, ((stamp0, first), (stamp1, second))
+                in enumerate(zip(parsed, parsed[1:]))
             ]
-        for stamp0, first, stamp1, second, intermediate_rows in interval_pairs:
+        for stamp0, first, stamp1, second, intermediate_rows, interval_start_index in interval_pairs:
             first_rooms, second_rooms = first.get("rooms", {}), second.get("rooms", {})
             target_first = first_rooms.get(room_id, {})
             target_second = second_rooms.get(room_id, {})
@@ -3527,6 +3588,15 @@ def build_multizone_response_identification(
             if elapsed_minutes < 5 or elapsed_minutes > max_interval_minutes:
                 exclusions["invalid_interval"] += 1
                 continue
+            if minimum_post_demand_off_minutes > 0:
+                last_demand_off = last_demand_off_by_parsed_index[interval_start_index]
+                if last_demand_off is None:
+                    exclusions["post_demand_off_history_unknown"] += 1
+                else:
+                    coast_age_minutes = (stamp0 - last_demand_off).total_seconds() / 60
+                    if coast_age_minutes < minimum_post_demand_off_minutes:
+                        exclusions["post_demand_ufh_coastdown"] += 1
+                        continue
             first_rooms, second_rooms = first.get("rooms", {}), second.get("rooms", {})
             temps0 = {rid: numeric(first_rooms.get(rid, {}).get("temperature")) for rid in room_ids}
             temps1 = {rid: numeric(second_rooms.get(rid, {}).get("temperature")) for rid in room_ids}
@@ -3728,6 +3798,20 @@ def build_multizone_response_identification(
                     (temps0[other] + temps1[other] - temps0[room_id] - temps1[room_id]) / 2
                     for other in room_ids if other != room_id
                 )
+            ground0 = ground1 = None
+            if "ground" in predictors:
+                ground0 = numeric(first_channels.get("ground_temperature"))
+                ground1 = numeric(second_channels.get("ground_temperature"))
+                ground_ages = (
+                    numeric(first_channels.get("ground_temperature_age_minutes")),
+                    numeric(second_channels.get("ground_temperature_age_minutes")),
+                )
+                if (ground0 is None or ground1 is None
+                        or any(age is not None and age > max_age_minutes for age in ground_ages)):
+                    exclusions["ground_missing_or_stale"] += 1
+                    continue
+                x.append((ground0 + ground1 - temps0[room_id] - temps1[room_id]) / 2)
+            attic0 = attic1 = None
             if "attic" in predictors:
                 attic0 = numeric(first_channels.get("attic_temperature"))
                 attic1 = numeric(second_channels.get("attic_temperature"))
@@ -3741,7 +3825,70 @@ def build_multizone_response_identification(
                     continue
                 x.append((attic0 + attic1 - temps0[room_id] - temps1[room_id]) / 2)
             y = (temps1[room_id] - temps0[room_id]) / dt_hours
+
+            configured_driver = None
+            inventory = envelope_rooms.get(room_id) or {}
+            incomplete_by_room = inventory.get("incomplete_by_room") or {}
+            outdoor_incomplete = int((incomplete_by_room.get("outdoor") or 0)) > 0 or any(
+                item.get("room_id") == room_id and item.get("boundary") == "outdoor"
+                for item in (envelope_inventory or {}).get("suspect_records", [])
+            )
+            outdoor_ua = boundary_ua(room_id, "outdoor")
+            ground_ua = boundary_ua(room_id, "ground") if boundary_record_count(room_id, "ground") else 0.0
+            attic_ua = boundary_ua(room_id, "attic") if boundary_record_count(room_id, "attic") else 0.0
+            adjacent_ua = boundary_ua(room_id, "adjacent_heated")
+            room_config = room_by_id.get(room_id) or {}
+            volume_m3 = numeric(room_config.get("volume_m3"))
+            ach = numeric(room_config.get("air_changes_per_hour"))
+            ventilation_ua = (
+                1.2 * 1005.0 / 3600.0 * volume_m3 * ach
+                if volume_m3 is not None and volume_m3 > 0 and ach is not None and ach > 0
+                else 0.0
+            )
+            if envelope_inventory is None:
+                reason = "surface_inventory_not_supplied"
+            elif outdoor_ua <= 0 or outdoor_incomplete:
+                reason = "outdoor_anchor_missing_or_incomplete"
+            elif adjacent_ua > 0:
+                reason = "adjacent_heated_boundary_temperature_missing"
+            else:
+                reason = None
+                room_mean = (temps0[room_id] + temps1[room_id]) / 2
+                outdoor_mean = (outside0 + outside1) / 2
+                driver = (outdoor_ua + ventilation_ua) * (outdoor_mean - room_mean)
+                driver_complete = True
+                if ground_ua > 0:
+                    g0 = numeric(first_channels.get("ground_temperature"))
+                    g1 = numeric(second_channels.get("ground_temperature"))
+                    if g0 is None or g1 is None:
+                        driver_complete = False
+                        reason = "ground_boundary_temperature_missing"
+                    else:
+                        driver += ground_ua * ((g0 + g1) / 2 - room_mean)
+                if attic_ua > 0:
+                    a0 = numeric(first_channels.get("attic_temperature"))
+                    a1 = numeric(second_channels.get("attic_temperature"))
+                    if a0 is None or a1 is None:
+                        driver_complete = False
+                        reason = "attic_boundary_temperature_missing"
+                    else:
+                        driver += attic_ua * ((a0 + a1) / 2 - room_mean)
+                for neighbor_id, conductance in room_link_conductances.get(room_id, {}).items():
+                    if temps0.get(neighbor_id) is None or temps1.get(neighbor_id) is None:
+                        driver_complete = False
+                        reason = "configured_room_link_temperature_missing"
+                        break
+                    neighbor_mean = (temps0[neighbor_id] + temps1[neighbor_id]) / 2
+                    driver += conductance * (neighbor_mean - room_mean)
+                if driver_complete:
+                    configured_driver = driver
+            if configured_driver is None:
+                reason = reason or "interval_driver_unavailable"
+                configured_driver_unavailable_reasons[reason] = (
+                    configured_driver_unavailable_reasons.get(reason, 0) + 1
+                )
             rows.append((stamp1, x, y, elapsed_minutes))
+            configured_driver_values.append(configured_driver)
         all_interval_counts["eligible"] += len(rows)
 
         split = int(len(rows) * train_fraction)
@@ -3756,6 +3903,23 @@ def build_multizone_response_identification(
             "training_intervals": len(train),
             "holdout_intervals": len(holdout),
             "predictors": predictors,
+            "predictor_boundary_sources": {
+                "ground": "configured_room_ground_surface_and_assumed_constant_boundary" if "ground" in predictors else None,
+                "attic": "configured_room_attic_surface_and_measured_attic_temperature" if "attic" in predictors else None,
+            },
+            "window_eligibility_status": (
+                "window_contact_available"
+                if room_by_id.get(room_id, {}).get("window_entity")
+                else "window_state_present_but_entity_not_declared"
+                if any(
+                    _switch_state(((sample.get("rooms") or {}).get(room_id) or {}).get("window")) is not None
+                    for _, sample in parsed
+                )
+                else "missing_window_contact_entity"
+            ),
+            "minimum_post_demand_off_minutes": minimum_post_demand_off_minutes,
+            "post_demand_ufh_coastdown_intervals_excluded": exclusions.get("post_demand_ufh_coastdown", 0),
+            "post_demand_off_history_unknown_intervals_retained": exclusions.get("post_demand_off_history_unknown", 0),
             "normalized_rates_per_hour": None,
             "training_r_squared": None,
             "holdout_mae_c": None,
@@ -3772,6 +3936,7 @@ def build_multizone_response_identification(
                 "timeline": "room_native_temperature_events" if event_mode else "aligned_sample_timestamps",
                 "minimum_interval_minutes": 5 if event_mode else None,
                 "maximum_interval_minutes": max_interval_minutes if event_mode else None,
+                "minimum_post_demand_off_minutes": minimum_post_demand_off_minutes,
                 "temperature_events": len(target_events) if event_mode else len(parsed),
                 "native_temperature_event_marker_used": has_explicit_event_markers,
                 "candidate_intervals": candidate_intervals,

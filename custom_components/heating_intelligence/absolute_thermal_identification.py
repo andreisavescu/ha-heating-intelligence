@@ -109,7 +109,10 @@ def identify_absolute_room_parameters(
             gates["capacity_estimate_available"] = True
             gates["chronological_holdout_beats_persistence"] = bool(physical_fit.get("validated"))
             gates["capacity_validation_passed"] = bool(physical_fit.get("validated"))
-        for path, rate_value in rates.items():
+        if physical_fit_available:
+            holdout_better = bool(physical_fit.get("validated"))
+        if capacity is not None:
+            for path, rate_value in rates.items():
                 rate = _number(rate_value)
                 if rate is None or rate < 0:
                     continue

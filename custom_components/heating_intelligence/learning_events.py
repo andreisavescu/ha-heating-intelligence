@@ -81,19 +81,25 @@ def build_learning_questions(samples: list[dict], rooms: list[dict], answers: di
                             "interpretation":"user_context_label_only_not_a_measured_heat_gain",
                         })
             previous = (stamp, row)
-    # Collapse adjacent event detections of the same kind in a 30-minute cluster.
-    candidates.sort(key=lambda x: x["timestamp"], reverse=True)
-    deduped, seen = [], set()
+    # Collapse only detections of the same signal type in the same room
+    # when they fall within a rolling 30-minute cluster. Later events remain
+    # eligible, even when they have the same signal signature.
+    candidates.sort(key=lambda x: x["timestamp"])
+    deduped = []
+    last_kept_by_key: dict[tuple[str, tuple[str, ...]], datetime] = {}
     for item in candidates:
-        key = (item["room_id"], tuple(s["kind"] for s in item["signals"]))
+        key = (item["room_id"], tuple(sorted(s["kind"] for s in item["signals"])))
         stamp = _time(item["timestamp"])
-        if key in seen:
+        if stamp is None:
             continue
-        seen.add(key)
+        previous_stamp = last_kept_by_key.get(key)
+        if previous_stamp is not None and (stamp - previous_stamp).total_seconds() <= 30 * 60:
+            continue
+        last_kept_by_key[key] = stamp
         item["answer"] = answers.get(item["event_id"])
         deduped.append(item)
-        if len(deduped) >= 20:
-            break
+    deduped.sort(key=lambda x: x["timestamp"], reverse=True)
+    deduped = deduped[:20]
     pending = [q for q in deduped if not q.get("answer")]
     return {
         "status":"questions_waiting" if pending else "no_pending_questions",

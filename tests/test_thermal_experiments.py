@@ -445,6 +445,7 @@ def test_air_only_capacity_enables_labelled_exploratory_forecast_but_not_validat
     )
     assert forecast["rooms"]["living"]["status"] == "forecast_available_experimental"
     assert forecast["rooms"]["living"]["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
+    assert forecast["rooms"]["living"]["capacity_sensitivity"] == []
 
     validation = MODULE.build_physical_model_validation(
         [], rooms, parameters,

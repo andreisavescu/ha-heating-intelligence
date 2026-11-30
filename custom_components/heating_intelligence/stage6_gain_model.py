@@ -74,7 +74,21 @@ def build_stage6_gain_model(
     for room in rooms:
         room_id = str(room.get("id", "unknown"))
         fit = fits.get(room_id) or {}
-        capacity = _number(fit.get("effective_room_capacity_wh_per_k"))
+        # Stage 3 nests anchored capacity under effective_room_capacity while
+        # older diagnostic payloads expose it at the room-fit root.
+        capacity_fit = fit.get("effective_room_capacity") or fit
+        capacity = _number(capacity_fit.get("effective_room_capacity_wh_per_k"))
+        capacity_basis = "identified_or_anchored_room_capacity"
+        if capacity is None or capacity <= 0:
+            capacity = _number(capacity_fit.get("experimental_room_capacity_wh_per_k"))
+            if capacity is not None and capacity > 0:
+                capacity_basis = "exploratory_air_only_sensible_capacity_lower_bound"
+        capacity_sensitivity = fit.get("exploratory_capacity_sensitivity") or {}
+        capacity_range = capacity_sensitivity.get("capacity_range_wh_per_k") or {}
+        capacity_low = _number(capacity_range.get("lower"))
+        capacity_high = _number(capacity_range.get("upper"))
+        if capacity_low is not None and capacity_high is not None and not (0 < capacity_low <= capacity_high):
+            capacity_low = capacity_high = None
         envelope = _number(room.get("envelope_conductance_w_per_k"))
         eligible = []
         excluded = {
@@ -91,9 +105,13 @@ def build_stage6_gain_model(
             "boiler_or_pump_active_or_unavailable": 0,
         }
         capacity_validated = (
-            fit.get("capacity_validation_status") == "chronological_holdout_beats_persistence"
-            or (fit.get("gates") or {}).get("capacity_validation_passed") is True
+            capacity_basis == "identified_or_anchored_room_capacity"
+            and (
+                capacity_fit.get("capacity_validation_status") == "chronological_holdout_beats_persistence"
+                or (capacity_fit.get("gates") or {}).get("capacity_validation_passed") is True
+            )
         )
+        exploratory_capacity = capacity_basis == "exploratory_air_only_sensible_capacity_lower_bound"
         # Residual diagnostics are useful before promotion gates pass. They
         # require a provisional C estimate and explicit outdoor UA anchor, but
         # do not require persistence validation or identified slab transfer.
@@ -222,6 +240,16 @@ def build_stage6_gain_model(
                 mean_outside = (outside0 + outside1) / 2
                 slope_k_per_hour = (temp1 - temp0) / (minutes / 60)
                 residual_w = capacity * slope_k_per_hour + envelope * (mean_temp - mean_outside)
+                residual_range = None
+                if capacity_low is not None and capacity_high is not None:
+                    range_values = (
+                        capacity_low * slope_k_per_hour + envelope * (mean_temp - mean_outside),
+                        capacity_high * slope_k_per_hour + envelope * (mean_temp - mean_outside),
+                    )
+                    residual_range = {
+                        "lower_w": round(min(range_values), 2),
+                        "upper_w": round(max(range_values), 2),
+                    }
                 channels1 = second.get("channels") or {}
                 solar_values = []
                 solar_diagnostics = {"valid_endpoint_count": 0, "missing_or_stale_endpoint_count": 0, "unsupported_unit_endpoint_count": 0}
@@ -244,6 +272,8 @@ def build_stage6_gain_model(
                     "timestamp": t0.isoformat(),
                     "net_unattributed_residual_w": round(residual_w, 2),
                     "net_unattributed_gain_w": round(residual_w, 2),
+                    "capacity_basis": capacity_basis,
+                    "capacity_sensitivity_residual_range_w": residual_range,
                     "solar_irradiance_w_m2": solar,
                     "solar_valid_endpoint_count": solar_diagnostics["valid_endpoint_count"],
                     "solar_missing_or_stale_endpoint_count": solar_diagnostics["missing_or_stale_endpoint_count"],
@@ -259,25 +289,41 @@ def build_stage6_gain_model(
         solar_zero_intervals = sum(item["solar_irradiance_w_m2"] == 0 for item in solar_pairs)
         median_solar = median(item["solar_irradiance_w_m2"] for item in solar_pairs) if solar_pairs else None
         median_gain = median(values) if values else None
+        residual_ranges = [item["capacity_sensitivity_residual_range_w"] for item in eligible
+                           if item.get("capacity_sensitivity_residual_range_w") is not None]
+        median_range = (
+            {
+                "lower_w": round(median(item["lower_w"] for item in residual_ranges), 2),
+                "upper_w": round(median(item["upper_w"] for item in residual_ranges), 2),
+            }
+            if residual_ranges else None
+        )
         diagnostic_available = len(values) >= minimum_intervals
-        promotion_ready = slab_transfer_identified and capacity_validated
+        promotion_ready = slab_transfer_identified and capacity_validated and not exploratory_capacity
         results[room_id] = {
             "status": (
                 "validated_residual_evidence_available"
                 if diagnostic_available and promotion_ready else
+                "exploratory_residual_evidence_available"
+                if diagnostic_available and exploratory_capacity else
                 "provisional_residual_evidence_available"
                 if diagnostic_available else
                 "withheld_missing_provisional_capacity_or_envelope_anchor"
                 if capacity is None or capacity <= 0 or envelope is None or envelope <= 0 else
                 "insufficient_gated_coasting_intervals"
             ),
-            "residual_confidence": "validated" if promotion_ready else "provisional",
-            "capacity_validation_status": fit.get("capacity_validation_status", "not_validated"),
+            "residual_confidence": "validated" if promotion_ready else "exploratory" if exploratory_capacity else "provisional",
+            "capacity_basis": capacity_basis,
+            "capacity_sensitivity_range_wh_per_k": capacity_range if capacity_low is not None else None,
+            "median_capacity_sensitivity_residual_range_w": median_range,
+            "capacity_validation_status": capacity_fit.get("capacity_validation_status", "not_validated"),
             "capacity_validation_passed": capacity_validated,
             "slab_transfer_identified": slab_transfer_identified,
             "evidence_basis": (
                 "persistence_validated_capacity_and_identified_stage5_transfer"
                 if promotion_ready else
+                "exploratory_air_only_capacity_and_geometric_sensitivity;_not_physical_gain_evidence"
+                if exploratory_capacity else
                 "provisional_anchored_capacity_and_configured_outdoor_envelope;_stage5_transfer_not_independently_identified"
             ),
             "eligible_intervals": len(values),
@@ -307,9 +353,11 @@ def build_stage6_gain_model(
         }
     supported = [key for key, value in results.items() if value["eligible_intervals"] >= minimum_intervals]
     validated = [key for key in supported if results[key]["residual_confidence"] == "validated"]
+    exploratory = [key for key in supported if results[key]["residual_confidence"] == "exploratory"]
     return {
         "status": (
             "stage6_validated_residual_evidence_available" if validated else
+            "stage6_exploratory_residual_evidence_available" if exploratory else
             "stage6_provisional_residual_evidence_available" if supported else
             "stage6_collecting_gated_coasting_data"
         ),
@@ -317,6 +365,7 @@ def build_stage6_gain_model(
         "method": "room_air_energy_balance_residual_during_demand_off_window_closed_coasting",
         "rooms_with_sufficient_evidence": supported,
         "rooms_with_validated_evidence": validated,
+        "rooms_with_exploratory_evidence": exploratory,
         "rooms": results,
         "solar_internal_gains_separately_identified": False,
         "slab_transfer_identified": slab_transfer_identified,
@@ -327,7 +376,7 @@ def build_stage6_gain_model(
         "solver_input_enabled": False,
         "room_learning_adjustment_enabled": False,
         "limitations": [
-            "Diagnostic residuals require a provisional anchored room capacity and explicit outdoor-envelope conductance; persistence validation and independent Stage 5 transfer identification remain promotion gates.",
+            "Diagnostic residuals use an anchored capacity when available, otherwise an explicitly labelled air-only lower bound; geometric sensitivity bounds are propagated but are not confidence intervals. Persistence validation and independent Stage 5 transfer identification remain promotion gates.",
             "Net residual includes solar and internal gains plus UFH slab release, inter-room transfer, unmodelled paths and sensor/model error; it is not a measured heat input or separately identified gain.",
             "Solar irradiance is retained as a covariate only; global irradiance is not converted to façade irradiance.",
             "CO2 and humidity remain indirect occupancy evidence, not heat measurements.",

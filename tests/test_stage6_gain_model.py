@@ -155,3 +155,39 @@ def test_stage6_reports_provisional_residuals_without_capacity_or_slab_promotion
     assert result["solver_input_enabled"] is False
     assert result["capacity_validation_required_for_diagnostic"] is False
     assert result["capacity_validation_required_for_solver_promotion"] is True
+
+def test_stage6_uses_exploratory_capacity_and_propagates_geometric_range_without_promotion():
+    samples = [
+        _sample("2026-01-01T00:00:00+00:00", 20.0, solar=100.0),
+        _sample("2026-01-01T00:30:00+00:00", 20.2, solar=200.0),
+    ]
+    result = MODULE.build_stage6_gain_model(
+        samples,
+        [{"id": "living", "envelope_conductance_w_per_k": 10.0}],
+        {"rooms": {"living": {
+            "effective_room_capacity": {
+                "effective_room_capacity_wh_per_k": None,
+                "experimental_room_capacity_wh_per_k": 30.15,
+                "capacity_validation_status": "not_validated",
+            },
+            "exploratory_capacity_sensitivity": {
+                "capacity_range_wh_per_k": {"lower": 30.15, "upper": 1200.0},
+            },
+        }}},
+        minimum_intervals=1,
+    )
+    room = result["rooms"]["living"]
+    assert room["status"] == "exploratory_residual_evidence_available"
+    assert room["residual_confidence"] == "exploratory"
+    assert room["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
+    assert room["capacity_sensitivity_residual_range_w"]["lower"] < room["capacity_sensitivity_residual_range_w"]["upper"]
+    assert room["median_capacity_sensitivity_residual_range_w"] is not None
+    assert room["solar_irradiance_coverage_intervals"] == 1
+    assert room["solar_gain_w"] is None
+    assert room["internal_gain_w"] is None
+    assert room["solver_gain_input_w"] is None
+    assert room["solver_input_enabled"] is False
+    assert result["rooms_with_exploratory_evidence"] == ["living"]
+    assert result["solver_input_enabled"] is False
+    assert result["capacity_validation_required_for_solver_promotion"] is True
+

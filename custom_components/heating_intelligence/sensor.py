@@ -551,13 +551,13 @@ def _diagnostic_payload_chunk(coordinator, source: str, part: int) -> tuple[str,
         # The overview is requested by 16 entities on every coordinator update.
         # Build and serialize it once per data snapshot, not once per chunk.
         cache = getattr(coordinator, "_overview_payload_cache", None)
-        snapshot_key = id(coordinator.data)
-        if cache is None or cache[0] != snapshot_key:
+        snapshot = coordinator.data
+        if cache is None or cache[0] is not snapshot:
             chunks, total_chars = serialize_payload_chunks(
                 _diagnostic_payload(coordinator, source),
                 DIAGNOSTIC_PAYLOAD_PART_SIZE,
             )
-            coordinator._overview_payload_cache = (snapshot_key, chunks, total_chars)
+            coordinator._overview_payload_cache = (snapshot, chunks, total_chars)
         else:
             _, chunks, total_chars = cache
     else:
@@ -694,7 +694,6 @@ class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
             "overview_payload_format": "json_chunks",
             "overview_payload_part_count": count,
             "overview_payload_characters": total_chars,
-            "rooms": rooms,
             "pumps": pumps,
             "pwm_timers": data.get("pwm_timers", {}),
             "room_count": len(rooms),
@@ -709,6 +708,14 @@ class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
             "total_pump_energy": round(sum(pump["energy"] for pump in pumps.values() if pump.get("energy") is not None), 3),
             "pump_synchronization": data.get("sync", {}),
         }
+        # Preserve the legacy room map when it fits comfortably under the
+        # Recorder limit; the complete room map is always present in chunks.
+        room_json = json.dumps(rooms, ensure_ascii=True, separators=(",", ":"), default=str)
+        if len(room_json) <= 7000:
+            attributes["rooms"] = rooms
+        if len(json.dumps(attributes, ensure_ascii=True, separators=(",", ":"), default=str)) > 12000:
+            attributes.pop("rooms", None)
+        return attributes
 
 
 class AtticTemperatureSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):

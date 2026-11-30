@@ -4085,6 +4085,93 @@ def build_multizone_response_identification(
                 physical = [coefficients[j] / scales[j] for j in range(p)]
                 intercept = y_mean - sum(physical[j] * means[j] for j in range(p))
 
+                # Diagnostic companion fit: allow signed coefficients on the
+                # same standardized, centered design. The production response
+                # fit remains non-negative; this companion is never promoted
+                # into physical parameters. It reveals when a zero NNLS
+                # coefficient is caused by the sign constraint rather than
+                # absence of predictor variation.
+                signed_coefficients = [0.0] * p
+                signed_residual = [(y - y_mean) * root_weight
+                                   for y, root_weight in zip(ys, root_weights)]
+                for _ in range(1200):
+                    largest_signed_change = 0.0
+                    for j in range(p):
+                        old_value = signed_coefficients[j]
+                        column = [row[j] for row in design]
+                        denominator = sum(value * value for value in column)
+                        if denominator <= 1e-10:
+                            continue
+                        numerator = sum(
+                            value * (err + value * old_value)
+                            for value, err in zip(column, signed_residual)
+                        )
+                        new_value = numerator / denominator
+                        change = new_value - old_value
+                        if change:
+                            signed_residual = [
+                                err - value * change
+                                for err, value in zip(signed_residual, column)
+                            ]
+                            signed_coefficients[j] = new_value
+                            largest_signed_change = max(largest_signed_change, abs(change))
+                    if largest_signed_change < 1e-9:
+                        break
+                signed_physical = [
+                    signed_coefficients[j] / scales[j] for j in range(p)
+                ]
+                signed_intercept = y_mean - sum(
+                    signed_physical[j] * means[j] for j in range(p)
+                )
+                signed_fit_residual_sum = sum(
+                    weight * (
+                        signed_intercept
+                        + sum(signed_physical[j] * row[1][j] for j in range(p))
+                        - row[2]
+                    ) ** 2
+                    for weight, row in zip(weights, train)
+                )
+                nnls_fit_residual_sum = sum(
+                    weight * (
+                        intercept
+                        + sum(physical[j] * row[1][j] for j in range(p))
+                        - row[2]
+                    ) ** 2
+                    for weight, row in zip(weights, train)
+                )
+                result["signed_fit_diagnostic"] = {
+                    "status": "diagnostic_only_not_physical_parameter_evidence",
+                    "normalized_rates_per_hour": {
+                        key: round(value, 6)
+                        for key, value in zip(predictors, signed_physical)
+                    },
+                    "intercept_c_per_hour": round(signed_intercept, 6),
+                    "weighted_training_residual_sum_squares": round(signed_fit_residual_sum, 8),
+                    "nonnegative_fit_weighted_training_residual_sum_squares": round(nnls_fit_residual_sum, 8),
+                    "residual_reduction_percent": (
+                        round(100.0 * (nnls_fit_residual_sum - signed_fit_residual_sum)
+                              / nnls_fit_residual_sum, 2)
+                        if nnls_fit_residual_sum > 1e-12 else 0.0
+                    ),
+                    "negative_rate_predictors": [
+                        key for key, value in zip(predictors, signed_physical)
+                        if value < -1e-8
+                    ],
+                    "interpretation": (
+                        "Signed coefficients are an unconstrained regression diagnostic only. "
+                        "Negative rates are not physically accepted; they flag model mismatch, "
+                        "confounding, omitted gains/inputs, or insufficient excitation. "
+                        "They must not be used as conductances, capacities, or forecast parameters."
+                    ),
+                }
+                result["envelope_boundary_diagnosis"] = (
+                    "nonnegative_constraint_suppresses_signed_envelope_fit"
+                    if physical[0] <= 1e-8 and signed_physical[0] > 1e-8
+                    else "signed_and_nonnegative_envelope_both_at_or_below_zero"
+                    if physical[0] <= 1e-8 and signed_physical[0] <= 1e-8
+                    else "envelope_interior_in_both_fits"
+                )
+
                 # Moving-block bootstrap: resample contiguous four-interval
                 # blocks from the training chronology, preserving short-term
                 # autocorrelation better than independent row resampling.

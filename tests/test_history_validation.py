@@ -476,6 +476,13 @@ def test_multizone_identification_recovers_normalized_passive_response_and_holds
         assert room["holdout_intervals"] >= 8
         assert room["normalized_rates_per_hour"]["envelope"] >= 0
         assert room["normalized_rates_per_hour"]["bedroom" if room_id == "living" else "living"] >= 0
+        assert room["signed_fit_diagnostic"]["status"] == "diagnostic_only_not_physical_parameter_evidence"
+        assert set(room["signed_fit_diagnostic"]["normalized_rates_per_hour"]) == set(room["predictors"])
+        assert room["envelope_boundary_diagnosis"] in {
+            "nonnegative_constraint_suppresses_signed_envelope_fit",
+            "signed_and_nonnegative_envelope_both_at_or_below_zero",
+            "envelope_interior_in_both_fits",
+        }
         assert room["holdout_mae_c"] < room["persistence_baseline_mae_c"]
         assert "not physical conductances" in room["interpretation"]
 

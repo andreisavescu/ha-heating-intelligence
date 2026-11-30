@@ -543,6 +543,7 @@ def _diagnostic_payload(coordinator, source: str) -> dict:
                 "heat_delivery_calibration",
                 "solar_radiation_source_audit",
                 "solar_internal_gain_diagnostics",
+                "ventilation_learning",
             )
         }
     return data.get(source, {})

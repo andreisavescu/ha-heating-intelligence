@@ -347,13 +347,13 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
                                    outdoor_temperature_c, multizone_model,
                                    room_heat_inputs_w=None,
                                    horizons_hours=(1, 3, 6, 12, 24)):
-    """Run a coupled room-air RC forecast using configured network paths.
+    """Run an exploratory coupled room-air and room-level UFH-slab forecast.
 
-    Only rooms with a live temperature and accepted effective capacity are
-    dynamic states. Conductances come from the house assessment/envelope
-    inventory; room heat inputs are the calibrated modulation allocation
-    supplied by the integration. Missing paths and latent slab parameters are
-    reported rather than silently invented.
+    Room-air capacity uses accepted parameters when available, otherwise an
+    explicitly labelled air-only lower bound. Stage 5 material priors may
+    initialise separate latent slab states with declared upward-transfer
+    assumptions. These exploratory states are never promoted to solver
+    parameters or treated as independently validated measurements.
     """
     from .multizone_thermal_model import simulate_thermal_step
 
@@ -534,7 +534,10 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             "status": "coupled_forecast_available_experimental",
             "initial_temperature_c": nodes["room:" + room_id]["temperature_c"],
             "initial_temperature_source": "live_room_sensor",
-            "heat_input_w": nodes["room:" + room_id]["gains_w"],
+            "heat_input_w": (
+                slab_specs[room_id]["heat_input_w"]
+                if room_id in slab_specs else nodes["room:" + room_id]["gains_w"]
+            ),
             "capacity_basis": params[room_id].get("capacity_basis"),
             "forecast": room_points[room_id],
             "ufh_slab": ({

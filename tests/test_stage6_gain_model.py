@@ -192,3 +192,23 @@ def test_stage6_uses_exploratory_capacity_and_propagates_geometric_range_without
     assert result["solver_input_enabled"] is False
     assert result["capacity_validation_required_for_solver_promotion"] is True
 
+
+
+def test_stage6_counts_candidate_intervals_even_when_capacity_is_missing():
+    samples = [
+        _sample("2026-01-01T00:00:00+00:00", 20.0),
+        _sample("2026-01-01T00:30:00+00:00", 20.1),
+        _sample("2026-01-01T01:00:00+00:00", 20.2),
+        _sample("2026-01-01T01:30:00+00:00", 20.3),
+    ]
+    result = MODULE.build_stage6_gain_model(
+        samples, [{"id": "living", "envelope_conductance_w_per_k": 10.0}],
+        {"rooms": {}}, minimum_intervals=1,
+    )
+    room = result["rooms"]["living"]
+    assert room["candidate_intervals"] == 3
+    assert room["excluded_intervals"]["missing_absolute_parameters"] == 3
+    assert room["eligible_intervals"] == 0
+    assert result["native_event_samples_received"] == 4
+    assert result["timestamped_samples"] == 4
+    assert result["candidate_intervals_by_room"] == {"living": 3}

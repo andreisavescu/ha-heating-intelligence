@@ -25,3 +25,5 @@ jobs:
         run: python -m compileall -q custom_components
       - name: Check Lovelace card JavaScript syntax
         run: node --check custom_components/heating_intelligence/www/heating-intelligence-card.js
+      - name: Test overview card payload reconstruction
+        run: node tests/test_overview_payload_card.js

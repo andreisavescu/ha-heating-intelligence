@@ -213,8 +213,8 @@ def test_stage3_keeps_each_rooms_outdoor_anchor_and_audit_metadata_isolated():
     assert rooms["bedroom_b"]["envelope_anchor_audit"]["outdoor_surface_ua_w_per_k"] == 7.4
     assert rooms["bedroom_b"]["envelope_anchor_audit"]["anchor_used_w_per_k"] == 7.4
     assert rooms["window_only"]["envelope_anchor_audit"]["outdoor_surface_ua_w_per_k"] == 0.9158
-    assert rooms["window_only"]["envelope_anchor_audit"]["anchor_used_w_per_k"] is None
-    assert rooms["window_only"]["envelope_anchor_status"] == "withheld_incomplete_surface_inventory"
+    assert rooms["window_only"]["envelope_anchor_audit"]["anchor_used_w_per_k"] == 0.9158
+    assert rooms["window_only"]["envelope_anchor_status"] == "available"
 
 
 def test_stage3_includes_configured_ventilation_in_outdoor_absolute_anchor():

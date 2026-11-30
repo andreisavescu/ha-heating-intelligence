@@ -21,7 +21,7 @@ spec.loader.exec_module(MODULE)
 def test_co2_decay_estimates_ach_only_while_window_is_open():
     samples = [
         {"timestamp": "2026-11-01T10:00:00+00:00", "rooms": {"living": {"window": "on", "co2": 1200, "temperature": 22, "humidity": 50}}},
-        {"timestamp": "2026-11-01T11:00:00+00:00", "rooms": {"living": {"window": "on", "co2": 420 + (1200-420) / 2, "temperature": 21, "humidity": 48}}},
+        {"timestamp": "2026-11-01T11:00:00+00:00", "rooms": {"living": {"window": "on", "co2": 398 + (1200-398) / 2, "temperature": 21, "humidity": 48}}},
     ]
     result = MODULE.build_ventilation_learning(
         samples, [{"id": "living", "volume_m3": 90}],
@@ -31,6 +31,9 @@ def test_co2_decay_estimates_ach_only_while_window_is_open():
     room = result["rooms"]["living"]
     assert room["ach_estimate"] == 0.693
     assert room["sensible_ventilation_heat_loss_w"] == 332.4
+    assert result["outdoor_co2_background_ppm"] == 398.0
+    assert result["outdoor_co2_background_range_ppm"] == [395.0, 400.0]
+    assert room["co2_candidates"][0]["ach_sensitivity_range_for_outdoor_co2_ppm"] is not None
 
 
 def test_closed_or_unknown_window_does_not_promote_co2_decay_to_ach():

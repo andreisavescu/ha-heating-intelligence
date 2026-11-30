@@ -259,3 +259,17 @@ def test_zero_envelope_nnls_boundary_is_reported_as_non_identifiable_not_zero_he
     assert capacity["status"] == "absolute_parameters_withheld_zero_boundary_solution"
     assert capacity["effective_room_capacity_wh_per_k"] is None
     assert capacity["gates"]["envelope_rate_boundary_solution"] is True
+
+
+def test_stage3_exposes_air_only_capacity_as_exploratory_room_model_input():
+    result = MODULE.build_stage3_thermal_capacity(
+        {}, [{"id": "living", "area_m2": 20.0, "volume_m3": 60.0}],
+    )
+    room = result["rooms"]["living"]
+    assert room["exploratory_air_only_capacity"]["capacity_wh_per_k"] == (
+        1.2 * 1005.0 / 3600.0 * 60.0
+    )
+    assert room["exploratory_air_only_capacity"]["status"].startswith("exploratory_lower_bound")
+    assert result["rooms_with_experimental_air_only_capacity"] == 1
+    assert result["rooms_with_exploratory_room_capacity"] == 1
+    assert result["rooms_with_provisional_effective_capacity"] == 0

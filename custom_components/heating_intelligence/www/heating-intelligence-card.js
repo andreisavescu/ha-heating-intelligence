@@ -818,6 +818,19 @@ class HeatingIntelligenceCard extends HTMLElement {
           <div class="subtle">Room envelope/inter-zone links awaiting calibration: ${(attrs.thermal_model?.multi_zone?.missing_parameters?.room_envelope_and_interzone_conductances || []).map(id => this._esc(id)).join(", ") || "None"}.</div>
           <div class="subtle">${this._esc(attrs.thermal_model?.multi_zone?.plant?.note || "Plant telemetry is observational; heat output is not inferred from pump electricity.")}</div>
           <div class="subtle">Solar / internal gains: ${this._esc(attrs.thermal_model?.multi_zone?.gain_context?.status || "Not assessed")} · radiation ${this._fmt(attrs.thermal_model?.multi_zone?.gain_context?.solar_radiation_w_m2, "W/m²", 0)} · ${this._esc(attrs.thermal_model?.multi_zone?.gain_context?.note || "")}</div>
+          <div class="subsection-title">Exploratory room + UFH slab model</div>
+          <div class="subtle">Exploratory only: air-only capacities and material priors are not validated room predictions.</div>
+          <div class="pumps">${Object.entries(attrs.predictive_forecast?.rooms || {}).map(([id, item]) => {
+            const room = rooms[id] || {}; const slab = item.ufh_slab || {};
+            const air = item.forecast || []; const floor = slab.forecast || [];
+            return `<div class="metric"><span>${this._esc(room.name || id)} · ${this._esc(item.status || "waiting")}</span><strong>Air ${this._fmt(air.find(x => x.hours === 1)?.temperature_c)} · slab ${this._fmt(floor.find(x => x.hours === 1)?.temperature_c)}</strong><div class="subtle">3h air ${this._fmt(air.find(x => x.hours === 3)?.temperature_c)} · slab ${this._fmt(floor.find(x => x.hours === 3)?.temperature_c)} · input ${this._fmt(item.heat_input_w, "W", 0)}</div><div class="subtle">${this._esc(item.capacity_basis || "capacity unavailable")} · ${this._esc(slab.capacity_basis || "slab prior unavailable")}</div></div>`;
+          }).join("") || '<p class="subtle">Waiting for the coupled room/slab forecast payload.</p>'}</div>
+          <div class="subsection-title">Window ventilation and heat loss</div>
+          <div class="overview"><div class="metric"><span>Ventilation analysis</span><strong>${this._esc(attrs.ventilation_learning?.status || "Waiting for Recorder events")}</strong></div><div class="metric"><span>Rooms with ACH candidates</span><strong>${attrs.ventilation_learning?.rooms_with_ach_candidates ?? 0} / ${attrs.ventilation_learning?.rooms_configured ?? 0}</strong></div></div>
+          <div class="pumps">${Object.entries(attrs.ventilation_learning?.rooms || {}).map(([id, item]) => {
+            const room = rooms[id] || {};
+            return `<div class="metric"><span>${this._esc(room.name || id)} · ${this._esc(item.status || "waiting")}</span><strong>ACH ${this._fmt(item.ach_estimate, "h⁻¹", 2)} · sensible loss ${this._fmt(item.sensible_ventilation_heat_loss_w, "W", 0)}</strong><div class="subtle">CO₂ decay intervals ${item.co2_decay_candidate_count ?? 0} · humidity corroboration ${item.humidity_decay_candidate_count ?? 0}</div><div class="subtle">${this._esc((item.limitations || []).join(" "))}</div></div>`;
+          }).join("") || '<p class="subtle">No ventilation candidates yet. Window state and room CO₂ history are required.</p>'}</div>
           <div class="subsection-title">Attic thermal network</div>
           <div class="overview">
             <div class="metric"><span>Attic-floor path status</span><strong>${this._esc(attrs.thermal_model?.multi_zone?.attic_thermal_diagnostics?.attic_floor_status || "Not assessed")}</strong></div>

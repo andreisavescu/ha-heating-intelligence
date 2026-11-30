@@ -457,6 +457,14 @@ def test_multizone_identification_recovers_normalized_passive_response_and_holds
         minimum_holdout_intervals=8,
     )
     assert result["status"] == "room_response_identification_available"
+    counts = result["global_interval_counts"]
+    assert counts["candidate"] == 150
+    assert counts["per_room_candidate"] == 300
+    assert counts["per_room_aggregated"] == 300
+    assert counts["per_room_eligible"] == 300
+    assert counts["per_room_rejected_aggregated"] == 0
+    assert counts["rooms"]["living"]["eligible_percent_of_aggregated"] == 100.0
+    assert counts["rooms"]["bedroom"]["rejected_percent_of_aggregated"] == 0.0
     house_validation = result["house_level_holdout_validation"]
     assert house_validation["rooms_validated"] == 2
     assert house_validation["holdout_room_intervals"] > 0

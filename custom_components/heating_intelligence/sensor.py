@@ -1897,7 +1897,7 @@ class PhysicalModelExperimentsMultizoneSensor(AuditDeviceMixin, CoordinatorEntit
             "identifiability_threshold", "maximum_predictor_condition_number",
             "physical_parameter_identification_status", "intercept_c_per_hour",
             "coefficient_boundary_status", "zero_boundary_predictors",
-            "physical_capacity_fit", "nonzero_predictors", "interpretation",
+            "single_parameter_physical_capacity_fit", "nonzero_predictors", "interpretation",
         )
         return {
             "part": 1,

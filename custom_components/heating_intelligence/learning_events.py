@@ -1,0 +1,95 @@
+"""Contextual event questions for user-labelled room-gain learning.
+
+Questions are observational prompts, not inferred heat measurements. User answers
+are retained separately and never promoted directly into physical parameters.
+"""
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+def _num(value: Any) -> float | None:
+    try:
+        result = float(value)
+        return result if result == result and abs(result) != float("inf") else None
+    except (TypeError, ValueError):
+        return None
+
+def _time(value: Any) -> datetime | None:
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp
+    except (TypeError, ValueError):
+        return None
+
+def build_learning_questions(samples: list[dict], rooms: list[dict], answers: dict | None = None,
+                             now: datetime | None = None, window_hours: int = 48) -> dict:
+    """Detect discrete CO2/RH/temperature events and attach stable question IDs."""
+    answers = answers or {}
+    now = now or datetime.now(timezone.utc)
+    room_names = {str(r.get("id")): str(r.get("name") or r.get("id")) for r in rooms}
+    ordered = sorted((( _time(s.get("timestamp")), s) for s in samples), key=lambda x: x[0] or datetime.min.replace(tzinfo=timezone.utc))
+    candidates = []
+    for rid, name in room_names.items():
+        rows = []
+        for stamp, sample in ordered:
+            if stamp is None or stamp < now - timedelta(hours=window_hours) or stamp > now + timedelta(minutes=5):
+                continue
+            row = (sample.get("rooms") or {}).get(rid) or {}
+            rows.append((stamp, row))
+        previous = None
+        for stamp, row in rows:
+            if previous:
+                p_stamp, p = previous
+                minutes = (stamp - p_stamp).total_seconds() / 60
+                if 5 <= minutes <= 90:
+                    co2_0, co2_1 = _num(p.get("co2")), _num(row.get("co2"))
+                    rh_0, rh_1 = _num(p.get("humidity")), _num(row.get("humidity"))
+                    t_0, t_1 = _num(p.get("temperature")), _num(row.get("temperature"))
+                    signals = []
+                    if co2_0 is not None and co2_1 is not None and co2_1 - co2_0 >= 200:
+                        signals.append({"kind":"co2_rise","delta":round(co2_1-co2_0),"unit":"ppm"})
+                    if rh_0 is not None and rh_1 is not None and rh_1-rh_0 >= 8:
+                        signals.append({"kind":"humidity_rise","delta":round(rh_1-rh_0,1),"unit":"%RH"})
+                    if t_0 is not None and t_1 is not None and t_1-t_0 >= 0.15:
+                        signals.append({"kind":"temperature_rise","delta":round(t_1-t_0,2),"unit":"°C"})
+                    if signals:
+                        kinds = {s["kind"] for s in signals}
+                        primary = "occupancy" if "co2_rise" in kinds else "moisture_source"
+                        identity = f"{rid}|{stamp.isoformat()}|{','.join(sorted(kinds))}"
+                        event_id = hashlib.sha256(identity.encode()).hexdigest()[:20]
+                        candidates.append({
+                            "event_id":event_id,"room_id":rid,"room_name":name,
+                            "timestamp":stamp.isoformat(),"duration_minutes":round(minutes,1),
+                            "signals":signals,
+                            "question":("Was someone in this room around this time?" if primary == "occupancy"
+                                        else "Was there a moisture-producing activity in this room?"),
+                            "answer_options":(["occupied","unoccupied","unsure"] if primary == "occupancy"
+                                              else ["shower","cooking","laundry_or_cleaning","other_moisture_source","none","unsure"]),
+                            "interpretation":"user_context_label_only_not_a_measured_heat_gain",
+                        })
+            previous = (stamp, row)
+    # Collapse adjacent event detections of the same kind in a 30-minute cluster.
+    candidates.sort(key=lambda x: x["timestamp"], reverse=True)
+    deduped, seen = [], set()
+    for item in candidates:
+        key = (item["room_id"], tuple(s["kind"] for s in item["signals"]))
+        stamp = _time(item["timestamp"])
+        if key in seen:
+            continue
+        seen.add(key)
+        item["answer"] = answers.get(item["event_id"])
+        deduped.append(item)
+        if len(deduped) >= 20:
+            break
+    pending = [q for q in deduped if not q.get("answer")]
+    return {
+        "status":"questions_waiting" if pending else "no_pending_questions",
+        "pending_count":len(pending),
+        "pending":pending,
+        "recent_questions":deduped,
+        "answered_observation_count":sum(1 for q in deduped if q.get("answer")),
+        "answer_storage":"persistent_per_config_entry",
+        "interpretation":"Answers label event context only; they are not watts and do not directly update RC parameters.",
+    }

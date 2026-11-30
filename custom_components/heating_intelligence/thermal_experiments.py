@@ -127,7 +127,9 @@ def build_predictive_forecast(current_rooms, rooms, absolute_parameters, outdoor
                     initial, outside, parameter["capacity"], parameter["envelope"],
                     float(horizon) * 3600), 3)})
         forecasts[room_id] = {"status": status, "initial_temperature_c": initial,
-                              "initial_temperature_source": source, "forecast": points}
+                              "initial_temperature_source": source,
+                              "capacity_basis": parameter.get("capacity_basis") if parameter else None,
+                              "forecast": points}
     available = sum(v["status"] == "forecast_available_experimental" for v in forecasts.values())
     return {
         "status": "experimental_forecasts_available" if available else "awaiting_accepted_parameters_or_live_inputs",
@@ -164,7 +166,8 @@ def build_what_if_simulator(current_rooms, rooms, absolute_parameters, outdoor_t
                     scenario["additional_gains_w"]), 3)
                 status = "experimental_scenario_available"
             room_results[room_id] = {"status": status, "temperature_after_6h_c": prediction,
-                                     "initial_temperature_source": source}
+                                     "initial_temperature_source": source,
+                                     "capacity_basis": parameter.get("capacity_basis") if parameter else None}
         results[scenario_id] = {"inputs": scenario,
             "outdoor_temperature_c": outside + scenario["outdoor_delta_c"] if outside is not None else None,
             "rooms": room_results}
@@ -200,7 +203,12 @@ def build_simulation_audit(rooms, current_rooms, absolute_parameters, physical_v
         live_temperature = _number((current_rooms.get(room_id) or {}).get("temperature"))
         has_envelope = (_number(room.get("envelope_conductance_w_per_k")) or 0) > 0
         capacity = _number(fit.get("effective_room_capacity_wh_per_k"))
+        experimental_capacity = _number(fit.get("experimental_room_capacity_wh_per_k"))
         has_provisional_parameters = capacity is not None and capacity > 0
+        has_exploratory_capacity = (
+            not has_provisional_parameters
+            and experimental_capacity is not None and experimental_capacity > 0
+        )
         forecast_status = str(forecast.get("status") or "not_available")
         forecast_points = forecast.get("forecast") or []
         experimental_forecast_available = (
@@ -216,11 +224,13 @@ def build_simulation_audit(rooms, current_rooms, absolute_parameters, physical_v
         )
         parameter_state = (
             "validated" if fit.get("parameter_state") == "validated"
-            else "provisional" if has_provisional_parameters else "withheld"
+            else "provisional" if has_provisional_parameters
+            else "exploratory" if has_exploratory_capacity else "withheld"
         )
         blockers = []
         if not has_envelope: blockers.append("missing_room_envelope_conductance")
-        if not has_provisional_parameters: blockers.append("missing_provisional_effective_room_capacity")
+        if not has_provisional_parameters and not has_exploratory_capacity:
+            blockers.append("missing_provisional_effective_room_capacity")
         if live_temperature is None: blockers.append("missing_live_room_temperature")
         if _number((predictive_forecast or {}).get("outdoor_temperature_c")) is None:
             blockers.append("missing_live_outdoor_temperature")
@@ -246,6 +256,9 @@ def build_simulation_audit(rooms, current_rooms, absolute_parameters, physical_v
             "envelope_conductance_configured": has_envelope,
             "effective_capacity_wh_per_k": capacity,
             "effective_capacity_source": fit.get("effective_room_capacity_source"),
+            "experimental_capacity_wh_per_k": experimental_capacity,
+            "experimental_capacity_source": fit.get("experimental_capacity_source"),
+            "capacity_basis_used_by_forecast": forecast.get("capacity_basis"),
             "envelope_anchor_source": fit.get("envelope_anchor_source"),
             "capacity_validation_status": fit.get("capacity_validation_status"),
             "bootstrap_successful_replicates": fit.get("bootstrap_successful_replicates"),

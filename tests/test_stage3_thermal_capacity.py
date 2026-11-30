@@ -146,6 +146,33 @@ def test_stage3_does_not_require_persistence_win_to_estimate_provisional_capacit
     assert capacity["capacity_validation_status"] == "provisional_not_validated"
 
 
+
+def test_stage3_uses_low_confidence_historical_rate_when_bootstrap_gates_are_missing():
+    response = {"rooms": {"bedroom": {
+        "normalized_rates_per_hour": {"envelope": 0.08},
+        "training_intervals": 5,
+        "holdout_intervals": 1,
+    }}}
+    result = MODULE.build_stage3_thermal_capacity(
+        response, [{"id": "bedroom", "area_m2": 12.0,
+                    "envelope_conductance_w_per_k": 4.8}],
+    )
+    capacity = result["rooms"]["bedroom"]["effective_room_capacity"]
+    assert capacity["effective_room_capacity_wh_per_k"] == 60.0
+    assert capacity["effective_room_capacity_range_wh_per_k"] == {
+        "lower": 30.0, "upper": 120.0,
+    }
+    assert capacity["effective_room_capacity_source"] == (
+        "low_confidence_historical_envelope_g_over_c_exploratory_estimate"
+    )
+    assert capacity["capacity_estimate_quality"] == "low_confidence_exploratory"
+    assert capacity["capacity_validation_status"] == "exploratory_low_confidence_not_validated"
+    assert capacity["gates"]["capacity_estimate_available"] is False
+    assert capacity["gates"]["capacity_validation_passed"] is False
+    assert capacity["status"] == "anchored_absolute_estimate_provisional_unvalidated"
+
+
+
 def test_stage3_calculates_mixed_floor_finish_zones_independently():
     result = MODULE.build_stage3_thermal_capacity(
         {},

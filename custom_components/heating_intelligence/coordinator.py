@@ -594,6 +594,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
     def _apply_physical_model_experiments(self, snapshot: dict, validation: dict) -> None:
         """Expose physical experiments on the coordinator snapshot using live inputs."""
+        snapshot["entry_id"] = self.entry.entry_id
         absolute_parameters = validation.get("absolute_parameter_identification") or {}
         configured_rooms = [
             {

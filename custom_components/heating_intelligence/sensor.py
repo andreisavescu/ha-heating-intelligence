@@ -1892,9 +1892,12 @@ class PhysicalModelExperimentsMultizoneSensor(AuditDeviceMixin, CoordinatorEntit
             "holdout_intervals", "predictors", "normalized_rates_per_hour",
             "training_r_squared", "holdout_mae_c", "holdout_rmse_c",
             "persistence_baseline_mae_c", "max_abs_predictor_correlation",
+            "predictor_correlations", "predictor_excitation",
             "predictor_condition_number", "predictor_matrix_rank",
+            "identifiability_threshold", "maximum_predictor_condition_number",
             "physical_parameter_identification_status", "intercept_c_per_hour",
-            "nonzero_predictors", "interpretation",
+            "coefficient_boundary_status", "zero_boundary_predictors",
+            "single_parameter_physical_capacity_fit", "nonzero_predictors", "interpretation",
         )
         return {
             "part": 1,

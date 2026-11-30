@@ -151,7 +151,8 @@ def build_retrospective_ventilation_learning(
                 temp_stamp = _stamp(data.get("temperature_timestamp"))
                 temp_value = _number(data.get("temperature"))
                 if temp_stamp and temp_value is not None:
-                    if (temp_stamp <= opened_at and (opened_at - temp_stamp).total_seconds() <= maximum_sensor_lag_minutes * 60\n                            and (before_temp is None or temp_stamp > before_temp[0])):
+                    if (temp_stamp <= opened_at and (opened_at - temp_stamp).total_seconds() <= maximum_sensor_lag_minutes * 60
+                            and (before_temp is None or temp_stamp > before_temp[0])):
                         before_temp = (temp_stamp, temp_value)
                     if closed_at < temp_stamp <= closed_at + timedelta(minutes=maximum_sensor_lag_minutes):
                         if after_temp is None or temp_stamp < after_temp[0]:
@@ -159,7 +160,8 @@ def build_retrospective_ventilation_learning(
                 rh_stamp = _stamp(data.get("humidity_timestamp"))
                 rh_value = _number(data.get("humidity"))
                 if rh_stamp and rh_value is not None:
-                    if (rh_stamp <= opened_at and (opened_at - rh_stamp).total_seconds() <= maximum_sensor_lag_minutes * 60\n                            and (before_rh is None or rh_stamp > before_rh[0])):
+                    if (rh_stamp <= opened_at and (opened_at - rh_stamp).total_seconds() <= maximum_sensor_lag_minutes * 60
+                            and (before_rh is None or rh_stamp > before_rh[0])):
                         before_rh = (rh_stamp, rh_value)
                     if closed_at < rh_stamp <= closed_at + timedelta(minutes=maximum_sensor_lag_minutes):
                         if after_rh is None or rh_stamp < after_rh[0]:

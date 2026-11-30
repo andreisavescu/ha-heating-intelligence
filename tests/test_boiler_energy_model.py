@@ -438,8 +438,11 @@ def test_malformed_persisted_modulation_room_ledgers_are_sanitized():
     assert state["heating_season_modulation_room_energy_kwh"]["2026-09-01/2027-05-01"] == {"living": 3.0}
     # The current-day ledger is retained and exposed in the returned sensor data.
     assert result["boiler_modulation_daily_room_energy_kwh"] == {"living": 0.75}
-    # Weekly and monthly totals include both retained dates in the fixture.
-    assert result["boiler_modulation_weekly_room_energy_kwh"] == {"living": 2.0}
+    # The dates share a week except when today is Monday; in that case
+    # yesterday correctly belongs to the previous ISO week.
+    same_iso_week = today.isocalendar()[:2] == yesterday.isocalendar()[:2]
+    expected_weekly = 2.0 if same_iso_week else 0.75
+    assert result["boiler_modulation_weekly_room_energy_kwh"] == {"living": expected_weekly}
     assert result["boiler_modulation_monthly_room_energy_kwh"] == {"living": 2.0}
 
 

@@ -19,20 +19,24 @@ def _parameters(rooms, absolute_parameters, include_experimental=False):
     for room in rooms:
         room_id = str(room.get("id", "unknown"))
         fit = (absolute_parameters.get("rooms") or {}).get(room_id) or {}
-        capacity = _number(fit.get("effective_room_capacity_wh_per_k"))
+        physical_fit = fit.get("effective_room_capacity") or fit
+        capacity = _number(physical_fit.get("effective_room_capacity_wh_per_k"))
         capacity_basis = "identified_or_anchored_room_capacity"
         if (capacity is None or capacity <= 0) and include_experimental:
-            capacity = _number(fit.get("experimental_room_capacity_wh_per_k"))
+            capacity = _number(physical_fit.get("experimental_room_capacity_wh_per_k"))
             if capacity is not None and capacity > 0:
                 capacity_basis = "exploratory_air_only_sensible_capacity_lower_bound"
-        envelope = _number(fit.get("envelope_anchor_w_per_k"))
+        envelope = _number(physical_fit.get("envelope_anchor_w_per_k"))
+        if envelope is None:
+            envelope = _number(fit.get("envelope_anchor_w_per_k"))
+        sensitivity = fit.get("exploratory_capacity_sensitivity") or {}
         if envelope is None:
             envelope = _number(room.get("envelope_conductance_w_per_k"))
         if capacity is not None and capacity > 0 and envelope is not None and envelope > 0:
             result[room_id] = {
                 "capacity": capacity,
                 "capacity_basis": capacity_basis,
-                "capacity_sensitivity_range": fit.get("exploratory_capacity_sensitivity", {}).get("capacity_range_wh_per_k"),
+                "capacity_sensitivity_range": sensitivity.get("capacity_range_wh_per_k"),
                 "envelope": envelope,
                 "capacity_range": fit.get("effective_room_capacity_range_wh_per_k"),
                 "capacity_validation_status": fit.get("capacity_validation_status"),

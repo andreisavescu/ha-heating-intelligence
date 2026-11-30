@@ -26,6 +26,15 @@ def _parameters(rooms, absolute_parameters, include_experimental=False):
             capacity = _number(physical_fit.get("experimental_room_capacity_wh_per_k"))
             if capacity is not None and capacity > 0:
                 capacity_basis = "exploratory_air_only_sensible_capacity_lower_bound"
+        # The configured room volume is the authoritative fallback for an
+        # explicitly labelled air-only lower bound. This keeps experimental
+        # simulation independent of whether the identification payload has
+        # already materialised the same derived value.
+        if (capacity is None or capacity <= 0) and include_experimental:
+            volume = _number(room.get("volume_m3"))
+            if volume is not None and volume > 0:
+                capacity = 1.2 * 1005.0 / 3600.0 * volume
+                capacity_basis = "exploratory_air_only_sensible_capacity_lower_bound"
         envelope = _number(physical_fit.get("envelope_anchor_w_per_k"))
         if envelope is None:
             envelope = _number(fit.get("envelope_anchor_w_per_k"))
@@ -338,13 +347,13 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
                                    outdoor_temperature_c, multizone_model,
                                    room_heat_inputs_w=None,
                                    horizons_hours=(1, 3, 6, 12, 24)):
-    """Run a coupled room-air RC forecast using configured network paths.
+    """Run an exploratory coupled room-air and room-level UFH-slab forecast.
 
-    Only rooms with a live temperature and accepted effective capacity are
-    dynamic states. Conductances come from the house assessment/envelope
-    inventory; room heat inputs are the calibrated modulation allocation
-    supplied by the integration. Missing paths and latent slab parameters are
-    reported rather than silently invented.
+    Room-air capacity uses accepted parameters when available, otherwise an
+    explicitly labelled air-only lower bound. Stage 5 material priors may
+    initialise separate latent slab states with declared upward-transfer
+    assumptions. These exploratory states are never promoted to solver
+    parameters or treated as independently validated measurements.
     """
     from .multizone_thermal_model import simulate_thermal_step
 
@@ -357,6 +366,7 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
     dynamic = {}
     room_ids = []
     excluded = {}
+    slab_specs = {}
     for room in rooms:
         room_id = str(room.get("id", "unknown"))
         temp = _number((current_rooms.get(room_id) or {}).get("temperature"))
@@ -365,13 +375,60 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             excluded[room_id] = "missing_live_room_temperature"
             continue
         if parameter is None:
-            excluded[room_id] = "missing_accepted_effective_capacity"
+            excluded[room_id] = "missing_exploratory_or_accepted_room_capacity"
             continue
-        dynamic["room:" + room_id] = {
-            "temperature_c": temp,
-            "capacity_wh_per_k": parameter["capacity"],
-            "gains_w": max(0.0, _number(room_heat_inputs_w.get(room_id)) or 0.0),
-        }
+        heat_input = max(0.0, _number(room_heat_inputs_w.get(room_id)) or 0.0)
+        slab_prior = source_nodes.get("slab:" + room_id) or {}
+        slab_capacity = _number(slab_prior.get("combined_material_capacity_prior_wh_per_k"))
+        if slab_capacity is None or slab_capacity <= 0:
+            slab_capacity = _number(slab_prior.get("screed_capacity_prior_wh_per_k"))
+        floor_area = _number(room.get("area_m2"))
+        finish_resistance = _number(slab_prior.get("finish_resistance_m2k_w")) or 0.0
+        slab_conductance = None
+        if slab_capacity is not None and slab_capacity > 0 and floor_area is not None and floor_area > 0:
+            # Exploratory upward conductance: configured finish resistance in
+            # series with the standardised 0.17 m²K/W room-side surface film.
+            # This is a declared prior, not an identified slab transfer.
+            slab_conductance = floor_area / (finish_resistance + 0.17)
+        if slab_conductance is not None and slab_conductance > 0:
+            slab_node_id = "slab:" + room_id
+            slab_initial = _number(slab_prior.get("slab_temperature_c"))
+            if slab_initial is None:
+                slab_initial = temp
+            dynamic["room:" + room_id] = {
+                "temperature_c": temp,
+                "capacity_wh_per_k": parameter["capacity"],
+                "gains_w": 0.0,
+            }
+            dynamic[slab_node_id] = {
+                "temperature_c": slab_initial,
+                "capacity_wh_per_k": slab_capacity,
+                "gains_w": heat_input,
+            }
+            slab_specs[room_id] = {
+                "node_id": slab_node_id,
+                "capacity_wh_per_k": slab_capacity,
+                "conductance_w_per_k": slab_conductance,
+                "initial_temperature_c": slab_initial,
+                "initial_temperature_source": (
+                    "stage5_observed_slab_temperature"
+                    if _number(slab_prior.get("slab_temperature_c")) is not None
+                    else "room_air_temperature_initialisation_assumption"
+                ),
+                "capacity_basis": (
+                    "stage5_screed_plus_finish_geometry_material_prior"
+                    if _number(slab_prior.get("combined_material_capacity_prior_wh_per_k")) is not None
+                    else "stage5_screed_geometry_material_prior"
+                ),
+                "conductance_basis": "configured_finish_resistance_plus_0.17_m2k_w_surface_film_prior",
+                "heat_input_w": heat_input,
+            }
+        else:
+            dynamic["room:" + room_id] = {
+                "temperature_c": temp,
+                "capacity_wh_per_k": parameter["capacity"],
+                "gains_w": heat_input,
+            }
         room_ids.append(room_id)
 
     if outside is None:
@@ -416,6 +473,18 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             skipped_paths.append({"path": path.get("path"), "from": source,
                                   "to": target, "reason": "boundary_or_node_not_observed"})
 
+    # The latent slab nodes are dynamic only in this explicitly exploratory
+    # forecast. No lower-boundary path is fabricated: it remains a documented
+    # omission until the floor assembly/under-slab transfer is independently
+    # constrained.
+    for room_id, spec in slab_specs.items():
+        usable_paths.append({
+            "from": spec["node_id"],
+            "to": "room:" + room_id,
+            "conductance_w_per_k": spec["conductance_w_per_k"],
+            "path": "exploratory_ufh_slab_to_room",
+        })
+
     # Ventilation is a separate configured heat-loss path. Add it only when
     # the topology has not already supplied that same ventilation edge.
     for path in model.get("ventilation_paths") or []:
@@ -439,6 +508,7 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
     usable_paths = list(unique.values())
 
     room_points = {room_id: [] for room_id in room_ids}
+    slab_points = {room_id: [] for room_id in slab_specs}
     energy_checks = []
     for horizon in horizons_hours:
         trial_nodes = {key: dict(value) for key, value in nodes.items()}
@@ -448,6 +518,11 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             room_points[room_id].append({
                 "hours": float(horizon),
                 "temperature_c": result["temperatures_c"]["room:" + room_id],
+            })
+        for room_id, spec in slab_specs.items():
+            slab_points[room_id].append({
+                "hours": float(horizon),
+                "temperature_c": result["temperatures_c"][spec["node_id"]],
             })
         energy_checks.append({"hours": float(horizon),
                               "status": result["energy_balance"]["status"],
@@ -459,16 +534,27 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             "status": "coupled_forecast_available_experimental",
             "initial_temperature_c": nodes["room:" + room_id]["temperature_c"],
             "initial_temperature_source": "live_room_sensor",
-            "heat_input_w": nodes["room:" + room_id]["gains_w"],
+            "heat_input_w": (
+                slab_specs[room_id]["heat_input_w"]
+                if room_id in slab_specs else nodes["room:" + room_id]["gains_w"]
+            ),
             "capacity_basis": params[room_id].get("capacity_basis"),
             "forecast": room_points[room_id],
+            "ufh_slab": ({
+                **slab_specs[room_id],
+                "forecast": slab_points[room_id],
+                "lower_boundary_path": "omitted_not_independently_configured",
+            } if room_id in slab_specs else {
+                "status": "not_simulated_missing_screed_geometry_or_room_area"
+            }),
         }
     for room_id, reason in excluded.items():
         output[room_id] = {"status": "withheld_" + reason, "forecast": []}
     return {
         "status": "coupled_experimental_forecasts_available",
-        "method": "coupled_multi_zone_rc_with_calibrated_room_heat_inputs",
+        "method": "coupled_multi_zone_rc_with_exploratory_room_level_ufh_slab_nodes",
         "rooms_simulated": len(room_ids),
+        "slab_nodes_simulated": len(slab_specs),
         "rooms_configured": len(rooms),
         "rooms": output,
         "network_paths_used": len(usable_paths),
@@ -480,12 +566,20 @@ def build_coupled_network_forecast(current_rooms, rooms, absolute_parameters,
             if key.startswith("boundary:") or key == "attic:air"
         },
         "boundary_assumption": "outdoor, attic and ground temperatures are held at their latest observed/configured values; future weather and gains are not forecast",
-        "heating_input_assumption": "current calibrated modulation room allocation held constant over each forecast horizon",
+        "heating_input_assumption": "current calibrated modulation room allocation is held constant and applied to each exploratory slab node when available; otherwise it is applied to room air",
+        "ufh_slab_assumptions": {
+            "initial_temperature": "measured slab temperature when available; otherwise initialised to measured room-air temperature",
+            "slab_capacity": "Stage 5 configured screed and finish geometry/material prior",
+            "slab_to_room_conductance": "floor area divided by configured finish resistance plus 0.17 m2K/W room-side surface-film prior",
+            "lower_boundary": "omitted because independent room-level lower-boundary transfer is not available",
+            "solver_parameter_promotion": False,
+        },
         "limitations": [
-            "Rooms with accepted effective capacity use it; otherwise forecasts may use an explicitly labelled air-only lower-bound capacity.",
-            "Air-only lower-bound forecasts exclude walls, furnishings, floors and UFH slab storage and are not effective room RC models.",
+            "Room-air capacity uses an accepted/anchored estimate when available; otherwise it uses the explicitly labelled air-only sensible-capacity lower bound.",
+            "Air-only room-air capacity excludes walls, furnishings and floor layers; the separate UFH slab node retains screed/finish material priors.",
             "Inter-room, outdoor-envelope, measured-attic, configured-ground and ventilation paths are included when their boundary temperatures are available.",
-            "UFH slab storage is not yet a dynamic state: slab-to-room conductance and slab temperature are not identified, so allocated heat is applied as a room-side input proxy.",
+            "UFH slab capacity and slab-to-room conductance are exploratory priors, not identified parameters; slab initial temperature is assumed equal to room air when no slab sensor exists.",
+            "No downward slab heat-loss path is included, so this is not a complete floor assembly model.",
             "Solar and occupancy gains are not converted to watts without calibrated gain parameters.",
             "This is an experimental coupled forecast, not a validated free-running prediction.",
         ],

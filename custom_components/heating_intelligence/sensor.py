@@ -1012,6 +1012,7 @@ class RoomConductanceSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
 class EstimatedWaterReturnTemperatureSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
     """Flow-weighted estimated UFH return temperature; never a measured input."""
 
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = "°C"
     _attr_should_poll = False
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -1813,8 +1814,10 @@ class Stage3ThermalCapacitySensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
 
     @property
     def native_value(self):
-        return self.coordinator.data.get("stage3_thermal_capacity", {}).get(
-            "rooms_with_provisional_effective_capacity", 0
+        stage3 = self.coordinator.data.get("stage3_thermal_capacity", {})
+        return stage3.get(
+            "rooms_with_exploratory_room_capacity",
+            stage3.get("rooms_with_provisional_effective_capacity", 0),
         )
 
     @property

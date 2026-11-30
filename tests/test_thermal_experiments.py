@@ -137,7 +137,7 @@ def test_coupled_forecast_uses_inter_room_and_ventilation_paths_and_reports_unob
         rooms, params, 5.0, network, {"living": 100.0}, horizons_hours=(1,),
     )
     assert result["rooms_simulated"] == 2
-    assert result["method"] == "coupled_multi_zone_rc_with_calibrated_room_heat_inputs"
+    assert result["method"] == "coupled_multi_zone_rc_with_exploratory_room_level_ufh_slab_nodes"
     assert result["rooms"]["living"]["heat_input_w"] == 100.0
     assert result["rooms"]["baie_matr"]["status"] == "withheld_missing_live_room_temperature"
     assert result["network_paths_used"] == 4
@@ -498,3 +498,59 @@ def test_stage3_nested_room_capacity_and_geometric_sensitivity_feed_forecast():
     assert len(room["capacity_sensitivity"]) == 2
     assert room["capacity_sensitivity"][0]["lower_temperature_c"] < room["capacity_sensitivity"][0]["upper_temperature_c"]
     assert "not a statistical confidence interval" in room["capacity_sensitivity_interpretation"]
+
+
+def test_coupled_forecast_derives_air_only_capacity_from_configured_room_volume():
+    rooms = [{"id": "living", "area_m2": 20.0, "volume_m3": 60.0,
+              "envelope_conductance_w_per_k": 7.0}]
+    network = {"configured_connections": [{
+        "from": "room:living", "to": "boundary:outdoors",
+        "conductance_w_per_k": 7.0, "path": "room_envelope",
+    }]}
+    result = MODULE.build_coupled_network_forecast(
+        {"living": {"temperature": 21.0}}, rooms,
+        {"rooms": {"living": {}}}, 5.0, network, {}, horizons_hours=(1,),
+    )
+    assert result["rooms_simulated"] == 1
+    assert result["rooms"]["living"]["capacity_basis"] == (
+        "exploratory_air_only_sensible_capacity_lower_bound"
+    )
+
+
+def test_coupled_forecast_simulates_room_level_ufh_slab_as_exploratory_state():
+    rooms = [{"id": "living", "area_m2": 20.0, "volume_m3": 60.0,
+              "envelope_conductance_w_per_k": 7.0}]
+    air_capacity = 1.2 * 1005.0 / 3600.0 * 60.0
+    parameters = {"rooms": {"living": {
+        "experimental_room_capacity_wh_per_k": air_capacity,
+        "envelope_anchor_w_per_k": 7.0,
+    }}}
+    network = {
+        "nodes": {"slab:living": {
+            "screed_capacity_prior_wh_per_k": 400.0,
+            "combined_material_capacity_prior_wh_per_k": 500.0,
+            "finish_resistance_m2k_w": 0.02,
+            "slab_temperature_c": None,
+        }},
+        "configured_connections": [{
+            "from": "room:living", "to": "boundary:outdoors",
+            "conductance_w_per_k": 7.0, "path": "room_envelope",
+        }],
+    }
+    result = MODULE.build_coupled_network_forecast(
+        {"living": {"temperature": 21.0}}, rooms, parameters, 5.0,
+        network, {"living": 200.0}, horizons_hours=(1,),
+    )
+    room = result["rooms"]["living"]
+    assert result["rooms_simulated"] == 1
+    assert result["slab_nodes_simulated"] == 1
+    assert room["ufh_slab"]["capacity_wh_per_k"] == 500.0
+    assert room["ufh_slab"]["conductance_w_per_k"] == 20.0 / 0.19
+    assert room["ufh_slab"]["initial_temperature_source"] == (
+        "room_air_temperature_initialisation_assumption"
+    )
+    assert room["ufh_slab"]["heat_input_w"] == 200.0
+    assert room["ufh_slab"]["forecast"][0]["temperature_c"] > 21.0
+    assert room["ufh_slab"]["lower_boundary_path"] == "omitted_not_independently_configured"
+    assert result["ufh_slab_assumptions"]["solver_parameter_promotion"] is False
+    assert result["energy_balance_checks"][0]["status"] == "balanced_within_numerical_precision"

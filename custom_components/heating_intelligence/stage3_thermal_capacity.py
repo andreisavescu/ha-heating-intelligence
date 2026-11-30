@@ -182,6 +182,12 @@ def build_stage3_thermal_capacity(
                 ),
             },
             "effective_room_capacity": anchored,
+            "exploratory_air_only_capacity": {
+                "capacity_wh_per_k": anchored.get("experimental_room_capacity_wh_per_k"),
+                "source": anchored.get("experimental_capacity_source"),
+                "status": anchored.get("experimental_capacity_status", "not_available"),
+                "solver_parameter_promotion": "never_promoted_from_air_only_prior",
+            },
             "response_evidence": {
                 "status": anchored.get("status", "absolute_parameters_withheld"),
                 "training_intervals": anchored.get("training_intervals", 0),
@@ -241,6 +247,14 @@ def build_stage3_thermal_capacity(
         "rooms_with_provisional_effective_capacity": absolute.get("rooms_with_provisional_absolute_parameters", 0),
         "rooms_with_exploratory_capacity_sensitivity": sum(
             value.get("exploratory_capacity_sensitivity", {}).get("capacity_range_wh_per_k") is not None
+            for value in results.values()
+        ),
+        "rooms_with_experimental_air_only_capacity": absolute.get(
+            "rooms_with_experimental_air_only_capacity", 0
+        ),
+        "rooms_with_exploratory_room_capacity": sum(
+            _positive((value.get("exploratory_air_only_capacity") or {}).get("capacity_wh_per_k")) is not None
+            or _positive((value.get("effective_room_capacity") or {}).get("effective_room_capacity_wh_per_k")) is not None
             for value in results.values()
         ),
         "rooms_with_capacity_estimate": sum(

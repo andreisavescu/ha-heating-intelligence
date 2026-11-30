@@ -192,6 +192,28 @@ def test_coupled_forecast_selection_never_creates_a_recursive_mapping():
     json.dumps(selected)
 
 
+def test_air_only_capacity_withholding_does_not_fall_back_to_legacy_forecast():
+    coupled = {
+        "status": "coupled_forecast_withheld_air_only_capacity",
+        "rooms_simulated": 0,
+        "rooms_withheld": 9,
+        "rooms": {"bedroom": {
+            "status": "withheld_effective_room_capacity_not_identified_air_only_lower_bound",
+            "initial_temperature_c": 21.8,
+            "forecast": [],
+        }},
+    }
+    fallback = {"status": "legacy_forecast_available", "rooms": {"bedroom": {"forecast": [
+        {"hours": 1, "temperature_c": 17.0},
+    ]}}}
+
+    selected = MODULE.select_predictive_forecast(coupled, fallback)
+
+    assert selected is coupled
+    assert selected["rooms"]["bedroom"]["initial_temperature_c"] == 21.8
+    assert selected["rooms"]["bedroom"]["forecast"] == []
+
+
 def test_legacy_fallback_retains_coupled_attempt_without_a_cycle():
     import json
 

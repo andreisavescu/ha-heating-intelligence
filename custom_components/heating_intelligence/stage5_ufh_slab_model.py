@@ -116,6 +116,33 @@ def build_stage5_ufh_slab_model(
             if room_id in circuit_records_by_room:
                 circuit_records_by_room[room_id].append(record)
 
+    water_output = water_side_output or {}
+    water_output_available = (
+        water_output.get("status") == "system_water_side_output_available"
+        and int(water_output.get("valid_samples") or 0) > 0
+    )
+    measured_system_power_w = _positive(water_output.get("median_thermal_output_w")) if water_output_available else None
+    measured_system_energy_kwh = _positive(water_output.get("integrated_water_side_energy_kwh")) if water_output_available else None
+
+    # A system-side heat measurement can be distributed for room-level
+    # diagnostics using the configured circuit-flow topology. This is an
+    # allocation estimate, not a room-level measurement.
+    room_flow_weights = {room_id: 0.0 for room_id in room_by_id}
+    for room_id, assigned in circuit_records_by_room.items():
+        for circuit_record in assigned:
+            recipients = [
+                recipient for recipient in (circuit_record.get("served_rooms") or [])
+                if recipient in room_by_id
+            ]
+            flow_weight = (
+                circuit_record.get("configured_flow_l_min")
+                or circuit_record.get("active_flow_l_min")
+                or 0.0
+            )
+            if room_id in recipients and len(recipients) > 0:
+                room_flow_weights[room_id] += flow_weight / len(recipients)
+    total_room_flow_weight = sum(room_flow_weights.values())
+
     room_nodes: dict[str, dict[str, Any]] = {}
     floor_results: dict[str, dict[str, Any]] = {}
     for room_id, room in room_by_id.items():
@@ -132,6 +159,19 @@ def build_stage5_ufh_slab_model(
         configured_flow = sum(c.get("configured_flow_l_min") or 0.0 for c in assigned_circuits)
         active_flow = sum(c.get("active_flow_l_min") or 0.0 for c in assigned_circuits)
         output_share = _positive((diagnostics.get(room_id) or {}).get("allocation_share")) or 0.0
+        flow_weight = room_flow_weights.get(room_id, 0.0)
+        measured_allocation_share = (
+            flow_weight / total_room_flow_weight
+            if total_room_flow_weight > 0 and flow_weight > 0 else None
+        )
+        allocated_measured_power_w = (
+            measured_system_power_w * measured_allocation_share
+            if measured_system_power_w is not None and measured_allocation_share is not None else None
+        )
+        allocated_measured_energy_kwh = (
+            measured_system_energy_kwh * measured_allocation_share
+            if measured_system_energy_kwh is not None and measured_allocation_share is not None else None
+        )
         allocated_power_w = (
             calibrated_output_kw * 1000.0 * output_share
             if calibrated_output_kw is not None and output_share > 0 else None
@@ -167,6 +207,20 @@ def build_stage5_ufh_slab_model(
             "configured_flow_l_min": round(configured_flow, 3),
             "active_flow_l_min": round(active_flow, 3),
             "allocated_useful_heat_power_w": round(allocated_power_w, 2) if allocated_power_w is not None else None,
+            "allocated_measured_water_side_heat_power_w": (
+                round(allocated_measured_power_w, 2) if allocated_measured_power_w is not None else None
+            ),
+            "allocated_measured_water_side_energy_kwh": (
+                round(allocated_measured_energy_kwh, 5) if allocated_measured_energy_kwh is not None else None
+            ),
+            "measured_water_side_allocation_share": (
+                round(measured_allocation_share, 5) if measured_allocation_share is not None else None
+            ),
+            "measured_water_side_allocation_basis": (
+                "configured_circuit_flow_split_equally_across_served_rooms"
+                if measured_allocation_share is not None else None
+            ),
+            "room_level_heat_delivery_measured": False,
             "slab_temperature_c": None,
             "slab_to_room_conductance_w_per_k": None,
             "slab_to_lower_boundary_conductance_w_per_k": None,
@@ -187,6 +241,8 @@ def build_stage5_ufh_slab_model(
         room_screed_capacity = {}
         room_finish_zones = {}
         room_power = {}
+        measured_room_power = {}
+        measured_room_energy = {}
         for room_id, _room in floor_rooms:
             node = room_nodes[room_id]
             area_total += node.get("floor_area_m2") or 0.0
@@ -209,6 +265,10 @@ def build_stage5_ufh_slab_model(
             room_finish_zones[room_id] = finish["zones"]
             if node["allocated_useful_heat_power_w"] is not None:
                 room_power[room_id] = node["allocated_useful_heat_power_w"]
+            if node["allocated_measured_water_side_heat_power_w"] is not None:
+                measured_room_power[room_id] = node["allocated_measured_water_side_heat_power_w"]
+            if node["allocated_measured_water_side_energy_kwh"] is not None:
+                measured_room_energy[room_id] = node["allocated_measured_water_side_energy_kwh"]
 
         floor_circuits = circuit_records_by_floor[floor_id]
         configured_flow = sum(c.get("configured_flow_l_min") or 0.0 for c in floor_circuits)
@@ -242,6 +302,14 @@ def build_stage5_ufh_slab_model(
             "configured_total_flow_l_min": round(configured_flow, 3),
             "active_total_flow_l_min": round(active_flow, 3),
             "allocated_useful_heat_power_w": round(floor_power_w, 1) if floor_power_w else None,
+            "allocated_measured_water_side_heat_power_w": (
+                round(sum(measured_room_power.values()), 2) if measured_room_power else None
+            ),
+            "allocated_measured_water_side_energy_kwh": (
+                round(sum(measured_room_energy.values()), 5) if measured_room_energy else None
+            ),
+            "measured_water_side_room_power_w": measured_room_power,
+            "measured_water_side_room_energy_kwh": measured_room_energy,
             "estimated_supply_return_delta_t_c": round(delta_t, 3) if delta_t is not None else None,
             "estimated_return_temperature_c": round(return_temperature, 2) if return_temperature is not None else None,
             "estimated_return_temperature_source": (
@@ -258,11 +326,6 @@ def build_stage5_ufh_slab_model(
             "circuits": floor_circuits,
         }
 
-    water_output = water_side_output or {}
-    water_output_available = (
-        water_output.get("status") == "system_water_side_output_available"
-        and int(water_output.get("valid_samples") or 0) > 0
-    )
     measured_water_side_input = {
         "status": water_output.get("status", "withheld_no_historical_water_side_output"),
         "valid_samples": int(water_output.get("valid_samples") or 0),
@@ -318,6 +381,33 @@ def build_stage5_ufh_slab_model(
             ),
         },
         "measured_water_side_input": measured_water_side_input,
+        "measured_water_side_room_allocation": {
+            "status": (
+                "system_water_side_output_allocated_by_circuit_flow_weights"
+                if measured_system_power_w is not None and total_room_flow_weight > 0
+                else "withheld_missing_measured_system_output_or_room_flow_weights"
+            ),
+            "system_measured_power_w": measured_system_power_w,
+            "system_integrated_energy_kwh": measured_system_energy_kwh,
+            "total_room_flow_weight_l_min": round(total_room_flow_weight, 4),
+            "allocation_basis": "configured_circuit_flow_split_equally_across_served_rooms",
+            "rooms": {
+                room_id: {
+                    "flow_weight_l_min": round(room_flow_weights.get(room_id, 0.0), 4),
+                    "allocation_share": room_nodes[room_id]["measured_water_side_allocation_share"],
+                    "allocated_heat_power_w": room_nodes[room_id]["allocated_measured_water_side_heat_power_w"],
+                    "allocated_energy_kwh": room_nodes[room_id]["allocated_measured_water_side_energy_kwh"],
+                    "room_level_heat_delivery_measured": False,
+                }
+                for room_id in room_nodes
+            },
+            "interpretation": (
+                "Measured flow and supply/return delta-T establish system-side water heat input. "
+                "The room split uses configured circuit-flow weights and served-room mappings; "
+                "it is an allocation estimate, not an individual room heat measurement."
+            ),
+            "solver_input_enabled": False,
+        },
         "transfer_identification_status": transfer_identification_status,
         "transfer_identification_note": (
             "Measured flow and supply/return delta-T establish system-side water heat input only. "

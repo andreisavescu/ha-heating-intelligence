@@ -163,3 +163,66 @@ def test_stage5_exposes_measured_system_water_input_without_inventing_room_trans
     assert result["rooms"]["living"]["slab_to_room_conductance_w_per_k"] is None
     assert result["rooms"]["living"]["screed"]["capacity_wh_per_k"] is not None
     assert result["rooms"]["living"]["floor_finish"]["capacity_wh_per_k"] == 0.0
+
+def test_stage5_allocates_measured_system_water_output_to_rooms_by_served_circuit_flow():
+    result = MODULE.build_stage5_ufh_slab_model(
+        [
+            {"id": "living", "floor": "ground_floor", "area_m2": 30.0},
+            {"id": "kitchen", "floor": "ground_floor", "area_m2": 12.0},
+        ],
+        [
+            {"id": "living_loop", "floor": "ground_floor", "pipe_length_m": 90,
+             "served_rooms": ["living"]},
+            {"id": "shared_loop", "floor": "ground_floor", "pipe_length_m": 70,
+             "served_rooms": ["living", "kitchen"]},
+            {"id": "kitchen_loop", "floor": "ground_floor", "pipe_length_m": 60,
+             "served_rooms": ["kitchen"]},
+        ],
+        {"circuits": {
+            "living_loop": {"configured_flow_l_min": 2.0, "active_configured_flow_l_min": 2.0},
+            "shared_loop": {"configured_flow_l_min": 1.0, "active_configured_flow_l_min": 1.0},
+            "kitchen_loop": {"configured_flow_l_min": 1.0, "active_configured_flow_l_min": 1.0},
+        }},
+        {},
+        40.0,
+        {
+            "status": "system_water_side_output_available",
+            "valid_samples": 12,
+            "median_thermal_output_w": 1200.0,
+            "integrated_water_side_energy_kwh": 3.0,
+            "integrated_valid_intervals": 12,
+        },
+    )
+    allocation = result["measured_water_side_room_allocation"]
+    # Weights: living = 2.0 + 0.5; kitchen = 1.0 + 0.5.
+    assert allocation["status"] == "system_water_side_output_allocated_by_circuit_flow_weights"
+    assert allocation["rooms"]["living"]["flow_weight_l_min"] == 2.5
+    assert allocation["rooms"]["kitchen"]["flow_weight_l_min"] == 1.5
+    assert allocation["rooms"]["living"]["allocated_heat_power_w"] == 750.0
+    assert allocation["rooms"]["kitchen"]["allocated_heat_power_w"] == 450.0
+    assert allocation["rooms"]["living"]["allocated_energy_kwh"] == 1.875
+    assert allocation["rooms"]["kitchen"]["allocated_energy_kwh"] == 1.125
+    assert allocation["solver_input_enabled"] is False
+    assert allocation["rooms"]["living"]["room_level_heat_delivery_measured"] is False
+    assert result["rooms"]["living"]["allocated_measured_water_side_heat_power_w"] == 750.0
+
+
+def test_stage5_does_not_allocate_measured_system_output_without_room_flow_weights():
+    result = MODULE.build_stage5_ufh_slab_model(
+        [{"id": "living", "floor": "ground_floor", "area_m2": 30.0}],
+        [{"id": "loop", "floor": "ground_floor", "pipe_length_m": 90,
+          "served_rooms": ["living"]}],
+        {"circuits": {"loop": {"active_configured_flow_l_min": 0.0}}},
+        {},
+        40.0,
+        {
+            "status": "system_water_side_output_available",
+            "valid_samples": 12,
+            "median_thermal_output_w": 1200.0,
+            "integrated_water_side_energy_kwh": 3.0,
+        },
+    )
+    allocation = result["measured_water_side_room_allocation"]
+    assert allocation["status"] == "withheld_missing_measured_system_output_or_room_flow_weights"
+    assert allocation["rooms"]["living"]["allocated_heat_power_w"] is None
+

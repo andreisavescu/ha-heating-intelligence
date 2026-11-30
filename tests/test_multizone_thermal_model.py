@@ -459,3 +459,37 @@ def test_observation_model_uses_one_ufh_slab_node_per_room_not_one_per_floor():
         "living": "slab:living",
     }
     assert result["coverage"]["ufh_room_slab_nodes"] == 3
+
+def test_multizone_slab_nodes_expose_measured_water_side_room_allocation_as_estimate():
+    stage5 = {
+        "rooms": {
+            "living": {
+                "screed": {"capacity_wh_per_k": 900.0},
+                "floor_finish": {"capacity_wh_per_k": 100.0},
+                "combined_screed_and_finish_capacity_wh_per_k": 1000.0,
+                "allocated_measured_water_side_heat_power_w": 750.0,
+                "allocated_measured_water_side_energy_kwh": 1.875,
+                "measured_water_side_allocation_share": 0.625,
+                "measured_water_side_allocation_basis": "configured_circuit_flow_split_equally_across_served_rooms",
+            }
+        },
+        "measured_water_side_room_allocation": {
+            "status": "system_water_side_output_allocated_by_circuit_flow_weights",
+            "solver_input_enabled": False,
+        },
+    }
+    result = MODEL.build_multizone_observation_model(
+        {"living": {"temperature": 21.0, "floor": "ground_floor"}},
+        plant={"stage5_ufh_slab_model": stage5},
+    )
+    slab = result["nodes"]["slab:living"]
+    assert slab["combined_material_capacity_prior_wh_per_k"] == 1000.0
+    assert slab["allocated_measured_water_side_heat_power_w"] == 750.0
+    assert slab["allocated_measured_water_side_energy_kwh"] == 1.875
+    assert slab["measured_water_side_allocation_share"] == 0.625
+    assert slab["room_level_heat_delivery_measured"] is False
+    assert slab["water_side_heat_input_solver_enabled"] is False
+    assert result["measured_water_side_room_allocation"]["solver_input_enabled"] is False
+    assert slab["thermal_capacity_wh_per_k"] is None
+    assert slab["slab_to_room_conductance_w_per_k"] is None
+

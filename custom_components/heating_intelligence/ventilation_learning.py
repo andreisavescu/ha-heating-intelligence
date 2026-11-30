@@ -13,7 +13,8 @@ from datetime import datetime
 from statistics import median
 from typing import Any
 
-OUTDOOR_CO2_ASSUMPTION_PPM = 420.0
+OUTDOOR_CO2_ASSUMPTION_PPM = 398.0
+OUTDOOR_CO2_MEASURED_RANGE_PPM = (395.0, 400.0)
 MIN_INTERVAL_MINUTES = 5.0
 MAX_INTERVAL_HOURS = 4.0
 
@@ -61,11 +62,21 @@ def build_ventilation_learning(
     outdoor_temperature_c: float | None = None,
     outdoor_humidity_percent: float | None = None,
     current_room_temperatures: dict[str, float] | None = None,
+    outdoor_co2_ppm: float = OUTDOOR_CO2_ASSUMPTION_PPM,
+    outdoor_co2_range_ppm: tuple[float, float] = OUTDOOR_CO2_MEASURED_RANGE_PPM,
 ) -> dict:
     """Estimate ACH candidates from CO2 decay; use humidity as corroboration."""
     current_room_temperatures = current_room_temperatures or {}
     outside_t = _number(outdoor_temperature_c)
     outside_rh = _number(outdoor_humidity_percent)
+    co2_background = _number(outdoor_co2_ppm)
+    co2_range = (
+        (_number(outdoor_co2_range_ppm[0]), _number(outdoor_co2_range_ppm[1]))
+        if isinstance(outdoor_co2_range_ppm, (tuple, list)) and len(outdoor_co2_range_ppm) == 2
+        else OUTDOOR_CO2_MEASURED_RANGE_PPM
+    )
+    if co2_background is None or co2_background < 250 or co2_background > 1000:
+        co2_background = OUTDOOR_CO2_ASSUMPTION_PPM
     outside_ah = _absolute_humidity_g_m3(outside_t, outside_rh) if outside_t is not None and outside_rh is not None else None
     ordered = sorted(
         (sample for sample in samples if _stamp(sample) is not None),
@@ -102,13 +113,24 @@ def build_ventilation_learning(
             hours = minutes / 60
             c1, c2 = first["co2"], last["co2"]
             # Use only a decay segment above the assumed outdoor background.
-            if c1 is not None and c2 is not None and c1 > c2 > OUTDOOR_CO2_ASSUMPTION_PPM + 25:
-                ach = -math.log((c2 - OUTDOOR_CO2_ASSUMPTION_PPM) /
-                                (c1 - OUTDOOR_CO2_ASSUMPTION_PPM)) / hours
+            if c1 is not None and c2 is not None and c1 > c2 > co2_background + 25:
+                ach = -math.log((c2 - co2_background) /
+                                (c1 - co2_background)) / hours
                 if 0 < ach <= 30:
+                    sensitivity = []
+                    for background in co2_range:
+                        if background is not None and c1 > c2 > background + 25:
+                            candidate_ach = -math.log((c2 - background) / (c1 - background)) / hours
+                            if 0 < candidate_ach <= 30:
+                                sensitivity.append(candidate_ach)
                     co2_candidates.append({
                         "ach": ach, "duration_minutes": minutes,
                         "start_co2_ppm": c1, "end_co2_ppm": c2,
+                        "outdoor_co2_background_ppm": co2_background,
+                        "ach_sensitivity_range_for_outdoor_co2_ppm": (
+                            {"minimum": round(min(sensitivity), 3), "maximum": round(max(sensitivity), 3)}
+                            if sensitivity else None
+                        ),
                         "method": "co2_decay_open_window",
                     })
             pair_outside_t = last["outdoor_temperature"] if last["outdoor_temperature"] is not None else outside_t
@@ -152,9 +174,11 @@ def build_ventilation_learning(
             "sensible_heat_loss_method": "0.333 * ACH * room_volume_m3 * (indoor_outdoor_delta_C)",
             "latent_heat_loss_w": None,
             "latent_loss_status": "withheld_until_moisture_balance_and_outdoor_humidity_are_validated",
-            "background_co2_ppm_assumption": OUTDOOR_CO2_ASSUMPTION_PPM,
+            "outdoor_co2_background_ppm": co2_background,
+            "outdoor_co2_background_range_ppm": list(co2_range),
+            "outdoor_co2_background_source": "user_reported_outdoor_measurement",
             "limitations": [
-                "CO2 background is assumed at 420 ppm; no outdoor CO2 sensor is configured.",
+                "Outdoor CO2 uses the user's reported 395–400 ppm range (398 ppm midpoint); a continuous outdoor sensor is not configured.",
                 "CO2 generation during the decay interval biases ACH low; occupancy must be absent or stable.",
                 "Humidity decay is corroboration only because occupant moisture generation is not measured.",
                 "Heat loss is a sensible ventilation estimate at the supplied indoor and outdoor temperatures.",
@@ -165,6 +189,9 @@ def build_ventilation_learning(
     return {
         "status": "ventilation_candidates_available" if available else "awaiting_observable_window_events",
         "method": "window_gated_co2_decay_with_humidity_corroboration",
+        "outdoor_co2_background_ppm": co2_background,
+        "outdoor_co2_background_range_ppm": list(co2_range),
+        "outdoor_co2_background_source": "user_reported_outdoor_measurement",
         "rooms_with_ach_candidates": available,
         "rooms_configured": len(rooms),
         "outdoor_temperature_c": outside_t,

@@ -51,20 +51,34 @@ def build_stage3_thermal_capacity(
             or any((surface_room.get("boundary_surface_counts") or {}).values())
             or any((surface_room.get("opaque_surface_counts") or {}).values())
         )
-        anchor_incomplete = has_surface_inventory and opaque_outdoor_count == 0
+        outdoor_record_count = opaque_outdoor_count + int(surface_room.get("window_record_count") or 0)
+        anchor_incomplete = has_surface_inventory and (
+            outdoor_record_count == 0 or surface_room.get("anchor_complete") is False
+        )
         # A populated but incomplete room inventory cannot anchor absolute C.
         # Do not substitute the legacy room total for window-only records.
+        volume_m3 = _positive(room.get("volume_m3"))
+        ach = _positive(room.get("air_changes_per_hour"))
+        ventilation_ua = (
+            1.2 * 1005.0 / 3600.0 * volume_m3 * ach
+            if volume_m3 is not None and ach is not None else 0.0
+        )
         anchor = (
             None if anchor_incomplete
-            else outdoor_ua if has_surface_inventory
-            else legacy_anchor
+            else outdoor_ua + ventilation_ua if has_surface_inventory and outdoor_ua is not None
+            else legacy_anchor + ventilation_ua if not has_surface_inventory and legacy_anchor is not None
+            else None
         )
         anchor_source = (
             "withheld_incomplete_surface_inventory_missing_complete_outdoor_surface"
             if anchor_incomplete else
-            "explicit_envelope_surface_outdoor_boundary"
+            "explicit_outdoor_surface_plus_configured_ventilation"
+            if has_surface_inventory and outdoor_ua is not None and ventilation_ua > 0 else
+            "explicit_outdoor_surface_ventilation_not_configured"
             if has_surface_inventory and outdoor_ua is not None else
-            "legacy_configured_room_envelope_conductance"
+            "legacy_room_anchor_plus_configured_ventilation"
+            if not has_surface_inventory and legacy_anchor is not None and ventilation_ua > 0 else
+            "legacy_configured_room_envelope_conductance_ventilation_not_configured"
             if not has_surface_inventory and legacy_anchor is not None else "missing"
         )
         withheld_reason = (
@@ -76,6 +90,8 @@ def build_stage3_thermal_capacity(
             "outdoor_window_record_count": int(surface_room.get("window_record_count") or 0),
             "surface_inventory_present": has_surface_inventory,
             "outdoor_surface_ua_w_per_k": outdoor_ua,
+            "ventilation_conductance_w_per_k": round(ventilation_ua, 4),
+            "ventilation_source": "configured_room_volume_and_ach" if ventilation_ua > 0 else "not_configured",
             "anchor_used_w_per_k": anchor,
             "withheld_reason": withheld_reason,
         }

@@ -54,19 +54,30 @@ def build_learning_questions(samples: list[dict], rooms: list[dict], answers: di
                         signals.append({"kind":"humidity_rise","delta":round(rh_1-rh_0,1),"unit":"%RH"})
                     if t_0 is not None and t_1 is not None and t_1-t_0 >= 0.15:
                         signals.append({"kind":"temperature_rise","delta":round(t_1-t_0,2),"unit":"°C"})
-                    if signals:
-                        kinds = {s["kind"] for s in signals}
-                        primary = "occupancy" if "co2_rise" in kinds else "moisture_source"
+                    window_before = str(p.get("window") or "").strip().lower()
+                    window_after = str(row.get("window") or "").strip().lower()
+                    window_opened = window_before in {"off", "closed", "false", "0"} and window_after in {"on", "open", "true", "1"}
+                    if window_opened:
+                        signals.append({"kind":"window_opened","delta":1,"unit":"event"})
+                    kinds = {s["kind"] for s in signals}
+                    # Temperature rise is supporting evidence, not a standalone
+                    # reason to ask the user to label an event.
+                    meaningful = bool(kinds & {"co2_rise", "humidity_rise", "window_opened"})
+                    if meaningful:
+                        primary = ("window" if "window_opened" in kinds else
+                                   "occupancy" if "co2_rise" in kinds else "moisture_source")
                         identity = f"{rid}|{stamp.isoformat()}|{','.join(sorted(kinds))}"
                         event_id = hashlib.sha256(identity.encode()).hexdigest()[:20]
                         candidates.append({
                             "event_id":event_id,"room_id":rid,"room_name":name,
                             "timestamp":stamp.isoformat(),"duration_minutes":round(minutes,1),
                             "signals":signals,
-                            "question":("Was someone in this room around this time?" if primary == "occupancy"
-                                        else "Was there a moisture-producing activity in this room?"),
-                            "answer_options":(["occupied","unoccupied","unsure"] if primary == "occupancy"
-                                              else ["shower","cooking","laundry_or_cleaning","other_moisture_source","none","unsure"]),
+                            "question":("Was a window opened around this time?" if primary == "window" else
+                                        "Was someone in this room around this time?" if primary == "occupancy" else
+                                        "Was there a moisture-producing activity in this room?"),
+                            "answer_options":(["window_opened","door_opened","sensor_false_positive","unsure"] if primary == "window" else
+                                              ["occupied","unoccupied","unsure"] if primary == "occupancy" else
+                                              ["shower","cooking","laundry_or_cleaning","other_moisture_source","none","unsure"]),
                             "interpretation":"user_context_label_only_not_a_measured_heat_gain",
                         })
             previous = (stamp, row)

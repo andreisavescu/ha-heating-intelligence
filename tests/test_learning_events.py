@@ -93,3 +93,21 @@ def test_same_signal_events_are_deduplicated_only_within_30_minutes():
     result = MODULE.build_learning_questions(samples, [{"id": "living"}], now=now)
     assert result["pending_count"] == 2
     assert len({item["event_id"] for item in result["pending"]}) == 2
+
+
+def test_window_open_question_is_created_even_when_contact_transitions_are_seconds_apart():
+    now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    samples = [
+        {"timestamp": "2026-12-01T11:00:00+00:00", "rooms": {"bedroom": {
+            "window": "off", "window_timestamp": "2026-12-01T11:00:00+00:00"}}},
+        {"timestamp": "2026-12-01T11:00:10+00:00", "rooms": {"bedroom": {
+            "window": "on", "window_timestamp": "2026-12-01T11:00:10+00:00"}}},
+        {"timestamp": "2026-12-01T11:05:10+00:00", "rooms": {"bedroom": {
+            "window": "on", "window_timestamp": "2026-12-01T11:00:10+00:00"}}},
+        {"timestamp": "2026-12-01T11:05:20+00:00", "rooms": {"bedroom": {
+            "window": "off", "window_timestamp": "2026-12-01T11:05:20+00:00"}}},
+    ]
+    result = MODULE.build_learning_questions(samples, [{"id": "bedroom"}], now=now)
+    assert result["pending_count"] == 1
+    assert result["pending"][0]["duration_minutes"] == 5.2
+    assert result["pending"][0]["signals"][0]["kind"] == "window_opened"

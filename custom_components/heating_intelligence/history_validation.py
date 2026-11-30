@@ -3411,7 +3411,17 @@ def build_multizone_response_identification(
             bool(samples) and attic_valid_samples / len(samples) >= 0.7
         )
     room_results = {}
-    all_interval_counts = {"candidate": max(0, len(parsed) - 1), "eligible": 0, "excluded": {}}
+    all_interval_counts = {
+        # The shared Recorder timeline count is not comparable to summed room rows.
+        "candidate": max(0, len(parsed) - 1),
+        "eligible": 0,
+        "excluded": {},
+        "per_room_candidate": 0,
+        "per_room_aggregated": 0,
+        "per_room_eligible": 0,
+        "per_room_rejected_aggregated": 0,
+        "rooms": {},
+    }
     for room_id in room_ids:
         # Event datasets fit target rooms independently. Legacy aligned datasets
         # retain their original multizone predictor behaviour for compatibility.
@@ -3817,6 +3827,31 @@ def build_multizone_response_identification(
                 exclusions["boiler_telemetry_missing_intervals_retained"] += 1
             rows.append((stamp1, x, y, elapsed_minutes))
         all_interval_counts["eligible"] += len(rows)
+        rejected_aggregated = max(0, len(interval_pairs) - len(rows))
+        all_interval_counts["per_room_candidate"] += candidate_intervals
+        all_interval_counts["per_room_aggregated"] += len(interval_pairs)
+        all_interval_counts["per_room_eligible"] += len(rows)
+        all_interval_counts["per_room_rejected_aggregated"] += rejected_aggregated
+        all_interval_counts["rooms"][room_id] = {
+            "candidate_intervals": candidate_intervals,
+            "aggregated_intervals": len(interval_pairs),
+            "eligible_intervals": len(rows),
+            "rejected_aggregated_intervals": rejected_aggregated,
+            "eligible_percent_of_aggregated": (
+                round(100.0 * len(rows) / len(interval_pairs), 1)
+                if interval_pairs else None
+            ),
+            "rejected_percent_of_aggregated": (
+                round(100.0 * rejected_aggregated / len(interval_pairs), 1)
+                if interval_pairs else None
+            ),
+            "exclusion_counts": dict(exclusions),
+            "exclusion_count_semantics": (
+                "Most interval rejection counters record the first failed eligibility gate. "
+                "Diagnostic counters and retained/missing-telemetry counters can overlap or "
+                "describe retained rows; do not sum all counters as a rejection total."
+            ),
+        }
 
         split = int(len(rows) * train_fraction)
         train, holdout = rows[:split], rows[split:]
@@ -3851,7 +3886,20 @@ def build_multizone_response_identification(
                 "candidate_intervals": candidate_intervals,
                 "aggregated_intervals": len(interval_pairs),
                 "eligible_intervals": len(rows),
-                "rejected_aggregated_intervals": max(0, len(interval_pairs) - len(rows)),
+                "rejected_aggregated_intervals": rejected_aggregated,
+                "eligible_percent_of_aggregated": (
+                    round(100.0 * len(rows) / len(interval_pairs), 1)
+                    if interval_pairs else None
+                ),
+                "rejected_percent_of_aggregated": (
+                    round(100.0 * rejected_aggregated / len(interval_pairs), 1)
+                    if interval_pairs else None
+                ),
+                "exclusion_count_semantics": (
+                    "Most interval rejection counters record the first failed eligibility gate. "
+                    "Diagnostic counters and retained/missing-telemetry counters can overlap or "
+                    "describe retained rows; do not sum all counters as a rejection total."
+                ),
                 "short_intervals_accumulated": exclusions.get("short_intervals_accumulated", 0),
                 "short_intervals_unusable_tail": exclusions.get("short_intervals_unusable_tail", 0),
                 "too_long_intervals": exclusions.get("too_long_intervals", 0),
@@ -4564,6 +4612,11 @@ def build_multizone_response_identification(
         "excluded_unobserved_rooms": excluded_unobserved_rooms,
         "rooms": room_results,
         "global_interval_counts": all_interval_counts,
+        "global_interval_counts_note": (
+            "candidate is the shared Recorder timeline interval count; eligible is the sum "
+            "of eligible target-room intervals. Compare per-room counts in rooms or the "
+            "per_room_* totals, not global candidate against summed eligible."
+        ),
         "units": "1/hour normalized conductance-to-capacity ratios (G/C), not W/K",
         "provisional_evidence_policy": "Intervals with missing solar or configured AC power are retained and counted, but their fitted parameters are provisional and must not be promoted without independent validation.",
         "note": (

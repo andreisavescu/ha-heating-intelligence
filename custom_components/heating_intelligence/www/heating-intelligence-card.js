@@ -480,7 +480,16 @@ class HeatingIntelligenceCard extends HTMLElement {
           index: Number(entityId.slice(prefix.length)),
           chunk: partState?.attributes?.payload_json_chunk
         }))
-        .filter(part => Number.isInteger(part.index) && part.index > 0 && typeof part.chunk === "string")
+        // The integration pre-creates a fixed pool of chunk entities. Empty
+        // slots beyond overview_payload_part_count are expected and must not
+        // be counted as missing payload parts.
+        .filter(part =>
+          Number.isInteger(part.index) &&
+          part.index > 0 &&
+          (expected <= 0 || part.index <= expected) &&
+          typeof part.chunk === "string" &&
+          part.chunk.length > 0
+        )
         .sort((a, b) => a.index - b.index);
       if (!parts.length || (expected > 0 && parts.length !== expected)) continue;
       if (parts.some((part, index) => part.index !== index + 1)) continue;

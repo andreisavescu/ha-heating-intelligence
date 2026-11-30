@@ -130,7 +130,10 @@ def build_stage5_ufh_slab_model(
     room_flow_weights = {room_id: 0.0 for room_id in room_by_id}
     for room_id, assigned in circuit_records_by_room.items():
         for circuit_record in assigned:
-            recipients = circuit_record.get("served_rooms") or []
+            recipients = [
+                recipient for recipient in (circuit_record.get("served_rooms") or [])
+                if recipient in room_by_id
+            ]
             flow_weight = (
                 circuit_record.get("configured_flow_l_min")
                 or circuit_record.get("active_flow_l_min")

@@ -151,8 +151,36 @@ def build_stage3_thermal_capacity(
                 "status": "configured" if valid else "withheld_invalid_or_incomplete_zone",
             })
         finish_area = sum(z["area_m2"] or 0 for z in finish_zones)
+        air_capacity = (
+            1.2 * 1005.0 / 3600.0 * _positive(room.get("volume_m3"))
+            if _positive(room.get("volume_m3")) is not None else None
+        )
+        finish_total_capacity = finish_capacity if finish_zones else 0.0
+        combined_material_capacity = (
+            slab_capacity + finish_total_capacity if slab_capacity is not None else None
+        )
+        exploratory_capacity_range = (
+            {
+                "lower": round(air_capacity, 2),
+                "upper": round(air_capacity + combined_material_capacity, 2),
+            }
+            if air_capacity is not None and combined_material_capacity is not None else None
+        )
         results[rid] = {
             "name": room.get("name", rid),
+            "exploratory_capacity_sensitivity": {
+                "status": "geometric_scenario_bounds_not_statistical_confidence_interval"
+                if exploratory_capacity_range is not None else "withheld_missing_volume_or_screed_geometry",
+                "capacity_range_wh_per_k": exploratory_capacity_range,
+                "lower_scenario": "room_air_only",
+                "upper_scenario": "room_air_plus_all_configured_screed_and_floor_finish_capacity_assumed_instantaneously_coupled",
+                "interpretation": (
+                    "Sensitivity bounds only: lower is air sensible capacity; upper assumes all configured "
+                    "screed and finish material participates instantaneously with room air. Real UFH slab "
+                    "storage is a separate delayed state, so the upper scenario is not a measured or "
+                    "identified effective room capacity and neither bound is a confidence interval."
+                ),
+            },
             "effective_room_capacity": anchored,
             "response_evidence": {
                 "status": anchored.get("status", "absolute_parameters_withheld"),
@@ -211,6 +239,10 @@ def build_stage3_thermal_capacity(
         "stage": 3,
         "method": "effective_room_capacity_from_outdoor_UA_anchor_and_identified_envelope_G_over_C_rate; separate geometric UFH screed prior",
         "rooms_with_provisional_effective_capacity": absolute.get("rooms_with_provisional_absolute_parameters", 0),
+        "rooms_with_exploratory_capacity_sensitivity": sum(
+            value.get("exploratory_capacity_sensitivity", {}).get("capacity_range_wh_per_k") is not None
+            for value in results.values()
+        ),
         "rooms_with_capacity_estimate": sum(
             1 for value in results.values()
             if value.get("response_evidence", {}).get("capacity_estimate_available")

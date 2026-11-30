@@ -445,6 +445,7 @@ def test_air_only_capacity_enables_labelled_exploratory_forecast_but_not_validat
     )
     assert forecast["rooms"]["living"]["status"] == "forecast_available_experimental"
     assert forecast["rooms"]["living"]["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
+    assert forecast["rooms"]["living"]["capacity_sensitivity"] == []
 
     validation = MODULE.build_physical_model_validation(
         [], rooms, parameters,
@@ -474,3 +475,26 @@ def test_coupled_forecast_uses_air_only_capacity_as_explicit_exploratory_fallbac
     assert result["rooms_simulated"] == 1
     assert result["rooms"]["living"]["capacity_basis"] == "exploratory_air_only_sensible_capacity_lower_bound"
     assert "not a validated free-running prediction" in result["limitations"][-1]
+
+
+def test_stage3_nested_room_capacity_and_geometric_sensitivity_feed_forecast():
+    rooms = [{"id": "living", "volume_m3": 90.0, "envelope_conductance_w_per_k": 7.0}]
+    parameters = {"rooms": {"living": {
+        "effective_room_capacity": {
+            "effective_room_capacity_wh_per_k": None,
+            "experimental_room_capacity_wh_per_k": 30.15,
+            "envelope_anchor_w_per_k": 7.0,
+        },
+        "exploratory_capacity_sensitivity": {
+            "capacity_range_wh_per_k": {"lower": 30.15, "upper": 1200.0},
+        },
+    }}}
+    forecast = MODULE.build_predictive_forecast(
+        {"living": {"temperature": 21.0}}, rooms, parameters, 5.0,
+        horizons_hours=(1, 6),
+    )
+    room = forecast["rooms"]["living"]
+    assert room["status"] == "forecast_available_experimental"
+    assert len(room["capacity_sensitivity"]) == 2
+    assert room["capacity_sensitivity"][0]["lower_temperature_c"] < room["capacity_sensitivity"][0]["upper_temperature_c"]
+    assert "not a statistical confidence interval" in room["capacity_sensitivity_interpretation"]

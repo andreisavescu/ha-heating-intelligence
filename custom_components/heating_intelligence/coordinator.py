@@ -257,6 +257,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             # unit disappears and valid W/m² observations are rejected.
             solar_entity = self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)
             solar_history_metadata_status = "not_configured"
+            solar_history_state_count = 0
+            solar_history_states_with_attributes = 0
+            solar_history_states_with_unit = 0
+            solar_history_unit_counts = {}
             if solar_entity:
                 try:
                     solar_history = await recorder.async_add_executor_job(
@@ -264,13 +268,31 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                         self.hass, start, now, [solar_entity], None,
                         True, False, False, False,
                     )
-                    if solar_entity in solar_history and solar_history[solar_entity]:
-                        history[solar_entity] = solar_history[solar_entity]
-                        solar_history_metadata_status = "available"
+                    solar_states = solar_history.get(solar_entity, []) or []
+                    solar_history_state_count = len(solar_states)
+                    for solar_state_row in solar_states:
+                        row_attributes = getattr(solar_state_row, "attributes", {}) or {}
+                        if row_attributes:
+                            solar_history_states_with_attributes += 1
+                        unit = row_attributes.get("unit_of_measurement")
+                        if unit is not None and str(unit).strip():
+                            solar_history_states_with_unit += 1
+                            unit_label = str(unit).strip()
+                            solar_history_unit_counts[unit_label] = (
+                                solar_history_unit_counts.get(unit_label, 0) + 1
+                            )
+                    if solar_states:
+                        history[solar_entity] = solar_states
+                        if solar_history_states_with_unit:
+                            solar_history_metadata_status = "attributes_available"
+                        elif solar_history_states_with_attributes:
+                            solar_history_metadata_status = "attributes_present_unit_missing"
+                        else:
+                            solar_history_metadata_status = "attributes_missing"
                     else:
-                        solar_history_metadata_status = "no_attribute_history"
+                        solar_history_metadata_status = "no_history"
                 except Exception as err:
-                    solar_history_metadata_status = "unavailable"
+                    solar_history_metadata_status = "query_failed"
                     _LOGGER.warning(
                         "Unable to retrieve solar irradiance Recorder attributes: %s", err
                     )
@@ -406,6 +428,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "current_age_minutes": round(solar_age_minutes, 2) if solar_age_minutes is not None else None,
                 "current_fresh_within_90_minutes": solar_age_minutes is not None and solar_age_minutes <= 90,
                 "history_metadata_status": solar_history_metadata_status,
+                "history_state_count": solar_history_state_count,
+                "history_states_with_attributes": solar_history_states_with_attributes,
+                "history_states_with_unit": solar_history_states_with_unit,
+                "recorder_query_unit_counts": solar_history_unit_counts,
                 "history_unit_counts": identification_dataset.get("solar_radiation_measurement_audit", {}).get("observed_unit_counts", {}),
                 "history_fresh_supported_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("fresh_supported_unit_samples", 0),
                 "history_stale_samples": identification_dataset.get("solar_radiation_measurement_audit", {}).get("stale_samples", 0),

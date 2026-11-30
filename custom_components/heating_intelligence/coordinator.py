@@ -646,16 +646,32 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             snapshot.get("water_temperature"),
             validation.get("water_side_thermal_output", {}),
         )
-        snapshot["stage6_gain_model"] = build_stage6_gain_model(
-            self._identification_dataset_samples or [],
-            absolute_anchor_rooms,
-            absolute_parameters,
-            require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
-            stage5_model=snapshot["stage5_ufh_slab_model"],
-            require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
-            require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
-            require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
-        )
+        # Native Recorder event samples are intentionally held in memory only.
+        # After a restart, the cached Recorder summary can still contain a valid
+        # Stage 6 result while this private list is empty. Do not overwrite that
+        # result with an empty recomputation that looks like zero eligible and
+        # zero rejected intervals.
+        if self._identification_dataset_samples:
+            snapshot["stage6_gain_model"] = build_stage6_gain_model(
+                self._identification_dataset_samples,
+                absolute_anchor_rooms,
+                absolute_parameters,
+                require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
+                stage5_model=snapshot["stage5_ufh_slab_model"],
+                require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
+                require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
+                require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
+            )
+        elif isinstance(validation.get("stage6_gain_model"), dict) and validation.get("stage6_gain_model"):
+            snapshot["stage6_gain_model"] = validation["stage6_gain_model"]
+        else:
+            snapshot["stage6_gain_model"] = {
+                "status": "awaiting_native_recorder_samples",
+                "stage": 6,
+                "native_event_samples_received": 0,
+                "rooms": {},
+                "note": "No in-memory native Recorder event samples are available yet; waiting for the background Recorder refresh.",
+            }
         diagnostic_keys = (
             "status", "failed_stage", "exception_type", "exception_message",
             "attempted_at", "requested_history_days", "entity_count",

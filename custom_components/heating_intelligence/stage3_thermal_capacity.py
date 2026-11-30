@@ -129,27 +129,118 @@ def build_stage3_thermal_capacity(
         opaque_layers = []
         opaque_capacity = 0.0
         opaque_mass = 0.0
+        configured_layers = (envelope_conductance or {}).get("layers") or []
+        surface_layers = (envelope_conductance or {}).get("material_layers") or []
         for surface in (envelope_conductance or {}).get("surfaces", []) or []:
             if str(surface.get("room_id")) != rid:
                 continue
-            layer_thickness = _positive(surface.get("material_thickness_mm"))
-            layer_density = _positive(surface.get("material_density_kg_m3"))
-            layer_specific_heat = _positive(surface.get("material_specific_heat_j_kgk"))
             surface_area = _positive(surface.get("area_m2"))
-            valid_layer = all(value is not None for value in (layer_thickness, layer_density, layer_specific_heat, surface_area))
-            layer_mass = surface_area * layer_thickness / 1000.0 * layer_density if valid_layer else None
-            layer_capacity = layer_mass * layer_specific_heat / 3600.0 if layer_mass is not None else None
-            if valid_layer:
-                opaque_mass += layer_mass
-                opaque_capacity += layer_capacity
-            opaque_layers.append({
-                "surface_id": surface.get("id"), "name": surface.get("name"),
-                "boundary": surface.get("boundary"), "material": surface.get("thermal_mass_material", "custom"),
-                "area_m2": surface_area, "thickness_mm": layer_thickness,
-                "density_kg_m3": layer_density, "specific_heat_j_kgk": layer_specific_heat,
-                "mass_kg": round(layer_mass, 2) if layer_mass is not None else None,
-                "thermal_capacity_wh_per_k": round(layer_capacity, 2) if layer_capacity is not None else None,
-                "status": "configured_static_material_prior" if valid_layer else "thermal_mass_not_configured",
+            explicit_layers = [
+                layer for layer in surface_layers
+                if str(layer.get("surface_id")) == str(surface.get("id"))
+            ]
+            if not explicit_layers:
+                explicit_layers = surface.get("layers") or []
+            if not explicit_layers and any(surface.get(key) is not None for key in (
+                "material_thickness_mm", "material_density_kg_m3", "material_specific_heat_j_kgk"
+            )):
+                explicit_layers = [{
+                    "id": surface.get("id"), "name": surface.get("name"),
+                    "material": surface.get("thermal_mass_material", "custom"),
+                    "thickness_mm": surface.get("material_thickness_mm"),
+                    "density_kg_m3": surface.get("material_density_kg_m3"),
+                    "specific_heat_j_kgk": surface.get("material_specific_heat_j_kgk"),
+                    "conductivity_w_mk": surface.get("material_conductivity_w_mk"),
+                }]
+            for layer in explicit_layers:
+                layer_thickness = _positive(layer.get("thickness_mm"))
+                layer_density = _positive(layer.get("density_kg_m3", layer.get("material_density_kg_m3")))
+                layer_specific_heat = _positive(layer.get("specific_heat_j_kgk", layer.get("material_specific_heat_j_kgk")))
+                valid_layer = all(value is not None for value in (layer_thickness, layer_density, layer_specific_heat, surface_area))
+                layer_mass = surface_area * layer_thickness / 1000.0 * layer_density if valid_layer else None
+                layer_capacity = layer_mass * layer_specific_heat / 3600.0 if layer_mass is not None else None
+                if valid_layer:
+                    opaque_mass += layer_mass
+                    opaque_capacity += layer_capacity
+                opaque_layers.append({
+                    "surface_id": surface.get("id"), "layer_id": layer.get("id"),
+                    "name": layer.get("name", surface.get("name")),
+                    "boundary": surface.get("boundary"), "material": layer.get("material", "custom"),
+                    "area_m2": surface_area, "thickness_mm": layer_thickness,
+                    "density_kg_m3": layer_density, "specific_heat_j_kgk": layer_specific_heat,
+                    "conductivity_w_mk": _positive(layer.get("conductivity_w_mk")),
+                    "mass_kg": round(layer_mass, 2) if layer_mass is not None else None,
+                    "thermal_capacity_wh_per_k": round(layer_capacity, 2) if layer_capacity is not None else None,
+                    "status": "configured_static_material_prior" if valid_layer else "thermal_mass_not_configured",
+                })
+        internal_wall_items = []
+        internal_wall_mass = 0.0
+        internal_wall_capacity = 0.0
+        internal_wall_conductance = []
+        room_ids = {str(item.get("id")) for item in rooms}
+        for wall in (envelope_conductance or {}).get("internal_walls", []) or []:
+            room_a, room_b = str(wall.get("room_a_id")), str(wall.get("room_b_id"))
+            if rid not in {room_a, room_b}:
+                continue
+            length = _positive(wall.get("length_m"))
+            height = _positive(wall.get("height_m"))
+            thickness_mm = _positive(wall.get("thickness_mm"))
+            opening_area = max(0.0, float(wall.get("opening_area_m2") or 0.0))
+            gross_area = length * height if length is not None and height is not None else None
+            net_area = max(0.0, gross_area - opening_area) if gross_area is not None else None
+            density = _positive(wall.get("density_kg_m3"))
+            specific_heat = _positive(wall.get("specific_heat_j_kgk"))
+            valid = (
+                room_a in room_ids and room_b in room_ids and room_a != room_b
+                and all(value is not None for value in (length, height, thickness_mm, net_area, density, specific_heat))
+            )
+            brick_mass = net_area * thickness_mm / 1000.0 * density if valid else None
+            brick_capacity = brick_mass * specific_heat / 3600.0 if brick_mass is not None else None
+            plaster_mass = 0.0
+            plaster_capacity = 0.0
+            if valid:
+                plaster_density = _positive(wall.get("plaster_density_kg_m3"))
+                plaster_cp = _positive(wall.get("plaster_specific_heat_j_kgk"))
+                for side in ("a", "b"):
+                    plaster_mm = _positive(wall.get(f"plaster_{side}_thickness_mm"))
+                    if plaster_mm and plaster_density and plaster_cp:
+                        side_mass = net_area * plaster_mm / 1000.0 * plaster_density
+                        plaster_mass += side_mass
+                        plaster_capacity += side_mass * plaster_cp / 3600.0
+            total_mass = brick_mass + plaster_mass if brick_mass is not None else None
+            total_capacity = brick_capacity + plaster_capacity if brick_capacity is not None else None
+            # Allocate half of a shared wall to each adjacent room so summing
+            # room-level values counts the physical wall exactly once.
+            share = 0.5
+            if valid:
+                internal_wall_mass += total_mass * share
+                internal_wall_capacity += total_capacity * share
+            conductivity = _positive(wall.get("conductivity_w_mk"))
+            conductance = (
+                conductivity * net_area / (thickness_mm / 1000.0)
+                if valid and conductivity is not None and thickness_mm else None
+            )
+            if conductance is not None:
+                internal_wall_conductance.append({
+                    "wall_id": wall.get("id"), "to_room_id": room_b if rid == room_a else room_a,
+                    "conductance_w_k": round(conductance, 4),
+                    "status": "geometry_and_conductivity_prior_not_validated",
+                })
+            internal_wall_items.append({
+                "id": wall.get("id"), "name": wall.get("name"),
+                "room_a_id": room_a, "room_b_id": room_b,
+                "length_m": length, "height_m": height, "gross_area_m2": round(gross_area, 3) if gross_area is not None else None,
+                "opening_area_m2": round(opening_area, 3), "net_area_m2": round(net_area, 3) if net_area is not None else None,
+                "thickness_mm": thickness_mm, "brick_mass_kg": round(brick_mass, 2) if brick_mass is not None else None,
+                "brick_capacity_wh_per_k": round(brick_capacity, 2) if brick_capacity is not None else None,
+                "plaster_mass_kg": round(plaster_mass, 2) if valid else None,
+                "plaster_capacity_wh_per_k": round(plaster_capacity, 2) if valid else None,
+                "total_wall_mass_kg": round(total_mass, 2) if total_mass is not None else None,
+                "total_wall_capacity_wh_per_k": round(total_capacity, 2) if total_capacity is not None else None,
+                "room_allocation_fraction": share if valid else None,
+                "allocated_mass_kg": round(total_mass * share, 2) if total_mass is not None else None,
+                "allocated_capacity_wh_per_k": round(total_capacity * share, 2) if total_capacity is not None else None,
+                "status": "configured_static_shared_wall_prior" if valid else "incomplete_or_invalid_wall_record",
             })
         finish_zones = []
         finish_conductance_area = 0.0
@@ -253,6 +344,14 @@ def build_stage3_thermal_capacity(
                 "total_mass_kg": round(opaque_mass, 2) if opaque_mass > 0 else None,
                 "total_capacity_wh_per_k": round(opaque_capacity, 2) if opaque_capacity > 0 else None,
                 "interpretation": "Static material capacity from configured surface area, layer thickness, dry density and specific heat. It is not assumed to be instantaneously coupled to room air; dynamic participation and wall-to-air conductance must be learned separately.",
+            },
+            "internal_wall_thermal_mass": {
+                "status": "configured_static_shared_wall_prior" if internal_wall_capacity > 0 else "not_configured",
+                "walls": internal_wall_items,
+                "total_allocated_mass_kg": round(internal_wall_mass, 2) if internal_wall_mass > 0 else None,
+                "total_allocated_capacity_wh_per_k": round(internal_wall_capacity, 2) if internal_wall_capacity > 0 else None,
+                "inter_room_conductance_priors": internal_wall_conductance,
+                "interpretation": "Each shared partition is allocated 50% to each adjacent room, so summing room allocations counts each physical wall once. Static heat capacity is a prior; inter-room conductance is emitted only when conductivity is supplied and remains unvalidated.",
             },
             "floor_finish": {
                 "status": "configured" if finish_zones else "not_configured",

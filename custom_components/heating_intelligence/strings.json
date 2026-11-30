@@ -27,7 +27,9 @@
           "ufh_circuits": "Configure UFH circuits",
           "thermal_topology": "Configure room thermal paths (W/K)",
           "windows": "Configure individual windows",
-          "envelope_surfaces": "Configure explicit envelope surfaces (area × U-value)"
+          "envelope_surfaces": "Configure explicit envelope surfaces (area × U-value)",
+          "envelope_layers": "Configure envelope construction layers",
+          "internal_walls": "Configure internal walls and partitions"
         }
       },
       "thermal_topology": {
@@ -250,6 +252,72 @@
           "boundary": "Boundary",
           "area_m2": "Measured surface area (m²)",
           "u_value_w_m2k": "Whole-assembly U-value (W/m²K)"
+        }
+      },
+      "envelope_layers": {
+        "title": "Envelope construction layers",
+        "description": "Add one or more material layers to each opaque envelope surface. The surface U-value remains the whole-assembly value; layer properties are used for static thermal mass.",
+        "data": {
+          "surface_id": "Opaque envelope surface",
+          "name": "Layer name",
+          "material": "Material preset",
+          "thickness_mm": "Layer thickness (mm)",
+          "density_kg_m3": "Dry density (kg/m³)",
+          "specific_heat_j_kgk": "Specific heat (J/kg·K)",
+          "conductivity_w_mk": "Thermal conductivity (W/m·K)"
+        }
+      },
+      "internal_walls": {
+        "title": "Internal walls and partitions",
+        "description": "Add, edit or remove a wall between two rooms. Geometry and material properties produce a static shared-wall thermal-mass prior. Openings are entered as their combined area; plaster can be specified independently on both faces. Conductivity is optional and only produces an unvalidated inter-room conductance prior.",
+        "data": {
+          "name": "Wall name",
+          "room_a_id": "First adjacent room",
+          "room_b_id": "Second adjacent room",
+          "length_m": "Wall length (m)",
+          "height_m": "Wall height (m)",
+          "thickness_mm": "Brick thickness (mm)",
+          "opening_area_m2": "Total door / opening area (m²)",
+          "density_kg_m3": "Brick dry density (kg/m³)",
+          "specific_heat_j_kgk": "Brick specific heat (J/kg·K)",
+          "conductivity_w_mk": "Brick thermal conductivity (W/m·K), optional",
+          "plaster_a_thickness_mm": "Plaster thickness on room A side (mm)",
+          "plaster_b_thickness_mm": "Plaster thickness on room B side (mm)",
+          "plaster_density_kg_m3": "Plaster density (kg/m³)",
+          "plaster_specific_heat_j_kgk": "Plaster specific heat (J/kg·K)"
+        }
+      },
+      "envelope_layer_details": {
+        "title": "Envelope material layer",
+        "description": "Configure the physical properties of one construction layer. Add multiple layers to represent brick, insulation, plaster or other materials.",
+        "data": {
+          "surface_id": "Opaque envelope surface",
+          "name": "Layer name",
+          "material": "Material preset",
+          "thickness_mm": "Layer thickness (mm)",
+          "density_kg_m3": "Dry density (kg/m³)",
+          "specific_heat_j_kgk": "Specific heat (J/kg·K)",
+          "conductivity_w_mk": "Thermal conductivity (W/m·K)"
+        }
+      },
+      "internal_wall_details": {
+        "title": "Internal wall details",
+        "description": "Define the rooms connected by this partition and its measured geometry. Use total opening area for doors and other openings. Leave conductivity empty until known.",
+        "data": {
+          "name": "Wall name",
+          "room_a_id": "First adjacent room",
+          "room_b_id": "Second adjacent room",
+          "length_m": "Wall length (m)",
+          "height_m": "Wall height (m)",
+          "thickness_mm": "Brick thickness (mm)",
+          "opening_area_m2": "Total door / opening area (m²)",
+          "density_kg_m3": "Brick dry density (kg/m³)",
+          "specific_heat_j_kgk": "Brick specific heat (J/kg·K)",
+          "conductivity_w_mk": "Brick thermal conductivity (W/m·K), optional",
+          "plaster_a_thickness_mm": "Plaster thickness on room A side (mm)",
+          "plaster_b_thickness_mm": "Plaster thickness on room B side (mm)",
+          "plaster_density_kg_m3": "Plaster density (kg/m³)",
+          "plaster_specific_heat_j_kgk": "Plaster specific heat (J/kg·K)"
         }
       }
     },

@@ -337,3 +337,57 @@ def test_stage3_withholds_opaque_capacity_when_material_properties_are_incomplet
     assert mass["status"] == "not_configured"
     assert mass["total_capacity_wh_per_k"] is None
     assert mass["layers"][0]["status"] == "thermal_mass_not_configured"
+
+
+
+def test_stage3_calculates_multilayer_external_wall_mass_without_changing_u_value_inventory():
+    result = MODULE.build_stage3_thermal_capacity(
+        {}, [{"id": "living", "area_m2": 30}],
+        {"surfaces": [{
+            "id": "external", "room_id": "living", "boundary": "outdoor", "area_m2": 10,
+        }], "material_layers": [
+            {"id": "brick", "surface_id": "external", "material": "cemacon_evoceramic_24_lm",
+             "thickness_mm": 250, "density_kg_m3": 740, "specific_heat_j_kgk": 840},
+            {"id": "eps", "surface_id": "external", "material": "eps_80",
+             "thickness_mm": 150, "density_kg_m3": 20, "specific_heat_j_kgk": 1450},
+        ]},
+    )
+    mass = result["rooms"]["living"]["opaque_envelope_thermal_mass"]
+    assert len(mass["layers"]) == 2
+    assert mass["total_mass_kg"] == 1880.0
+    assert mass["total_capacity_wh_per_k"] == 443.75
+
+
+def test_stage3_allocates_shared_internal_wall_mass_half_to_each_room_and_subtracts_openings():
+    result = MODULE.build_stage3_thermal_capacity(
+        {}, [{"id": "a", "area_m2": 12}, {"id": "b", "area_m2": 12}],
+        {"internal_walls": [{
+            "id": "shared", "name": "A-B", "room_a_id": "a", "room_b_id": "b",
+            "length_m": 3.0, "height_m": 2.6, "thickness_mm": 120,
+            "opening_area_m2": 1.8, "density_kg_m3": 740,
+            "specific_heat_j_kgk": 840, "plaster_a_thickness_mm": 15,
+            "plaster_b_thickness_mm": 15, "plaster_density_kg_m3": 1600,
+            "plaster_specific_heat_j_kgk": 840,
+        }]},
+    )
+    a = result["rooms"]["a"]["internal_wall_thermal_mass"]
+    b = result["rooms"]["b"]["internal_wall_thermal_mass"]
+    assert a["walls"][0]["net_area_m2"] == 6.0
+    assert a["walls"][0]["total_wall_mass_kg"] == 820.8
+    assert a["total_allocated_mass_kg"] == b["total_allocated_mass_kg"] == 410.4
+    assert a["total_allocated_capacity_wh_per_k"] == b["total_allocated_capacity_wh_per_k"]
+    assert a["inter_room_conductance_priors"] == []
+
+
+def test_stage3_withholds_internal_wall_when_room_reference_is_invalid():
+    result = MODULE.build_stage3_thermal_capacity(
+        {}, [{"id": "a", "area_m2": 12}],
+        {"internal_walls": [{
+            "id": "bad", "room_a_id": "a", "room_b_id": "missing",
+            "length_m": 3, "height_m": 2.6, "thickness_mm": 120,
+            "density_kg_m3": 740, "specific_heat_j_kgk": 840,
+        }]},
+    )
+    wall = result["rooms"]["a"]["internal_wall_thermal_mass"]["walls"][0]
+    assert wall["status"] == "incomplete_or_invalid_wall_record"
+    assert result["rooms"]["a"]["internal_wall_thermal_mass"]["total_allocated_capacity_wh_per_k"] is None

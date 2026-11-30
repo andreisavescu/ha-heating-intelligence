@@ -506,6 +506,7 @@ class HeatingIntelligenceCard extends HTMLElement {
     if (!this.shadowRoot || !this._hass || !this._config) return;
     const state = this._hass.states[this._config.entity];
     const attrs = this._overviewAttributes(state);
+    const pendingLearningCount = Number(attrs.learning_questions?.pending_count || 0);
     const rooms = attrs.rooms || {};
     const pumpEntries = Object.entries(attrs.pumps || {});
     const pumps = pumpEntries.map(([id, pump]) => ({id, ...pump})).sort((a,b) => a.name.localeCompare(b.name));
@@ -716,6 +717,8 @@ class HeatingIntelligenceCard extends HTMLElement {
         .heat-flow-value{fill:var(--secondary-text-color);font-size:10px}
         .heat-flow-column{fill:var(--secondary-text-color);font-size:9px;font-weight:700;letter-spacing:.7px}
         .subhead{color:var(--secondary-text-color);font-size:.75rem;margin:-4px 0 9px}
+        .tab-label{display:inline-flex;align-items:center;gap:6px}
+        .tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#c62828;color:#fff;font-size:.7rem;font-weight:800;line-height:18px}
         @media(min-width:560px){.overview,.detail-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pumps{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
       <ha-card>
@@ -726,6 +729,7 @@ class HeatingIntelligenceCard extends HTMLElement {
           <button type="button" class="tab" role="tab" data-view="system" aria-selected="false">System</button>
           <button type="button" class="tab" role="tab" data-view="demand" aria-selected="false">Demand</button>
           <button type="button" class="tab" role="tab" data-view="predict" aria-selected="false">Predictions</button>
+          <button type="button" class="tab" role="tab" data-view="learning" aria-selected="false"><span class="tab-label">Learning <span class="tab-badge" data-learning-badge hidden>0</span></span></button>
         </nav>
         <div class="simple-home">
           <div class="simple-summary">
@@ -1067,7 +1071,7 @@ class HeatingIntelligenceCard extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll(".info-button").forEach(button=>button.addEventListener("click",()=>{const existing=button.nextElementSibling;if(existing?.classList.contains("info-popover")){existing.remove();button.setAttribute("aria-expanded","false");this._openInfoKey=null;return;}this.shadowRoot.querySelectorAll(".info-popover").forEach(p=>p.remove());this.shadowRoot.querySelectorAll(".info-button").forEach(b=>b.setAttribute("aria-expanded","false"));const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");this._openInfoKey=button.dataset.infoKey;}));
     if(this._openInfoKey){const button=[...this.shadowRoot.querySelectorAll(".info-button")].find(b=>b.dataset.infoKey===this._openInfoKey);if(button){const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");}}
-    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=["Demand timeline","UFH circuit flow"].includes(h)?"demand":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
+    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="Learning questions"?"learning":["Demand timeline","UFH circuit flow"].includes(h)?"demand":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
     this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>applyView(b.dataset.view)));applyView(this._activeView||"home");
     this.shadowRoot.querySelectorAll("[data-hours]").forEach(b=>b.addEventListener("click",()=>{this._demandHours=Number(b.dataset.hours);this._render();}));
     this.shadowRoot.querySelectorAll("[data-system-range]").forEach(b=>b.addEventListener("click",()=>{this._systemRange=Number(b.dataset.systemRange);this._render();}));

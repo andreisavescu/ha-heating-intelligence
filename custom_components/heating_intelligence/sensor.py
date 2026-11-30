@@ -678,14 +678,36 @@ class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        chunk, total_chars, count = _diagnostic_payload_chunk(
+        data = self.coordinator.data
+        rooms = data.get("rooms", {})
+        pumps = data.get("pumps", {})
+        valid_temps = [
+            room["temperature"] for room in rooms.values()
+            if room.get("temperature") is not None
+        ]
+        _, total_chars, count = _diagnostic_payload_chunk(
             self.coordinator, "overview", 0
         )
+        # Retain compact, commonly consumed top-level values for automations.
+        # The complete card contract is served by bounded JSON chunk entities.
         return {
             "overview_payload_format": "json_chunks",
             "overview_payload_part_count": count,
             "overview_payload_characters": total_chars,
-            "room_count": len(self.coordinator.data.get("rooms", {})),
+            "rooms": rooms,
+            "pumps": pumps,
+            "pwm_timers": data.get("pwm_timers", {}),
+            "room_count": len(rooms),
+            "heating_rooms": sum(1 for room in rooms.values() if room.get("demand")),
+            "average_room_temperature": round(sum(valid_temps) / len(valid_temps), 1) if valid_temps else None,
+            "water_temperature": data.get("water_temperature"),
+            "water_temperature_entity": data.get("water_temperature_entity"),
+            "water_return_temperature": data.get("water_return_temperature"),
+            "water_return_temperature_entity": data.get("water_return_temperature_entity"),
+            "running_pumps": sum(1 for pump in pumps.values() if pump.get("running")),
+            "total_pump_power": round(sum(pump["power"] for pump in pumps.values() if pump.get("power") is not None), 1),
+            "total_pump_energy": round(sum(pump["energy"] for pump in pumps.values() if pump.get("energy") is not None), 3),
+            "pump_synchronization": data.get("sync", {}),
         }
 
 

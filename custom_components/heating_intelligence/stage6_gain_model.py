@@ -41,6 +41,39 @@ def _stamp(value: Any):
         return None
 
 
+def _native_event_pairs(parsed, room_id: str, maximum_interval_minutes: float):
+    """Return non-overlapping native room-temperature event pairs."""
+    event_mode = any(
+        "temperature_is_event" in (((sample.get("rooms") or {}).get(room_id) or {}))
+        for _stamp, sample in parsed
+    )
+    room_events = []
+    for stamp, sample in parsed:
+        room_data = ((sample.get("rooms") or {}).get(room_id) or {})
+        if event_mode and room_data.get("temperature_is_event") is not True:
+            continue
+        room_events.append((stamp, sample))
+    pairs = []
+    anchor_index = 0
+    while anchor_index < len(room_events) - 1:
+        end_index = anchor_index + 1
+        while end_index < len(room_events):
+            elapsed = (room_events[end_index][0] - room_events[anchor_index][0]).total_seconds() / 60
+            if elapsed >= 5:
+                break
+            end_index += 1
+        if end_index >= len(room_events):
+            break
+        stamp0, first = room_events[anchor_index]
+        stamp1, second = room_events[end_index]
+        elapsed = (stamp1 - stamp0).total_seconds() / 60
+        if 0 < elapsed <= maximum_interval_minutes:
+            intermediate = [row for stamp, row in parsed if stamp0 < stamp <= stamp1]
+            pairs.append((stamp0, first, stamp1, second, intermediate, elapsed))
+        anchor_index = end_index
+    return pairs
+
+
 def build_stage6_gain_model(
     samples: list[dict[str, Any]],
     rooms: list[dict[str, Any]],
@@ -71,6 +104,8 @@ def build_stage6_gain_model(
     parsed.sort(key=lambda item: item[0])
 
     results = {}
+    candidate_interval_counts = {}
+    rooms_with_capacity_and_anchor = 0
     for room in rooms:
         room_id = str(room.get("id", "unknown"))
         fit = fits.get(room_id) or {}
@@ -112,40 +147,18 @@ def build_stage6_gain_model(
             )
         )
         exploratory_capacity = capacity_basis == "exploratory_air_only_sensible_capacity_lower_bound"
+        # Build target-room candidate intervals independently of parameter
+        # availability so missing-capacity diagnostics count real opportunities,
+        # rather than unrelated global Recorder rows.
+        event_pairs = _native_event_pairs(parsed, room_id, maximum_interval_minutes)
+        candidate_interval_counts[room_id] = len(event_pairs)
         # Residual diagnostics are useful before promotion gates pass. They
         # require a provisional C estimate and explicit outdoor UA anchor, but
         # do not require persistence validation or identified slab transfer.
         if capacity is None or capacity <= 0 or envelope is None or envelope <= 0:
-            excluded["missing_absolute_parameters"] = max(0, len(parsed) - 1)
+            excluded["missing_absolute_parameters"] = len(event_pairs)
         else:
-            event_mode = any(
-                "temperature_is_event" in (((sample.get("rooms") or {}).get(room_id) or {}))
-                for _stamp, sample in parsed
-            )
-            room_events = []
-            for global_index, (stamp, sample) in enumerate(parsed):
-                room_data = ((sample.get("rooms") or {}).get(room_id) or {})
-                if event_mode and room_data.get("temperature_is_event") is not True:
-                    continue
-                room_events.append((stamp, sample, global_index))
-            event_pairs = []
-            anchor_index = 0
-            while anchor_index < len(room_events) - 1:
-                end_index = anchor_index + 1
-                while end_index < len(room_events):
-                    elapsed = (room_events[end_index][0] - room_events[anchor_index][0]).total_seconds() / 60
-                    if elapsed >= 5:
-                        break
-                    end_index += 1
-                if end_index >= len(room_events):
-                    break
-                stamp0, first, global0 = room_events[anchor_index]
-                stamp1, second, global1 = room_events[end_index]
-                elapsed = (stamp1 - stamp0).total_seconds() / 60
-                if elapsed <= maximum_interval_minutes:
-                    intermediate = [row for _ts, row in parsed if stamp0 < _ts <= stamp1]
-                    event_pairs.append((stamp0, first, stamp1, second, intermediate, elapsed))
-                anchor_index = end_index
+            rooms_with_capacity_and_anchor += 1
             # Stage 6 is a gated residual diagnostic, not a fitted predictor;
             # use all eligible native-event intervals once upstream gates pass.
             for t0, first, t1, second, intermediate, minutes in event_pairs:
@@ -326,6 +339,11 @@ def build_stage6_gain_model(
                 if exploratory_capacity else
                 "provisional_anchored_capacity_and_configured_outdoor_envelope;_stage5_transfer_not_independently_identified"
             ),
+            "candidate_intervals": candidate_interval_counts.get(room_id, 0),
+            "native_room_temperature_events": sum(
+                1 for _stamp, sample in parsed
+                if ((sample.get("rooms") or {}).get(room_id) or {}).get("temperature_is_event") is True
+            ),
             "eligible_intervals": len(values),
             "minimum_intervals_required": minimum_intervals,
             "median_net_unattributed_residual_w": round(median_gain, 2) if median_gain is not None else None,
@@ -366,6 +384,10 @@ def build_stage6_gain_model(
         "rooms_with_sufficient_evidence": supported,
         "rooms_with_validated_evidence": validated,
         "rooms_with_exploratory_evidence": exploratory,
+        "native_event_samples_received": len(samples or []),
+        "timestamped_samples": len(parsed),
+        "rooms_with_capacity_and_envelope_anchor": rooms_with_capacity_and_anchor,
+        "candidate_intervals_by_room": candidate_interval_counts,
         "rooms": results,
         "solar_internal_gains_separately_identified": False,
         "slab_transfer_identified": slab_transfer_identified,

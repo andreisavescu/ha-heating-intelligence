@@ -449,7 +449,7 @@ def test_air_only_capacity_enables_labelled_exploratory_forecast_but_not_validat
     validation = MODULE.build_physical_model_validation(
         [], rooms, parameters,
     )
-    assert validation["rooms"]["living"]["status"] == "withheld_missing_parameters"
+    assert validation["rooms"]["living"]["status"] == "withheld_missing_accepted_absolute_parameters_or_history"
     assert validation["rooms"]["living"]["mae_c"] is None
 
 

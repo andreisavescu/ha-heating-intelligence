@@ -4417,6 +4417,8 @@ def build_multizone_response_identification(
         "interval_policy": {"minimum_minutes": 5, "maximum_minutes": max_interval_minutes, "basis": "actual_consecutive_target_temperature_timestamps"},
         "sampling_mode": "native_recorder_events" if event_mode else "legacy_aligned_samples",
         "train_fraction": train_fraction,
+        "minimum_train_intervals": minimum_train_intervals,
+        "minimum_holdout_intervals": minimum_holdout_intervals,
         "max_predictor_correlation_threshold": max_predictor_correlation,
         "identifiability_method": "pairwise_correlation_and_full_standardized_training_matrix_condition_number",
         "post_demand_off_holdoff_hours": post_demand_off_holdoff_hours,

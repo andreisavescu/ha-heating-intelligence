@@ -10,7 +10,6 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .identification_constants import MULTIZONE_MINIMUM_TRAIN_INTERVALS, MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
 
 
 def _number(value: Any) -> float | None:
@@ -39,6 +38,8 @@ def identify_absolute_room_parameters(
     """
     response_identification = response_identification or {}
     response_rooms = response_identification.get("rooms") or {}
+    minimum_train_intervals = int(response_identification.get("minimum_train_intervals") or 24)
+    minimum_holdout_intervals = int(response_identification.get("minimum_holdout_intervals") or 8)
     results: dict[str, Any] = {}
     identified = 0
     for room in rooms:
@@ -66,8 +67,8 @@ def identify_absolute_room_parameters(
                 and int(envelope_range.get("successful_replicates") or 0) >= 40
             ),
             "fit_has_training_and_holdout": (
-                int(fit.get("training_intervals") or 0) >= MULTIZONE_MINIMUM_TRAIN_INTERVALS
-                and int(fit.get("holdout_intervals") or 0) >= MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
+                int(fit.get("training_intervals") or 0) >= minimum_train_intervals
+                and int(fit.get("holdout_intervals") or 0) >= minimum_holdout_intervals
             ),
         }
         zero_boundary_solution = envelope_rate is not None and envelope_rate <= 1e-8

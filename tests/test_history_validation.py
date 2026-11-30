@@ -2915,3 +2915,71 @@ def test_water_side_energy_integrates_irregular_native_event_gaps():
     assert result["integrated_valid_intervals"] == 2
     assert result["integration_method"] == "trapezoidal_between_adjacent_fresh_recorder_event_samples_with_gap_limit"
     assert result["integrated_water_side_energy_kwh"] == pytest.approx(2.9906, abs=0.002)
+
+
+def test_native_event_coasting_accepts_short_windows_between_25_minute_pwm_pulses():
+    start = datetime(2026, 11, 30, 0, 0, tzinfo=timezone.utc)
+    temperature_minutes = list(range(0, 91, 10))
+    demand_changes = [
+        (0, "off"),
+        (25, "on"), (27, "off"),
+        (50, "on"), (52, "off"),
+        (75, "on"), (77, "off"),
+    ]
+    event_minutes = sorted(set(temperature_minutes) | {minute for minute, _ in demand_changes})
+    samples = []
+    temperature_index = -1
+    demand_index = 0
+    temperature = 21.0
+    demand = "off"
+    for minute in event_minutes:
+        stamp = start + timedelta(minutes=minute)
+        if minute in temperature_minutes:
+            temperature_index += 1
+            temperature = 21.0 - temperature_index * 0.015
+        while demand_index < len(demand_changes) and demand_changes[demand_index][0] <= minute:
+            demand = demand_changes[demand_index][1]
+            demand_index += 1
+        temperature_stamp = start + timedelta(minutes=temperature_minutes[temperature_index])
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "channels": {
+                "outdoor_temperature": 5.0,
+                "outdoor_temperature_age_minutes": minute,
+                "solar_radiation": 0.0,
+                "solar_radiation_unit": "W/m²",
+                "solar_radiation_age_minutes": minute,
+                "ac_power": 0.0,
+                "ac_power_unit": "W",
+                "ac_power_age_minutes": minute,
+            },
+            "rooms": {
+                "room": {
+                    "temperature": temperature,
+                    "temperature_age_minutes": minute - temperature_minutes[temperature_index],
+                    "temperature_timestamp": temperature_stamp.isoformat(),
+                    "temperature_is_event": minute in temperature_minutes,
+                    "demand": demand,
+                    "window": "off",
+                }
+            },
+        })
+
+    result = MODULE.build_multizone_response_identification(
+        samples,
+        [{"id": "room"}],
+        interval_minutes=30,
+        minimum_train_intervals=1,
+        minimum_holdout_intervals=1,
+        max_age_minutes=90,
+        max_interval_minutes=120,
+    )
+    room = result["rooms"]["room"]
+    # The 25-minute PWM pulses invalidate only intervals containing a pulse.
+    # Clean 10-minute coasting windows remain usable; no 30-minute cooldown is
+    # required to accumulate response evidence across repeated PWM cycles.
+    assert room["eligible_intervals"] >= 4
+    assert room["interval_audit"]["minimum_interval_minutes"] == 5
+    assert room["interval_audit"]["maximum_interval_minutes"] == 120
+    assert room["excluded_intervals"]["target_demand_or_window_not_confirmed_off_closed"] >= 2
+

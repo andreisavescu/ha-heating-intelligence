@@ -767,7 +767,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         allowed = {"occupied", "unoccupied", "unsure", "shower", "cooking", "laundry_or_cleaning", "other_moisture_source", "none", "window_opened", "door_opened", "sensor_false_positive"}
         if answer not in allowed:
             raise ValueError("Unsupported learning answer")
-        self.learning_answers[event_id] = {"answer": answer, "notes": str(notes or "")[:500], "answered_at": dt_util.utcnow().isoformat(), "label_type": "user_confirmed_context_not_heat_measurement"}
+        event = next(item for item in questions.get("recent_questions", []) if item.get("event_id") == event_id)
+        self.learning_answers[event_id] = {"event": event, "answer": answer, "notes": str(notes or "")[:500], "answered_at": dt_util.utcnow().isoformat(), "label_type": "user_confirmed_context_not_heat_measurement"}
         await self._learning_store.async_save({"answers": self.learning_answers, "notification_signature": self._learning_notification_signature})
         updated = dict(self.data or {})
         updated["learning_questions"] = build_learning_questions(self._identification_dataset_samples or [], self.entry.options.get(CONF_ROOMS, []), self.learning_answers)

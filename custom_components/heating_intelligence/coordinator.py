@@ -44,6 +44,7 @@ from .stage3_thermal_capacity import build_stage3_thermal_capacity
 from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_water_return_temperature, update_global_return_temperature_estimate
 from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
+from .humidity_ach import build_humidity_ach_estimates
 from .retrospective_ventilation import build_retrospective_ventilation_learning
 from .thermal_experiments import build_physical_model_validation, build_coupled_network_validation
 from .recorder_diagnostics import (
@@ -142,6 +143,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._recorder_history_attempted = False
         self._retrospective_ventilation_cache_key = None
         self._retrospective_ventilation_cache = None
+        self._humidity_ach_samples: list[dict] = []
+        self._humidity_ach_last_sample_at = None
         self._stage6_gain_cache_key = None
         self._stage6_gain_cache = None
         self._physical_analysis_lock = asyncio.Lock()
@@ -1573,6 +1576,83 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             "dew_point": read_sensor(CONF_DEW_POINT_ENTITY),
             "solar_radiation": read_sensor(CONF_SOLAR_RADIATION_ENTITY),
         }
+
+        # Sample live indoor/outdoor moisture at a bounded five-minute cadence.
+        # The history is intentionally in-memory and capped; Recorder history
+        # remains the source for longer retrospective analysis.
+        if self._humidity_ach_last_sample_at is None or (
+            now - self._humidity_ach_last_sample_at
+        ).total_seconds() >= 300:
+            outdoor_t_data = result["weather"].get("outdoor_temperature") or {}
+            outdoor_rh_data = result["weather"].get("outdoor_humidity") or {}
+            outdoor_t = _as_float(outdoor_t_data.get("value"))
+            outdoor_rh = _as_float(outdoor_rh_data.get("value"))
+            def _fresh_sensor_value(entity_id):
+                state = self.hass.states.get(entity_id) if entity_id else None
+                if state is None or state.state in ("unknown", "unavailable"):
+                    return None
+                age = (now - state.last_updated).total_seconds()
+                return _as_float(state.state) if 0 <= age <= 1200 else None
+
+            # Configured outdoor sensors must be fresh. For weather-entity
+            # attributes, use the weather entity's own update timestamp.
+            outdoor_t_entity = self.entry.options.get(CONF_OUTDOOR_TEMPERATURE_ENTITY)
+            outdoor_rh_entity = self.entry.options.get(CONF_OUTDOOR_HUMIDITY_ENTITY)
+            if outdoor_t_entity and _fresh_sensor_value(outdoor_t_entity) is None:
+                outdoor_t = None
+            if outdoor_rh_entity and _fresh_sensor_value(outdoor_rh_entity) is None:
+                outdoor_rh = None
+            if not outdoor_rh_entity and weather_state is not None:
+                age = (now - weather_state.last_updated).total_seconds()
+                if age < 0 or age > 1200:
+                    outdoor_rh = None
+                    if not outdoor_t_entity:
+                        outdoor_t = None
+            humidity_sample = {
+                "timestamp": now.isoformat(),
+                "outdoor_temperature_c": outdoor_t,
+                "outdoor_humidity_percent": outdoor_rh,
+                "rooms": {},
+            }
+            for configured_room in self.entry.options.get(CONF_ROOMS, []):
+                room_id = str(configured_room.get("id", "unknown"))
+                room_data = result["rooms"].get(room_id, {})
+                temp_entity = configured_room.get(CONF_TEMPERATURE_ENTITY)
+                humidity_entity = configured_room.get(CONF_HUMIDITY_ENTITY)
+                temp_value = _fresh_sensor_value(temp_entity)
+                humidity_value = _fresh_sensor_value(humidity_entity)
+                co2_value = _fresh_sensor_value(configured_room.get(CONF_CO2_ENTITY))
+                window_entity = configured_room.get(CONF_WINDOW_ENTITY)
+                window_known = bool(window_entity and room_data.get("window_state_known"))
+                humidity_sample["rooms"][room_id] = {
+                    "temperature_c": temp_value,
+                    "humidity_percent": humidity_value,
+                    "co2_ppm": co2_value,
+                    "window_open": (
+                        False if window_known and not room_data.get("window_open")
+                        else True if window_known and room_data.get("window_open")
+                        else None
+                    ),
+                }
+            self._humidity_ach_samples.append(humidity_sample)
+            cutoff = now - timedelta(hours=8, minutes=30)
+            self._humidity_ach_samples = [
+                sample for sample in self._humidity_ach_samples
+                if dt_util.parse_datetime(sample["timestamp"]) >= cutoff
+            ][-120:]
+            self._humidity_ach_last_sample_at = now
+
+        humidity_ach = build_humidity_ach_estimates(
+            self._humidity_ach_samples,
+            self.entry.options.get(CONF_ROOMS, []),
+            now=now,
+        )
+        result["humidity_ach"] = humidity_ach
+        for room_id, estimate in humidity_ach.get("rooms", {}).items():
+            if room_id in result["rooms"]:
+                result["rooms"][room_id]["humidity_ach"] = estimate.get("ach")
+                result["rooms"][room_id]["humidity_ach_status"] = estimate.get("status")
+                result["rooms"][room_id]["humidity_ach_confidence"] = estimate.get("confidence")
         if result["weather"].get("outdoor_temperature"):
             weather_outdoor = result["weather"]["outdoor_temperature"]
             if weather_outdoor.get("value") is not None:

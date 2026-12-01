@@ -1,5 +1,6 @@
 """Tests for observational ventilation and heat-loss estimates."""
 import importlib.util
+import math
 from pathlib import Path
 import sys
 import types
@@ -16,6 +17,13 @@ spec = importlib.util.spec_from_file_location(
 MODULE = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = MODULE
 spec.loader.exec_module(MODULE)
+humidity_spec = importlib.util.spec_from_file_location(
+    f"{PACKAGE}.humidity_ach",
+    ROOT / "custom_components" / "heating_intelligence" / "humidity_ach.py",
+)
+HUMIDITY_MODULE = importlib.util.module_from_spec(humidity_spec)
+sys.modules[humidity_spec.name] = HUMIDITY_MODULE
+humidity_spec.loader.exec_module(HUMIDITY_MODULE)
 
 
 def test_co2_decay_estimates_ach_only_while_window_is_open():
@@ -54,3 +62,96 @@ def test_humidity_is_never_used_as_solo_ach_promotion():
     result = MODULE.build_ventilation_learning(samples, [{"id": "bedroom", "volume_m3": 30}], 5, 80, {"bedroom": 21})
     assert result["rooms"]["bedroom"]["ach_estimate"] is None
     assert result["rooms"]["bedroom"]["humidity_is_corroboration_only"] is True
+
+
+from datetime import datetime, timedelta, timezone
+
+
+def _relative_humidity_for_absolute_humidity(absolute_humidity, temperature_c):
+    import math
+    saturation_hpa = 6.112 * math.exp(17.67 * temperature_c / (temperature_c + 243.5))
+    return absolute_humidity * (temperature_c + 273.15) / (216.7 * saturation_hpa) * 100
+
+
+def test_humidity_decay_estimates_background_ach_from_closed_window_period():
+    start = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+    indoor_temp, outdoor_temp, outdoor_rh = 21.0, 5.0, 80.0
+    outdoor_ah = HUMIDITY_MODULE.absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
+    samples = []
+    for index in range(37):
+        stamp = start + timedelta(minutes=5 * index)
+        elapsed_hours = index * 5 / 60
+        excess = 4.0 * math.exp(-0.5 * elapsed_hours)
+        rh = _relative_humidity_for_absolute_humidity(outdoor_ah + excess, indoor_temp)
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "outdoor_temperature_c": outdoor_temp,
+            "outdoor_humidity_percent": outdoor_rh,
+            "rooms": {
+                "bedroom": {
+                    "temperature_c": indoor_temp,
+                    "humidity_percent": rh,
+                    "co2_ppm": 650,
+                    "window_open": False,
+                }
+            },
+        })
+
+    result = HUMIDITY_MODULE.estimate_room_humidity_ach(
+        samples,
+        {"id": "bedroom", "volume_m3": 32, "window_entity": "binary_sensor.window", "co2_entity": "sensor.co2"},
+        now=start + timedelta(hours=3),
+    )
+    assert result["status"] == "humidity_decay_ach_candidate"
+    assert result["ach"] == 0.5
+    assert result["confidence"] == "medium"
+    assert result["r_squared"] > 0.99
+
+
+def test_humidity_decay_requires_closed_window_and_observable_excess():
+    start = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+    outdoor_ah = HUMIDITY_MODULE.absolute_humidity_g_m3(5, 80)
+    samples = []
+    for index in range(37):
+        stamp = start + timedelta(minutes=5 * index)
+        excess = 4.0 * math.exp(-0.5 * index * 5 / 60)
+        rh = _relative_humidity_for_absolute_humidity(outdoor_ah + excess, 21)
+        samples.append({
+            "timestamp": stamp.isoformat(),
+            "outdoor_temperature_c": 5,
+            "outdoor_humidity_percent": 80,
+            "rooms": {"bedroom": {
+                "temperature_c": 21, "humidity_percent": rh,
+                "window_open": True,
+            }},
+        })
+
+    result = HUMIDITY_MODULE.estimate_room_humidity_ach(
+        samples, {"id": "bedroom", "window_entity": "binary_sensor.window"},
+        now=start + timedelta(hours=3),
+    )
+    assert result["ach"] is None
+    assert result["status"] == "awaiting_sufficient_closed_window_humidity_samples"
+
+
+def test_humidity_decay_rejects_non_decaying_moisture_excess():
+    from custom_components.heating_intelligence.humidity_ach import (
+        absolute_humidity_g_m3,
+        estimate_room_humidity_ach,
+    )
+
+    start = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+    outdoor_ah = absolute_humidity_g_m3(5, 80)
+    rh = _relative_humidity_for_absolute_humidity(outdoor_ah + 3.0, 21)
+    samples = [{
+        "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
+        "outdoor_temperature_c": 5,
+        "outdoor_humidity_percent": 80,
+        "rooms": {"bedroom": {"temperature_c": 21, "humidity_percent": rh}},
+    } for index in range(37)]
+
+    result = estimate_room_humidity_ach(
+        samples, {"id": "bedroom"}, now=start + timedelta(hours=3)
+    )
+    assert result["ach"] is None
+    assert result["status"] == "humidity_excess_not_decaying"

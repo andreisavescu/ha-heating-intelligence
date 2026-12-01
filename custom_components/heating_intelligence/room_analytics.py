@@ -10,7 +10,7 @@ from typing import Any
 
 
 HISTORY_DAYS = 400
-MAX_CYCLE_RECORDS = 5000
+MAX_CYCLE_RECORDS = 2000
 
 
 def demand_is_active(state: str | None) -> bool:

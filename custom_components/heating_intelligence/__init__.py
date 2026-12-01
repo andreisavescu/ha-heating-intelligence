@@ -22,7 +22,6 @@ async def async_setup_entry(hass, entry) -> bool:
     """
     from homeassistant.components.http import StaticPathConfig
     from homeassistant.components.lovelace import LOVELACE_DATA, MODE_STORAGE
-    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
     from homeassistant.loader import async_get_loaded_integration
     from homeassistant.components import websocket_api
 
@@ -116,19 +115,8 @@ async def async_setup_entry(hass, entry) -> bool:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         raise
     async_repair_entity_device_associations(hass, coordinator)
-    if hass.is_running:
-        # Options reloads happen after startup; start Recorder learning now,
-        # without delaying config-entry setup.
-        coordinator.async_start_historical_validation()
-    else:
-        # Initial setup must not register the 90-day Recorder job as a
-        # bootstrap task. Start it only after Home Assistant raises STARTED.
-        entry.async_on_unload(
-            hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_STARTED,
-                coordinator.async_start_historical_validation,
-            )
-        )
+    # Recorder history identification is intentionally not scheduled in HA.
+    # Run it with tools/heating_intelligence_model_builder.py using an export.
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
 

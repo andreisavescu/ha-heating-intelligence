@@ -276,6 +276,35 @@ def build_stage3_thermal_capacity(
             if _positive(room.get("volume_m3")) is not None else None
         )
         finish_total_capacity = finish_capacity if finish_zones else 0.0
+        # Keep the physical inventories visible as separate thermal stores.
+        # This is an accounting budget, not an assertion that all materials
+        # are instantaneously coupled to room air.
+        capacity_components = {
+            "room_air_wh_per_k": air_capacity,
+            "ufh_screed_wh_per_k": slab_capacity,
+            "floor_finish_wh_per_k": finish_total_capacity if finish_zones else None,
+            "opaque_envelope_layers_wh_per_k": opaque_capacity if opaque_capacity > 0 else None,
+            "allocated_internal_walls_wh_per_k": internal_wall_capacity if internal_wall_capacity > 0 else None,
+        }
+        known_capacity = sum(value for value in capacity_components.values() if value is not None)
+        known_capacity_components = sum(value is not None for value in capacity_components.values())
+        capacity_budget = {
+            "components_wh_per_k": {
+                key: round(value, 2) if value is not None else None
+                for key, value in capacity_components.items()
+            },
+            "known_component_total_wh_per_k": round(known_capacity, 2) if known_capacity_components else None,
+            "known_component_count": known_capacity_components,
+            "component_count": len(capacity_components),
+            "coverage_percent": round(100 * known_capacity_components / len(capacity_components), 1),
+            "status": "complete_static_inventory" if known_capacity_components == len(capacity_components)
+                else "partial_static_inventory" if known_capacity_components else "no_capacity_components_available",
+            "interpretation": (
+                "Sum of known room-air and configured material heat capacities. Components remain separate "
+                "thermal stores; this total is an inventory budget, not an identified effective room capacity. "
+                "It excludes furniture unless explicitly modelled, and does not imply instantaneous coupling."
+            ),
+        }
         combined_material_capacity = (
             slab_capacity + finish_total_capacity if slab_capacity is not None else None
         )
@@ -302,6 +331,7 @@ def build_stage3_thermal_capacity(
                 ),
             },
             "effective_room_capacity": anchored,
+            "thermal_capacity_budget": capacity_budget,
             "exploratory_air_only_capacity": {
                 "capacity_wh_per_k": anchored.get("experimental_room_capacity_wh_per_k"),
                 "source": anchored.get("experimental_capacity_source"),

@@ -502,7 +502,6 @@ class HeatingIntelligenceCard extends HTMLElement {
     if (!this.shadowRoot || !this._hass || !this._config) return;
     const state = this._hass.states[this._config.entity];
     const attrs = this._overviewAttributes(state);
-    const pendingLearningCount = Number(attrs.learning_questions?.pending_count || 0);
     const rooms = attrs.rooms || {};
     const pumpEntries = Object.entries(attrs.pumps || {});
     const pumps = pumpEntries.map(([id, pump]) => ({id, ...pump})).sort((a,b) => a.name.localeCompare(b.name));
@@ -725,7 +724,6 @@ class HeatingIntelligenceCard extends HTMLElement {
           <button type="button" class="tab" role="tab" data-view="overview" aria-selected="false">Analysis</button>
           <button type="button" class="tab" role="tab" data-view="system" aria-selected="false">System</button>
           <button type="button" class="tab" role="tab" data-view="predict" aria-selected="false">Predictions</button>
-          <button type="button" class="tab" role="tab" data-view="learning" aria-selected="false"><span class="tab-label">Learning <span class="tab-badge" data-learning-badge ${pendingLearningCount ? "" : "hidden"}>${pendingLearningCount}</span></span></button>
         </nav>
         <div class="simple-home">
           <div class="simple-summary">
@@ -1013,31 +1011,6 @@ class HeatingIntelligenceCard extends HTMLElement {
         <div class="section"><div class="section-title">Seasonal energy - modulation</div><div class="section-content">${this._modulationPeriodSankey(attrs.boiler_energy_experiment,rooms,"season")}</div></div>
         <div class="section"><div class="section-title">Seasonal energy - gas reconciled</div><div class="section-content">${this._gasReconciledPeriodSankey(attrs.boiler_energy_experiment,rooms,"season")}</div></div>
         <div class="section"><div class="section-title">System trends</div><div class="section-content"><div class="system-ranges"><button data-system-range="24" aria-pressed="${(this._systemRange||24)===24}">24h</button><button data-system-range="168" aria-pressed="${(this._systemRange||24)===168}">7d</button><button data-system-range="720" aria-pressed="${(this._systemRange||24)===720}">30d</button></div>${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"modulation_output_kw",label:"Modulation output"},{key:"boiler_power_w",label:"Boiler electrical"}],"Boiler power and modulation","kW / W")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"water_supply_c",label:"Supply"},{key:"water_return_c",label:"Return"},{key:"indoor_average_c",label:"Indoor"},{key:"outdoor_c",label:"Outdoor"}],"Temperature behaviour","°C")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"active_flow_l_min",label:"Active configured flow"}],"Hydraulic flow","L/min")}${this._energyChart(attrs.energy_history,this._systemRange||720)}</div></div>
-        <div class="section"><div class="section-title">Learning questions</div>
-          <div class="subsection-title">People as human heat sources</div>
-          <div class="subtle">Exploratory comparison of user-confirmed occupied and empty periods against Stage 6 coasting residuals. This is not yet a measured watts-per-person value and is not fed into the RC solver.</div>
-          <div class="overview">
-            <div class="metric"><span>Occupancy model</span><strong>${this._esc(attrs.occupancy_gain_learning?.status || "Collecting labelled periods")}</strong></div>
-            <div class="metric"><span>Confirmed occupancy labels</span><strong>${attrs.occupancy_gain_learning?.labelled_occupancy_observations ?? 0}</strong></div>
-            <div class="metric"><span>Rooms with comparison evidence</span><strong>${(attrs.occupancy_gain_learning?.rooms_with_comparison_evidence || []).length}</strong></div>
-          </div>
-          <div class="pumps">${Object.entries(attrs.occupancy_gain_learning?.rooms || {}).map(([id, item]) => {
-            const room = rooms[id] || {};
-            return `<article class="metric"><span>${this._esc(room.name || id)} · ${this._esc(item.status || "collecting")}</span><strong>Occupied ${item.occupied_comparison_count ?? 0} / empty ${item.unoccupied_comparison_count ?? 0} matched periods</strong><div class="subtle">Median residual: occupied ${this._fmt(item.median_occupied_residual_w, "W", 1)} · empty ${this._fmt(item.median_unoccupied_residual_w, "W", 1)}</div><div class="subtle">Occupancy-associated difference ${this._fmt(item.occupancy_associated_residual_difference_w, "W", 1)} · human W/person ${this._fmt(item.estimated_human_heat_w_per_person, "W/person", 1)}</div><div class="subtle">${this._esc(item.interpretation || "")}</div></article>`;
-          }).join("") || '<p class="subtle">No room comparisons yet. Confirmed occupancy labels and matched Stage 6 coasting residuals are needed.</p>'}</div>
-          <div class="subtle">These prompts label what happened during observed room events. They are contextual observations, not measured heat gains.</div>
-          <div class="pumps">
-            ${(attrs.learning_questions?.pending || []).map((question) => {
-              const signalText = (question.signals || []).map(signal => `${this._esc(signal.kind.replaceAll("_"," "))} +${this._fmt(signal.delta, signal.unit, 1)}`).join(" · ");
-              const choices = (question.answer_options || []).map(answer => {
-                const labels = {occupied:"Someone was present",unoccupied:"Room was empty",unsure:"Not sure",shower:"Shower",cooking:"Cooking",laundry_or_cleaning:"Laundry / cleaning",other_moisture_source:"Other moisture source",none:"None",window_opened:"Window opened",door_opened:"Door opened",sensor_false_positive:"False sensor event"};
-                return `<button type="button" class="learning-answer" data-learning-event="${this._esc(question.event_id)}" data-learning-answer="${this._esc(answer)}">${labels[answer] || this._esc(answer)}</button>`;
-              }).join("");
-              return `<article class="metric"><span>${this._esc(question.room_name)} · ${this._esc(new Date(question.timestamp).toLocaleString())}</span><strong>${this._esc(question.question)}</strong><div class="subtle">${signalText} · ${question.duration_minutes} min observation interval</div><div class="learning-answers">${choices}</div></article>`;
-            }).join("") || '<p class="subtle">No unanswered event questions. New prompts appear when Recorder history contains a clear CO₂ or humidity rise.</p>'}
-          </div>
-          <div class="subtle">Answered labels remain stored as user-confirmed context and are not automatically converted into watts or RC parameters.</div>
-        </div>
         <div class="section"><div class="section-title">Forecasts</div>
           <div class="subtle">Explainable short-term projections · confidence reflects sample coverage and trend consistency.</div>
           <div class="overview">
@@ -1115,18 +1088,8 @@ class HeatingIntelligenceCard extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll(".info-button").forEach(button=>button.addEventListener("click",()=>{const existing=button.nextElementSibling;if(existing?.classList.contains("info-popover")){existing.remove();button.setAttribute("aria-expanded","false");this._openInfoKey=null;return;}this.shadowRoot.querySelectorAll(".info-popover").forEach(p=>p.remove());this.shadowRoot.querySelectorAll(".info-button").forEach(b=>b.setAttribute("aria-expanded","false"));const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");this._openInfoKey=button.dataset.infoKey;}));
     if(this._openInfoKey){const button=[...this.shadowRoot.querySelectorAll(".info-button")].find(b=>b.dataset.infoKey===this._openInfoKey);if(button){const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");}}
-    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="Learning questions"?"learning":h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="Estimated solar gains"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
+    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="Estimated solar gains"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
     this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>applyView(b.dataset.view)));applyView(this._activeView||"home");
-    this.shadowRoot.querySelectorAll("[data-learning-event]").forEach(button=>button.addEventListener("click",async()=>{
-      const entryId=attrs.entry_id;
-      if(!entryId||!button.dataset.learningEvent||!button.dataset.learningAnswer)return;
-      button.disabled=true;
-      try{
-        await this._hass.callService("heating_intelligence","answer_learning_question",{
-          entry_id:entryId,event_id:button.dataset.learningEvent,answer:button.dataset.learningAnswer
-        });
-      }catch(error){console.error("Unable to save Heating Intelligence learning answer",error);button.disabled=false;}
-    }));
     this.shadowRoot.querySelectorAll("[data-system-range]").forEach(b=>b.addEventListener("click",()=>{this._systemRange=Number(b.dataset.systemRange);this._render();}));
     const select = this.shadowRoot.querySelector("select");
     if (select) select.addEventListener("change", (event) => { this._selectedRoom = event.target.value; this._render(); });

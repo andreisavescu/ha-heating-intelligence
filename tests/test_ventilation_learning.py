@@ -1,5 +1,6 @@
 """Tests for observational ventilation and heat-loss estimates."""
 import importlib.util
+import math
 from pathlib import Path
 import sys
 import types
@@ -16,6 +17,13 @@ spec = importlib.util.spec_from_file_location(
 MODULE = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = MODULE
 spec.loader.exec_module(MODULE)
+humidity_spec = importlib.util.spec_from_file_location(
+    f"{PACKAGE}.humidity_ach",
+    ROOT / "custom_components" / "heating_intelligence" / "humidity_ach.py",
+)
+HUMIDITY_MODULE = importlib.util.module_from_spec(humidity_spec)
+sys.modules[humidity_spec.name] = HUMIDITY_MODULE
+humidity_spec.loader.exec_module(HUMIDITY_MODULE)
 
 
 def test_co2_decay_estimates_ach_only_while_window_is_open():
@@ -66,14 +74,9 @@ def _relative_humidity_for_absolute_humidity(absolute_humidity, temperature_c):
 
 
 def test_humidity_decay_estimates_background_ach_from_closed_window_period():
-    from custom_components.heating_intelligence.humidity_ach import (
-        absolute_humidity_g_m3,
-        estimate_room_humidity_ach,
-    )
-
     start = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
     indoor_temp, outdoor_temp, outdoor_rh = 21.0, 5.0, 80.0
-    outdoor_ah = absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
+    outdoor_ah = HUMIDITY_MODULE.absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
     samples = []
     for index in range(37):
         stamp = start + timedelta(minutes=5 * index)
@@ -94,7 +97,7 @@ def test_humidity_decay_estimates_background_ach_from_closed_window_period():
             },
         })
 
-    result = estimate_room_humidity_ach(
+    result = HUMIDITY_MODULE.estimate_room_humidity_ach(
         samples,
         {"id": "bedroom", "volume_m3": 32, "window_entity": "binary_sensor.window", "co2_entity": "sensor.co2"},
         now=samples[-1]["timestamp"] and start + timedelta(hours=3),

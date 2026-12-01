@@ -28,13 +28,14 @@ def test_lux_reading_is_converted_to_approximate_irradiance():
     assert result["solar_gain_w"] > 0
 
 
-def test_missing_unit_uses_explicit_w_per_m2_assumption():
+def test_missing_unit_withholds_estimate_instead_of_assuming_w_per_m2():
     result = estimate_solar_gains(
         [{"room_id": "living", "orientation": "south", "glass_area_m2": 4}],
         500, None, 45.0, 25.0, datetime(2026, 6, 21, 10, tzinfo=timezone.utc),
     )
-    assert result["status"] == "estimated"
-    assert result["solar_gain_w"] > 0
+    assert result["status"] == "missing_or_unsupported_irradiance"
+    assert result["solar_gain_w"] is None
+    assert result["irradiance_unit_assumption"] == "unknown_or_missing_unit_withheld"
 
 
 def test_solar_gain_is_zero_at_night():

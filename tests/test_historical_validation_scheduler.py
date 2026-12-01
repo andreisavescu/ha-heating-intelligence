@@ -59,7 +59,7 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
         "audits_energy_allocation_and_dashboard_snapshot",
     }
     assert expected_stages <= set(
-        node.value.value
+        node.value
         for node in ast.walk(method)
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)

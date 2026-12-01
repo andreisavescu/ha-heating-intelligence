@@ -237,7 +237,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self, snapshot: dict, validation: dict
     ) -> None:
         """Run CPU-heavy, state-independent physical modelling outside the event loop."""
-        options = copy.deepcopy(self.entry.options)
+        options = dict(self.entry.options)
         envelope_inventory = self._get_envelope_inventory()
         entry_id = self.entry.entry_id
         identification_samples = self._identification_dataset_samples
@@ -402,7 +402,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     )
             failed_stage = "history_processing"
 
-            options = copy.deepcopy(self.entry.options)
+            options = dict(self.entry.options)
             captured_solar_state = _state_snapshot(self.hass, options.get(CONF_SOLAR_RADIATION_ENTITY))
             captured_ground_state = _state_snapshot(self.hass, options.get(CONF_GROUND_TEMPERATURE_ENTITY))
             captured_ac_state = _state_snapshot(self.hass, options.get(CONF_AC_POWER_ENTITY))

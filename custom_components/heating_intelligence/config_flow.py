@@ -1164,6 +1164,10 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                     "volume_m3": float(user_input["volume_m3"]) if user_input.get("volume_m3") not in (None, "") else None,
                     CONF_ACH: float(ach) if ach not in (None, "") else None,
                     CONF_UFH_SCREED_THICKNESS_CM: float(user_input.get(CONF_UFH_SCREED_THICKNESS_CM, 4.5) or 4.5),
+                    "furniture_thermal_capacity_wh_per_k": (
+                        float(user_input["furniture_thermal_capacity_wh_per_k"])
+                        if user_input.get("furniture_thermal_capacity_wh_per_k") not in (None, "") else None
+                    ),
                     CONF_WINDOW_ENTITY: user_input.get(CONF_WINDOW_ENTITY),
                 }
                 if item["id"] == self._area_room_id else item
@@ -1217,12 +1221,22 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
         current_screed = room.get(CONF_UFH_SCREED_THICKNESS_CM, 4.5)
         screed_field = vol.Optional(CONF_UFH_SCREED_THICKNESS_CM, default=current_screed)
         screed_selector = selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=30, step=0.1, unit_of_measurement="cm", mode=selector.NumberSelectorMode.BOX))
+        current_furniture_capacity = room.get("furniture_thermal_capacity_wh_per_k")
+        furniture_capacity_field = (
+            vol.Optional("furniture_thermal_capacity_wh_per_k", default=current_furniture_capacity)
+            if current_furniture_capacity is not None
+            else vol.Optional("furniture_thermal_capacity_wh_per_k")
+        )
+        furniture_capacity_selector = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=0, max=10000, step=1, unit_of_measurement="Wh/K", mode=selector.NumberSelectorMode.BOX)
+        )
         schema = vol.Schema({
             area_field: area_selector,
             volume_field: selector.NumberSelector(selector.NumberSelectorConfig(min=2, max=2000, step=0.1, unit_of_measurement="m³", mode=selector.NumberSelectorMode.BOX)),
             ach_field: ach_selector,
             window_field: window_selector,
             screed_field: screed_selector,
+            furniture_capacity_field: furniture_capacity_selector,
         })
         return self.async_show_form(
             step_id="set_room_area",

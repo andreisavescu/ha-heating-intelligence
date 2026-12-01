@@ -22,6 +22,7 @@ async def async_setup_entry(hass, entry) -> bool:
     """
     from homeassistant.components.http import StaticPathConfig
     from homeassistant.components.lovelace import LOVELACE_DATA, MODE_STORAGE
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
     from homeassistant.loader import async_get_loaded_integration
 
     from .const import CARD_FILENAME, CARD_URL, DOMAIN, PLATFORMS
@@ -79,8 +80,26 @@ async def async_setup_entry(hass, entry) -> bool:
     stale_boiler_total = registry.async_get_entity_id("sensor", DOMAIN, f"{DOMAIN}_boiler_modulation_estimated_heat_total")
     if stale_boiler_total:
         registry.async_remove(stale_boiler_total)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        await coordinator.async_shutdown()
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        raise
     async_repair_entity_device_associations(hass, coordinator)
+    if hass.is_running:
+        # Options reloads happen after startup; start Recorder learning now,
+        # without delaying config-entry setup.
+        coordinator.async_start_historical_validation()
+    else:
+        # Initial setup must not register the 90-day Recorder job as a
+        # bootstrap task. Start it only after Home Assistant raises STARTED.
+        entry.async_on_unload(
+            hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STARTED,
+                coordinator.async_start_historical_validation,
+            )
+        )
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
 
@@ -160,7 +179,10 @@ async def async_unload_entry(hass, entry) -> bool:
     """Unload an entry."""
     from .const import DOMAIN, PLATFORMS
 
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
+        if coordinator is not None:
+            await coordinator.async_shutdown()
         hass.data[DOMAIN].pop(entry.entry_id, None)
     return unload_ok

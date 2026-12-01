@@ -1033,6 +1033,7 @@ class HeatingIntelligenceCard extends HTMLElement {
       ["Floor finishes", configuration.floor_finishes],
       ["Windows", configuration.windows],
       ["UFH circuits", configuration.ufh_circuits],
+      ["Inter-room thermal connections", configuration.inter_room_connections],
     ];
     const units = {
       area_m2: "m²", volume_m3: "m³", air_changes_per_hour: "ACH",

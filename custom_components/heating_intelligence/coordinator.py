@@ -109,6 +109,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 RUNNING_THRESHOLD_W = 5
 HISTORY_SAVE_INTERVAL_SECONDS = 60
+DIAGNOSTIC_PAYLOAD_REFRESH_SECONDS = 60
 
 
 def _state_snapshot(hass: HomeAssistant, entity_id: str | None):
@@ -139,6 +140,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self.ufh_flow_rates: dict[str, float] = {}
         self.ufh_circuit_state: dict[str, dict] = {}
         self._historical_validation_task = None
+        self._historical_validation_armed = False
+        self._diagnostic_payload_cache = None
+        self._last_diagnostic_payload_build_at = None
         self._recorder_history_attempted = False
         self._retrospective_ventilation_cache_key = None
         self._retrospective_ventilation_cache = None
@@ -179,6 +183,35 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             "attic_thermal": {},
             "pwm_timers": {},
         }
+
+    def async_start_historical_validation(self, event=None) -> None:
+        """Arm and schedule Recorder learning only after Home Assistant has started."""
+        self._historical_validation_armed = True
+        self._schedule_historical_validation(dt_util.utcnow())
+
+    async def _async_prepare_diagnostic_payloads(
+        self, snapshot: dict, *, force: bool = False
+    ) -> None:
+        """Prebuild large JSON chunks in a worker before entities read them."""
+        now = dt_util.utcnow()
+        refresh_due = (
+            self._last_diagnostic_payload_build_at is None
+            or (now - self._last_diagnostic_payload_build_at).total_seconds()
+            >= DIAGNOSTIC_PAYLOAD_REFRESH_SECONDS
+        )
+        if not force and not refresh_due:
+            return
+
+        # Import lazily to keep the coordinator independent of sensor platform
+        # setup while still sharing the canonical payload builder.
+        from .sensor import build_diagnostic_payload_cache
+
+        cache = await self.hass.async_add_executor_job(
+            build_diagnostic_payload_cache, snapshot
+        )
+        self._diagnostic_payload_cache = cache
+        self._overview_payload_cache = cache.get("overview")
+        self._last_diagnostic_payload_build_at = now
 
     async def async_shutdown(self) -> None:
         """Cancel coordinator-owned historical work before the entry unloads."""
@@ -1145,6 +1178,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             )
             current["thermal_model"] = thermal_model
             await self._async_apply_physical_model_experiments(current, validation)
+            await self._async_prepare_diagnostic_payloads(current, force=True)
             self.async_set_updated_data(current)
             await self._async_update_learning_notification(current.get("learning_questions") or {})
             await self._store.async_save(self._history)
@@ -1163,7 +1197,11 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             last_check and cached
             and (now - last_check).total_seconds() < cache_ttl
         )
-        if not fresh and self._historical_validation_task is None:
+        if (
+            self._historical_validation_armed
+            and not fresh
+            and self._historical_validation_task is None
+        ):
             self._historical_validation_task = self.hass.async_create_task(
                 self._async_refresh_historical_validation()
             )
@@ -1956,6 +1994,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         result["system_history"] = self._history.get("system_samples", [])
         cached_validation = self._history.get("recorder_history_summary") or {}
         await self._async_apply_physical_model_experiments(result, cached_validation)
+        await self._async_prepare_diagnostic_payloads(result)
         save_due = (
             self._last_history_save_at is None
             or (now - self._last_history_save_at).total_seconds()

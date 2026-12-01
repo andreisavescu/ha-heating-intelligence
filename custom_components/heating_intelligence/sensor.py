@@ -176,6 +176,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             and (entry.options.get(CONF_OUTDOOR_TEMPERATURE_ENTITY) or entry.options.get(CONF_WEATHER_ENTITY))
         ):
             entities.append(WindowVentilationSensor(coordinator, room["id"], room["name"]))
+        entities.extend(
+            RoomVentilationHeatLossSensor(coordinator, metric, room["id"], room["name"])
+            for metric in RoomVentilationHeatLossSensor.METRICS
+        )
         if room.get("co2_entity"):
             entities.append(RoomAirQualitySensor(coordinator, room["id"], room["name"], "co2_ppm"))
         if room.get("demand_entity"):
@@ -205,6 +209,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             PumpDailyRuntimeSensor(coordinator, pump["id"], pump["name"]),
             PumpDailyCycleCountSensor(coordinator, pump["id"], pump["name"]),
         ])
+    entities.extend(
+        RoomVentilationHeatLossSensor(coordinator, metric)
+        for metric in RoomVentilationHeatLossSensor.METRICS
+    )
     if len(entry.options.get(CONF_PUMPS, [])) == 2:
         entities.append(PumpSynchronizationSensor(coordinator))
         entities.extend(
@@ -1847,6 +1855,43 @@ class WindowVentilationSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         return self.coordinator.data.get("window_ventilation", {}).get("rooms", {}).get(self.room_id, {})
+
+
+class RoomVentilationHeatLossSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
+    """Sensible ventilation heat-loss diagnostic for a room or the whole house."""
+
+    _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    METRICS = {
+        "background_w": ("Background Ventilation Heat Loss", "W", "mdi:air-filter", "background_sensible_heat_loss_w"),
+        "window_event_wh_24h": ("Window-event Ventilation Heat Loss", "Wh", "mdi:window-open-variant", "window_event_sensible_heat_loss_wh_24h"),
+        "total_wh_24h": ("Total Ventilation Heat Loss 24h", "Wh", "mdi:weather-windy", "total_ventilation_loss_wh_24h"),
+    }
+
+    def __init__(self, coordinator, metric: str, room_id: str | None = None, room_name: str | None = None) -> None:
+        super().__init__(coordinator)
+        self.room_id = room_id
+        self.metric = metric
+        name, unit, icon, _ = self.METRICS[metric]
+        self._attr_name = f"{room_name} {name}" if room_id else f"House {name}"
+        self._attr_native_unit_of_measurement = unit
+        self._attr_icon = icon
+        self._attr_unique_id = f"{DOMAIN}_{room_id or 'house'}_ventilation_heat_loss_{metric}"
+
+    @property
+    def native_value(self):
+        data = self.coordinator.data.get("ventilation_heat_loss", {})
+        if self.room_id:
+            data = (data.get("rooms") or {}).get(self.room_id, {})
+        return data.get(self.METRICS[self.metric][3])
+
+    @property
+    def extra_state_attributes(self):
+        data = self.coordinator.data.get("ventilation_heat_loss", {})
+        if self.room_id:
+            data = (data.get("rooms") or {}).get(self.room_id, {})
+        return data
 
 
 class HouseAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):

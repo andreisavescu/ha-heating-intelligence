@@ -140,6 +140,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self.ufh_flow_rates: dict[str, float] = {}
         self.ufh_circuit_state: dict[str, dict] = {}
         self._historical_validation_task = None
+        self._historical_validation_schedule_pending = False
         self._historical_validation_armed = False
         self._diagnostic_payload_cache = None
         self._last_diagnostic_payload_build_at = None
@@ -1163,7 +1164,15 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             self._historical_validation_task = None
 
     def _schedule_historical_validation(self, now) -> None:
-        """Start one background history pass when the cache is absent or stale."""
+        """Queue history scheduling onto Home Assistant's event-loop thread."""
+        if self._historical_validation_schedule_pending:
+            return
+        self._historical_validation_schedule_pending = True
+        self.hass.add_job(self._schedule_historical_validation_on_loop, now)
+
+    def _schedule_historical_validation_on_loop(self, now) -> None:
+        """Start one background history pass; this callback always runs on-loop."""
+        self._historical_validation_schedule_pending = False
         last_value = self._history.get("recorder_history_checked_at")
         last_check = dt_util.parse_datetime(last_value) if last_value else None
         cached = self._history.get("recorder_history_summary")

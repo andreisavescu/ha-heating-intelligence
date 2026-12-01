@@ -89,7 +89,6 @@ async def async_create_model_export(hass, coordinator) -> bytes:
     manifest = {
         "format": "heating_intelligence_model_export",
         "format_version": 1,
-        "integration_version": getattr(coordinator, "integration_version", None),
         "created_at": end.isoformat(),
         "history_start": start.isoformat(),
         "history_end": end.isoformat(),

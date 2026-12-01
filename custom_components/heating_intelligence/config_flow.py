@@ -139,15 +139,20 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                 while surface_id in ids:
                     surface_id = f"{base}_{suffix}"
                     suffix += 1
-            record = {"id": surface_id, "name": name, "room_id": user_input["room_id"],
-                      "boundary": user_input["boundary"],
-                      "allocation_scope": user_input.get("allocation_scope", "room"),
-                      "area_m2": float(user_input["area_m2"]),
-                      "u_value_w_m2k": float(user_input["u_value_w_m2k"]),
-                      "thermal_mass_material": user_input.get("thermal_mass_material", "not_configured"),
-                      "material_thickness_mm": float(user_input["material_thickness_mm"]) if user_input.get("material_thickness_mm") not in (None, "") else (240.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None),
-                      "material_density_kg_m3": float(user_input["material_density_kg_m3"]) if user_input.get("material_density_kg_m3") not in (None, "") else (740.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None),
-                      "material_specific_heat_j_kgk": float(user_input["material_specific_heat_j_kgk"]) if user_input.get("material_specific_heat_j_kgk") not in (None, "") else (840.0 if user_input.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)}
+            # Preserve any legacy material-prior keys when editing an existing
+            # surface, but configure construction layers only through the
+            # dedicated Envelope Layers flow. Geometry/U-value edits must not
+            # silently erase previously saved layer data.
+            record = {
+                **existing,
+                "id": surface_id,
+                "name": name,
+                "room_id": user_input["room_id"],
+                "boundary": user_input["boundary"],
+                "allocation_scope": user_input.get("allocation_scope", "room"),
+                "area_m2": float(user_input["area_m2"]),
+                "u_value_w_m2k": float(user_input["u_value_w_m2k"]),
+            }
             data = dict(self.config_entry.options)
             data["envelope_surfaces"] = [x for x in surfaces if x.get("id") != surface_id] + [record]
             return self.async_create_entry(title="", data=data)
@@ -166,10 +171,7 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             }),
             area_marker: area_selector,
             u_marker: u_selector,
-            vol.Optional("thermal_mass_material", default=existing.get("thermal_mass_material", "not_configured")): vol.In({"not_configured": "Not configured", "cemacon_evoceramic_24_lm": "Cemacon Evoceramic 24 LM", "custom": "Custom material"}),
-            vol.Optional("material_thickness_mm", default=existing.get("material_thickness_mm", 240.0 if existing.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)): selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=2000, step=1, unit_of_measurement="mm", mode=selector.NumberSelectorMode.BOX)),
-            vol.Optional("material_density_kg_m3", default=existing.get("material_density_kg_m3", 740.0 if existing.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)): selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=5000, step=1, unit_of_measurement="kg/m³", mode=selector.NumberSelectorMode.BOX)),
-            vol.Optional("material_specific_heat_j_kgk", default=existing.get("material_specific_heat_j_kgk", 840.0 if existing.get("thermal_mass_material") == "cemacon_evoceramic_24_lm" else None)): selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=5000, step=1, unit_of_measurement="J/kg·K", mode=selector.NumberSelectorMode.BOX)),
+            # Material properties are configured in the separate Envelope Layers flow.
         }
         return self.async_show_form(step_id="envelope_surface_details", data_schema=vol.Schema(fields))
 

@@ -65,6 +65,31 @@ async def async_setup_entry(hass, entry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
     registry = er.async_get(hass)
+    # Remove only obsolete diagnostic payload chunk entries from this config
+    # entry. Their platform entities were retired in v0.28.15; leaving them
+    # registered creates hundreds of permanently unavailable rows.
+    retired_payload_sources = (
+        "overview",
+        "physical_model_experiments",
+        "physical_model_experiments_diagnostics",
+        "stage3_thermal_capacity",
+        "stage5_ufh_slab_model",
+        "physical_model_experiments_multizone_part_2",
+        "physical_model_simulation_audit",
+        "stage6_gain_model",
+    )
+    retired_prefixes = tuple(
+        f"{DOMAIN}_{source}_payload_part_"
+        for source in retired_payload_sources
+    )
+    for entity in list(registry.entities.values()):
+        if (
+            entity.config_entry_id == entry.entry_id
+            and entity.platform == DOMAIN
+            and entity.unique_id.startswith(retired_prefixes)
+        ):
+            registry.async_remove(entity.entity_id)
+
     for room in entry.options.get("rooms", []):
         room_id = room.get("id")
         if not room_id:

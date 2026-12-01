@@ -78,8 +78,8 @@ async def async_create_model_export(hass, coordinator) -> bytes:
             None,
             True,
             False,
-            False,
-            False,
+            True,
+            True,
         )
         history = {
             entity_id: [_state_to_dict(state) for state in states]
@@ -107,6 +107,30 @@ async def async_create_model_export(hass, coordinator) -> bytes:
         "entry_id": entry.entry_id,
         "title": entry.title,
         "options": options,
+        "rooms_for_identification": [
+            {
+                **room,
+                "demand_entity": registry.async_get_entity_id(
+                    "binary_sensor", DOMAIN, f"{DOMAIN}_{room.get('id', 'unknown')}_heating_demand"
+                ) or room.get("demand_entity"),
+            }
+            for room in options.get(CONF_ROOMS, [])
+        ],
+        "channels": {
+            "outdoor_temperature": options.get("outdoor_temperature_entity"),
+            "solar_radiation": options.get("solar_radiation_entity"),
+            "attic_temperature": options.get("attic_temperature_entity"),
+            "ground_temperature": options.get("ground_temperature_entity"),
+            "attic_humidity": options.get("attic_humidity_entity"),
+            "outdoor_humidity": options.get("outdoor_humidity_entity"),
+            "gas_consumption": options.get("gas_consumption_entity"),
+            "water_supply_temperature": options.get("water_temperature_entity"),
+            "water_return_temperature": options.get("return_water_temperature_entity"),
+            "water_flow_rate": options.get("water_flow_rate_entity"),
+            "ac_power": options.get("ac_power_entity"),
+            "boiler_burner": options.get("boiler_burner_entity"),
+            "boiler_modulation": options.get("boiler_modulation_entity"),
+        },
     }
 
     buffer = io.BytesIO()

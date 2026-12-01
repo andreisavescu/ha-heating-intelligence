@@ -220,9 +220,13 @@ def _async_register_dashboard_websocket(hass, websocket_api) -> None:
             connection.send_error(msg["id"], "not_ready", "Heating Intelligence data is not ready")
             return
 
-        # The authenticated WebSocket response is on demand; this data is not
-        # written to entity state or Recorder. Return a detached top-level map.
-        connection.send_result(msg["id"], dict(coordinator.data))
+        # Reuse the exact overview-card contract, but deliver it on demand
+        # over the authenticated WebSocket rather than through Recorder entities.
+        from .sensor import _build_overview_attributes
+
+        snapshot = dict(coordinator.data)
+        snapshot.update(_build_overview_attributes(snapshot))
+        connection.send_result(msg["id"], snapshot)
 
     websocket_api.async_register_command(hass, websocket_get_dashboard_data)
     hass.data[f"_{DOMAIN}_dashboard_ws_registered"] = True

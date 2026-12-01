@@ -58,6 +58,7 @@ async def async_setup_entry(hass, entry) -> bool:
         hass.config_entries.async_update_entry(entry, options=migrated_options)
 
     _async_register_dashboard_websocket(hass, websocket_api)
+    _async_register_model_export_view(hass)
 
     coordinator = HeatingIntelligenceCoordinator(hass, entry)
     await coordinator.async_load_history()
@@ -256,3 +257,46 @@ def _async_register_dashboard_websocket(hass, websocket_api) -> None:
 
     websocket_api.async_register_command(hass, websocket_get_dashboard_data)
     hass.data[f"_{DOMAIN}_dashboard_ws_registered"] = True
+
+
+
+def _async_register_model_export_view(hass) -> None:
+    """Register an authenticated download endpoint for offline model exports."""
+    from aiohttp import web
+    from homeassistant.components.http import HomeAssistantView
+
+    from .const import DOMAIN
+
+    if hass.data.get(f"_{DOMAIN}_model_export_view_registered"):
+        return
+
+    class HeatingIntelligenceModelExportView(HomeAssistantView):
+        url = "/api/heating_intelligence/export/{entry_id}"
+        name = "api:heating_intelligence:model_export"
+        requires_auth = True
+
+        async def get(self, request, entry_id):
+            coordinator = hass.data.get(DOMAIN, {}).get(entry_id)
+            if coordinator is None:
+                return web.Response(status=404, text="Heating Intelligence entry not found")
+
+            try:
+                from .model_export import async_create_model_export
+
+                archive = await async_create_model_export(hass, coordinator)
+            except Exception:
+                _LOGGER.exception("Unable to create Heating Intelligence model export")
+                return web.Response(status=500, text="Unable to create model export; check the Home Assistant log")
+
+            filename = f"heating-intelligence-{entry_id}-model-export.zip"
+            return web.Response(
+                body=archive,
+                content_type="application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "Cache-Control": "no-store",
+                },
+            )
+
+    hass.http.register_view(HeatingIntelligenceModelExportView())
+    hass.data[f"_{DOMAIN}_model_export_view_registered"] = True

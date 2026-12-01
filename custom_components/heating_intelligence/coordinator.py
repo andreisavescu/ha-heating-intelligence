@@ -1155,7 +1155,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 self._get_envelope_inventory(),
             )
             current["thermal_model"] = thermal_model
-            await self._async_apply_physical_model_experiments(current, validation)
             self.async_set_updated_data(current)
             await self._async_update_learning_notification(current.get("learning_questions") or {})
             await self._store.async_save(self._history)

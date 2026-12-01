@@ -141,28 +141,6 @@ class HeatingIntelligenceCard extends HTMLElement {
     };
     return help[label] || "This value is calculated from the observations available to Heating Intelligence. It is descriptive and may be unavailable until sufficient valid history has been collected.";
   }
-  _demandHeatmap(rooms) {
-    const now=Date.now(), dayMs=86400000, start=now-7*dayMs;
-    const days=Array.from({length:7},(_,i)=>new Date(start+i*dayMs));
-    const cells=rooms.map(room=>{
-      const hours=Array(7).fill(0).map(()=>Array(24).fill(0));
-      for(const cycle of room.demand_history||[]){
-        const a=Date.parse(cycle.start),b=Date.parse(cycle.end);
-        if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a)continue;
-        const from=Math.max(a,start),to=Math.min(b,now);
-        for(let t=from;t<to;){
-          const d=new Date(t), day=Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(days[0].getFullYear(),days[0].getMonth(),days[0].getDate()))/dayMs);
-          const nextHour=new Date(d.getFullYear(),d.getMonth(),d.getDate(),d.getHours()+1).getTime();
-          const stop=Math.min(to,nextHour);
-          if(day>=0&&day<7)hours[day][d.getHours()]+=Math.max(0,stop-t)/60000;
-          t=stop;
-        }
-      }
-      const total=hours.flat().reduce((a,b)=>a+b,0);
-      return `<div class="heatmap-room"><strong>${this._esc(room.name)}</strong><div class="heatmap-grid">${hours.map((row,d)=>row.map((minutes,h)=>{const intensity=Math.min(1,minutes/60);return `<span class="heat-cell" style="--heat:${intensity.toFixed(2)}" title="${days[d].toLocaleDateString()} ${String(h).padStart(2,"0")}:00 · ${Math.round(minutes)} min"></span>`;}).join("")).join("")}</div><small>${this._duration(total*60)} demand</small></div>`;
-    }).join("");
-    return `<div class="heatmap-labels"><span>Day / hour</span><span>00 → 23</span></div>${cells||'<div class="chart-empty">No room history available.</div>'}`;
-  }
   _historyComparisons(history) {
     const rows=(history||[]).filter(d=>d.date&&d.date<new Date().toLocaleDateString("en-CA"));
     const sum=(items,key)=>items.reduce((n,d)=>n+(Number(d[key])||0),0);
@@ -447,21 +425,6 @@ class HeatingIntelligenceCard extends HTMLElement {
     return '<div class="chart-wrap"><div class="chart-heading"><strong>'+this._esc(title)+'</strong><span>kWh / day</span></div><svg viewBox="0 0 400 128" role="img" aria-label="'+this._esc(title)+'"><line x1="34" y1="20" x2="394" y2="20" class="chart-grid"/><line x1="34" y1="59" x2="394" y2="59" class="chart-grid"/><line x1="34" y1="98" x2="394" y2="98" class="chart-grid"/>'+bars+'</svg></div>';
   }
 
-  _demandTimeline(rooms, hours=24) {
-    const end=Date.now(), start=end-hours*3600000, width=720;
-    const rows=rooms.map(room=>{
-      const bars=(room.demand_history||[]).map(item=>{
-        const a=Date.parse(item.start), b=Date.parse(item.end);
-        if(!Number.isFinite(a)||!Number.isFinite(b)||b<=start||a>=end)return "";
-        const x=Math.max(0,(Math.max(a,start)-start)/(end-start)*width), right=Math.min(width,(Math.min(b,end)-start)/(end-start)*width);
-        const duration=this._duration((b-a)/1000);
-        return `<rect x="${x.toFixed(1)}" y="3" width="${Math.max(1,right-x).toFixed(1)}" height="20" rx="5" class="${item.active?"demand-active":"demand-complete"}"><title>${this._esc(new Date(a).toLocaleString())} – ${this._esc(new Date(b).toLocaleString())} · ${duration}</title></rect>`;
-      }).join("");
-      return `<div class="demand-row"><div class="demand-room"><strong>${this._esc(room.name)}</strong><span class="demand-status ${room.demand?"active":""}">${room.demand?"Requesting":"Idle"}</span></div><svg viewBox="0 0 ${width} 26" preserveAspectRatio="none" role="img" aria-label="Demand timeline for ${this._esc(room.name)}"><line x1="0" y1="13" x2="${width}" y2="13" class="demand-track"/>${bars}</svg></div>`;
-    }).join("");
-    const ticks=hours===2?["−2h","−1h 30m","−1h","−30m","Now"]:hours===4?["−4h","−3h","−2h","−1h","Now"]:hours===12?["−12h","−9h","−6h","−3h","Now"]:["−24h","−18h","−12h","−6h","Now"];
-    return `<div class="demand-axis">${ticks.map(t=>`<span>${t}</span>`).join("")}</div>${rows||'<div class="chart-empty">No rooms configured.</div>'}`;
-  }
   _energyChart(days, rangeHours=720) {
     const cutoff = new Date(Date.now() - rangeHours * 3600000).toLocaleDateString("en-CA");
     const rows = (days || []).filter(d => d.date >= cutoff && (Number.isFinite(Number(d.gas_kwh)) || Number.isFinite(Number(d.electricity_kwh))));
@@ -667,7 +630,7 @@ class HeatingIntelligenceCard extends HTMLElement {
         .hero h2{font-size:1.28rem;font-weight:750;letter-spacing:-.02em;margin:0 0 5px}
         .hero p{margin:0;color:var(--secondary-text-color);font-size:.82rem}
         .hero-line{display:flex;align-items:center;justify-content:space-between;gap:12px}
-        .live-pill{white-space:nowrap;border-radius:999px;padding:5px 10px;background:rgba(36,156,112,.15);color:var(--hi-green);font-size:.72rem;font-weight:700}
+        .live-pill{white-space:nowrap;border-radius:999px;padding:5px 10px;background:rgba(36,156,112,.15);color:var(--hi-green);font-size:.72rem;font-weight:700}.export-button{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;border:1px solid var(--primary-color);border-radius:8px;padding:6px 9px;background:var(--secondary-background-color);color:var(--primary-text-color);font:inherit;font-size:.72rem;font-weight:700;text-decoration:none}.export-button:hover{border-color:var(--primary-color);background:var(--secondary-background-color)}.hero-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
         .simple-home{display:grid;gap:10px;margin:8px 0 4px}
         .simple-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
         .simple-stat{padding:9px 10px;border:1px solid var(--divider-color);border-radius:10px;background:var(--secondary-background-color)}
@@ -756,12 +719,11 @@ class HeatingIntelligenceCard extends HTMLElement {
         @media(min-width:560px){.overview,.detail-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pumps{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
       <ha-card>
-        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><span class="live-pill">● LIVE MONITORING</span></div></div>
+        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><div class="hero-actions"><a class="export-button" href="/api/heating_intelligence/export/${encodeURIComponent(attrs.entry_id || "")}" download="heating-intelligence-model-export.zip" ${attrs.entry_id ? "" : "aria-disabled=\"true\""}>Export model data</a><span class="live-pill">● LIVE MONITORING</span></div></div></div>
         <nav class="tabs" role="tablist" aria-label="Heating Intelligence views">
           <button type="button" class="tab" role="tab" data-view="home" aria-selected="true">Home</button>
           <button type="button" class="tab" role="tab" data-view="overview" aria-selected="false">Analysis</button>
           <button type="button" class="tab" role="tab" data-view="system" aria-selected="false">System</button>
-          <button type="button" class="tab" role="tab" data-view="demand" aria-selected="false">Demand</button>
           <button type="button" class="tab" role="tab" data-view="predict" aria-selected="false">Predictions</button>
           <button type="button" class="tab" role="tab" data-view="learning" aria-selected="false"><span class="tab-label">Learning <span class="tab-badge" data-learning-badge ${pendingLearningCount ? "" : "hidden"}>${pendingLearningCount}</span></span></button>
         </nav>
@@ -1024,10 +986,9 @@ class HeatingIntelligenceCard extends HTMLElement {
             ${(attrs.efficiency?.weather_normalised?.recent_days || []).slice(-7).map((d) => '<div class="metric"><span>' + this._esc(d.date) + '</span><strong>Actual ' + this._fmt(d.actual_gas_kwh, "kWh", 1) + ' · normalised ' + this._fmt(d.weather_normalised_gas_kwh, "kWh", 1) + '</strong><div class="subtle">Weather model expected ' + this._fmt(d.weather_expected_gas_kwh, "kWh", 1) + ' · deviation ' + this._fmt(d.weather_effect_percent, "%", 1) + '</div></div>').join("") || '<p class="subtle">At least 21 complete days with gas, outdoor temperature, ΔT and solar data are required.</p>'}
           </div>
         </div>
-        <div class="section"><div class="section-title">Weekly room-demand heatmap ${this._info("Weekly room-demand heatmap","Each cell represents one hour of the day. Darker green means more minutes with a recorded heating-demand cycle during that hour. It uses stored demand-cycle start/end times; missing history is not interpreted as zero demand.")}</div><div class="section-content"><div class="subtle">Demand minutes by room, day and hour. Select a cell to inspect its time and duration.</div>${this._demandHeatmap(entries)}</div></div>
         <div class="section"><div class="section-title">Envelope heat-flow balance</div><div class="section-content">${this._houseBoundaryPanel(entries)}</div></div>
         <div class="section"><div class="section-title">UFH circuit flow</div><div class="subtle">Live circuit status and configured flow values, grouped by manifold.</div><div class="section-content">${this._ufhCircuitFlow(attrs.ufh_hydraulics)}</div></div>
-        <div class="section"><div class="section-title">Demand timeline</div><div class="subtle">Recent room demand cycles. Blue shows completed cycles; green shows an ongoing request.</div><div class="demand-controls"><button data-hours="2" aria-pressed="${(this._demandHours||4)===2}">2 hours</button><button data-hours="4" aria-pressed="${(this._demandHours||4)===4}">4 hours</button><button data-hours="12" aria-pressed="${(this._demandHours||4)===12}">12 hours</button></div><div class="demand-timeline">${this._demandTimeline(entries,this._demandHours||4)}</div><div class="subtle">Demand means the configured source is available, regardless of its on/off value. Select a cycle to inspect its timing and duration.</div></div><div class="section"><div class="section-title">Instant power - modulation</div><div class="section-content">${this._modulationHeatFlowSankey(attrs.boiler_energy_experiment,attrs.ufh_hydraulics,rooms)}</div></div>
+<div class="section"><div class="section-title">Instant power - modulation</div><div class="section-content">${this._modulationHeatFlowSankey(attrs.boiler_energy_experiment,attrs.ufh_hydraulics,rooms)}</div></div>
         <div class="section"><div class="section-title">Daily energy - modulation</div><div class="section-content">${this._modulationPeriodSankey(attrs.boiler_energy_experiment,rooms,"daily")}</div></div>
         <div class="section"><div class="section-title">Daily energy - gas reconciled</div><div class="section-content">${this._gasReconciledPeriodSankey(attrs.boiler_energy_experiment,rooms,"daily")}</div></div>
         <div class="section"><div class="section-title">Weekly energy - modulation</div><div class="section-content">${this._modulationPeriodSankey(attrs.boiler_energy_experiment,rooms,"weekly")}</div></div>
@@ -1139,9 +1100,8 @@ class HeatingIntelligenceCard extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll(".info-button").forEach(button=>button.addEventListener("click",()=>{const existing=button.nextElementSibling;if(existing?.classList.contains("info-popover")){existing.remove();button.setAttribute("aria-expanded","false");this._openInfoKey=null;return;}this.shadowRoot.querySelectorAll(".info-popover").forEach(p=>p.remove());this.shadowRoot.querySelectorAll(".info-button").forEach(b=>b.setAttribute("aria-expanded","false"));const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");this._openInfoKey=button.dataset.infoKey;}));
     if(this._openInfoKey){const button=[...this.shadowRoot.querySelectorAll(".info-button")].find(b=>b.dataset.infoKey===this._openInfoKey);if(button){const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");}}
-    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="Learning questions"?"learning":["Demand timeline","UFH circuit flow"].includes(h)?"demand":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
+    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="Learning questions"?"learning":h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
     this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>applyView(b.dataset.view)));applyView(this._activeView||"home");
-    this.shadowRoot.querySelectorAll("[data-hours]").forEach(b=>b.addEventListener("click",()=>{this._demandHours=Number(b.dataset.hours);this._render();}));
     this.shadowRoot.querySelectorAll("[data-learning-event]").forEach(button=>button.addEventListener("click",async()=>{
       const entryId=attrs.entry_id;
       if(!entryId||!button.dataset.learningEvent||!button.dataset.learningAnswer)return;

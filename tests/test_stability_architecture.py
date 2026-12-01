@@ -79,7 +79,7 @@ def test_physical_model_pipeline_is_offloaded_and_serialized():
 
     for method_name in ("_async_update_data", "_async_refresh_historical_validation"):
         method = _class_method(tree, "HeatingIntelligenceCoordinator", method_name)
-        assert _calls(method, "_async_apply_physical_model_experiments")
+        assert not _calls(method, "_async_apply_physical_model_experiments")
 
     worker = _class_method(
         tree, "HeatingIntelligenceCoordinator", "_apply_physical_model_experiments"
@@ -103,11 +103,7 @@ def test_physical_model_pipeline_is_offloaded_and_serialized():
     live_update = _class_method(
         tree, "HeatingIntelligenceCoordinator", "_async_update_data"
     )
-    assert any(
-        call.args and isinstance(call.args[0], ast.Name)
-        and call.args[0].id == "build_multizone_observation_model"
-        for call in _calls(live_update, "async_add_executor_job")
-    )
+    assert not _calls(live_update, "build_multizone_observation_model")
 
 
 def test_coupled_validation_is_cached_until_its_inputs_change():
@@ -182,34 +178,19 @@ def test_unload_and_failed_platform_setup_cancel_historical_task():
 
 
 
-def test_recorder_validation_is_armed_only_after_homeassistant_started():
+def test_recorder_identification_is_not_scheduled_in_home_assistant():
     coordinator = _tree(COORDINATOR)
-    schedule = _class_method(
-        coordinator, "HeatingIntelligenceCoordinator", "_schedule_historical_validation"
+    live_update = _class_method(
+        coordinator, "HeatingIntelligenceCoordinator", "_async_update_data"
     )
-    assert _calls(schedule, "add_job")
-    on_loop = _class_method(
-        coordinator, "HeatingIntelligenceCoordinator",
-        "_schedule_historical_validation_on_loop"
-    )
-    assert any(
-        isinstance(node, ast.If)
-        and "_historical_validation_armed" in ast.unparse(node.test)
-        for node in ast.walk(on_loop)
-    )
-    assert _calls(on_loop, "async_create_task")
-    assert not _calls(schedule, "async_create_task")
-    starter = _class_method(
-        coordinator, "HeatingIntelligenceCoordinator", "async_start_historical_validation"
-    )
-    assert _calls(starter, "_schedule_historical_validation")
+    assert not _calls(live_update, "_schedule_historical_validation")
+    assert not _calls(live_update, "_async_refresh_historical_validation")
 
     integration = _tree(INTEGRATION)
     setup = _module_function(integration, "async_setup_entry")
     setup_source = ast.unparse(setup)
-    assert "EVENT_HOMEASSISTANT_STARTED" in setup_source
-    assert "async_listen_once" in setup_source
-    assert "hass.is_running" in setup_source
+    assert "async_start_historical_validation" not in setup_source
+    assert "async_listen_once" not in setup_source
 
 
 def test_large_diagnostic_payload_generation_and_entities_are_disabled():
@@ -259,36 +240,14 @@ def test_diagnostic_payload_entities_write_only_when_precomputed_cache_changes()
     assert "super()._handle_coordinator_update()" in ast.unparse(method)
 
 
-def test_live_multizone_model_is_built_once_after_stage5_in_executor():
+def test_live_multizone_identification_is_offloaded_from_home_assistant():
     tree = _tree(COORDINATOR)
     live_update = _class_method(
         tree, "HeatingIntelligenceCoordinator", "_async_update_data"
     )
-    direct_calls = [
-        call for call in _calls(live_update, "build_multizone_observation_model")
-        if not (
-            isinstance(call.func, ast.Attribute)
-            and call.func.attr == "async_add_executor_job"
-        )
-    ]
-    assert not direct_calls, (
-        "The live multi-zone builder must not be called synchronously"
-    )
-    dispatches = [
-        call for call in _calls(live_update, "async_add_executor_job")
-        if call.args and isinstance(call.args[0], ast.Name)
-        and call.args[0].id == "build_multizone_observation_model"
-    ]
-    assert len(dispatches) == 1, (
-        "The live multi-zone model must run in the executor, not on HA's event loop"
-    )
+    assert not _calls(live_update, "build_multizone_observation_model")
     source = ast.unparse(live_update)
-    assert source.index("build_stage5_ufh_slab_model") < source.index(
-        "build_multizone_observation_model"
-    ), "The live network must receive the completed Stage 5 slab model"
-    assert "time.perf_counter" in source
-    assert "Live multi-zone model build took" in source
-
+    assert "offline_identification_required" in source
 
 
 def test_dashboard_uses_on_demand_websocket_instead_of_recorder_payload_entities():

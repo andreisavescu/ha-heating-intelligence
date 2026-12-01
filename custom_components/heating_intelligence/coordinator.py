@@ -1155,7 +1155,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 self._get_envelope_inventory(),
             )
             current["thermal_model"] = thermal_model
-            await self._async_apply_physical_model_experiments(current, validation)
             self.async_set_updated_data(current)
             await self._async_update_learning_notification(current.get("learning_questions") or {})
             await self._store.async_save(self._history)
@@ -1887,30 +1886,12 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         live_heat_loss_u = _as_float(result["efficiency"].get("heat_loss_u_value_7d"))
         live_envelope_area = _as_float(result["efficiency"].get("thermal_model_envelope_area_m2"))
         multizone_started = time.perf_counter()
-        result["thermal_model"]["multi_zone"] = await self.hass.async_add_executor_job(
-            build_multizone_observation_model,
-            result["rooms"],
-            result["weather"],
-            result["attic_thermal"],
-            live_house_profile,
-            {
-                "water_temperature": result.get("water_temperature"),
-                "water_return_temperature": result.get("water_return_temperature"),
-                "boiler_context": result.get("boiler_context", {}),
-                "pumps": result.get("pumps", {}),
-                "ufh_slab_observability": (
-                    result["thermal_model"]["historical_validation"].get("ufh_slab_observability", {})
-                ),
-                "stage5_ufh_slab_model": result["stage5_ufh_slab_model"],
-                "house_heat_loss_coefficient_w_k": (
-                    live_heat_loss_u * live_envelope_area
-                    if live_heat_loss_u is not None and live_envelope_area is not None
-                    else None
-                ),
-            },
-            self.entry.options.get("ufh_circuits", []),
-            self._get_envelope_inventory(),
-        )
+        result["thermal_model"]["multi_zone"] = {
+            "status": "offline_identification_required",
+            "nodes": {},
+            "configured_connections": [],
+            "note": "Historical multi-zone identification and response modelling are performed by the offline Model Builder, not on the 10-second Home Assistant update loop.",
+        }
         multizone_duration = time.perf_counter() - multizone_started
         if multizone_duration >= 1.0:
             _LOGGER.warning(
@@ -2012,9 +1993,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         })
         result["system_history"] = self._history.get("system_samples", [])
         finish_stage("audits_and_energy_allocation")
-        cached_validation = self._history.get("recorder_history_summary") or {}
-        await self._async_apply_physical_model_experiments(result, cached_validation)
-        finish_stage("physical_model_experiments")
+        finish_stage("physical_model_experiments_offloaded")
         save_due = (
             self._last_history_save_at is None
             or (now - self._last_history_save_at).total_seconds()
@@ -2059,7 +2038,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             )
         else:
             _LOGGER.debug("Heating Intelligence coordinator update took %.3f s", update_duration)
-        self._schedule_historical_validation(now)
         return result
 
 

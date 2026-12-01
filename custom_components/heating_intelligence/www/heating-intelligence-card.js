@@ -141,28 +141,6 @@ class HeatingIntelligenceCard extends HTMLElement {
     };
     return help[label] || "This value is calculated from the observations available to Heating Intelligence. It is descriptive and may be unavailable until sufficient valid history has been collected.";
   }
-  _demandHeatmap(rooms) {
-    const now=Date.now(), dayMs=86400000, start=now-7*dayMs;
-    const days=Array.from({length:7},(_,i)=>new Date(start+i*dayMs));
-    const cells=rooms.map(room=>{
-      const hours=Array(7).fill(0).map(()=>Array(24).fill(0));
-      for(const cycle of room.demand_history||[]){
-        const a=Date.parse(cycle.start),b=Date.parse(cycle.end);
-        if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a)continue;
-        const from=Math.max(a,start),to=Math.min(b,now);
-        for(let t=from;t<to;){
-          const d=new Date(t), day=Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(days[0].getFullYear(),days[0].getMonth(),days[0].getDate()))/dayMs);
-          const nextHour=new Date(d.getFullYear(),d.getMonth(),d.getDate(),d.getHours()+1).getTime();
-          const stop=Math.min(to,nextHour);
-          if(day>=0&&day<7)hours[day][d.getHours()]+=Math.max(0,stop-t)/60000;
-          t=stop;
-        }
-      }
-      const total=hours.flat().reduce((a,b)=>a+b,0);
-      return `<div class="heatmap-room"><strong>${this._esc(room.name)}</strong><div class="heatmap-grid">${hours.map((row,d)=>row.map((minutes,h)=>{const intensity=Math.min(1,minutes/60);return `<span class="heat-cell" style="--heat:${intensity.toFixed(2)}" title="${days[d].toLocaleDateString()} ${String(h).padStart(2,"0")}:00 · ${Math.round(minutes)} min"></span>`;}).join("")).join("")}</div><small>${this._duration(total*60)} demand</small></div>`;
-    }).join("");
-    return `<div class="heatmap-labels"><span>Day / hour</span><span>00 → 23</span></div>${cells||'<div class="chart-empty">No room history available.</div>'}`;
-  }
   _historyComparisons(history) {
     const rows=(history||[]).filter(d=>d.date&&d.date<new Date().toLocaleDateString("en-CA"));
     const sum=(items,key)=>items.reduce((n,d)=>n+(Number(d[key])||0),0);
@@ -447,21 +425,6 @@ class HeatingIntelligenceCard extends HTMLElement {
     return '<div class="chart-wrap"><div class="chart-heading"><strong>'+this._esc(title)+'</strong><span>kWh / day</span></div><svg viewBox="0 0 400 128" role="img" aria-label="'+this._esc(title)+'"><line x1="34" y1="20" x2="394" y2="20" class="chart-grid"/><line x1="34" y1="59" x2="394" y2="59" class="chart-grid"/><line x1="34" y1="98" x2="394" y2="98" class="chart-grid"/>'+bars+'</svg></div>';
   }
 
-  _demandTimeline(rooms, hours=24) {
-    const end=Date.now(), start=end-hours*3600000, width=720;
-    const rows=rooms.map(room=>{
-      const bars=(room.demand_history||[]).map(item=>{
-        const a=Date.parse(item.start), b=Date.parse(item.end);
-        if(!Number.isFinite(a)||!Number.isFinite(b)||b<=start||a>=end)return "";
-        const x=Math.max(0,(Math.max(a,start)-start)/(end-start)*width), right=Math.min(width,(Math.min(b,end)-start)/(end-start)*width);
-        const duration=this._duration((b-a)/1000);
-        return `<rect x="${x.toFixed(1)}" y="3" width="${Math.max(1,right-x).toFixed(1)}" height="20" rx="5" class="${item.active?"demand-active":"demand-complete"}"><title>${this._esc(new Date(a).toLocaleString())} – ${this._esc(new Date(b).toLocaleString())} · ${duration}</title></rect>`;
-      }).join("");
-      return `<div class="demand-row"><div class="demand-room"><strong>${this._esc(room.name)}</strong><span class="demand-status ${room.demand?"active":""}">${room.demand?"Requesting":"Idle"}</span></div><svg viewBox="0 0 ${width} 26" preserveAspectRatio="none" role="img" aria-label="Demand timeline for ${this._esc(room.name)}"><line x1="0" y1="13" x2="${width}" y2="13" class="demand-track"/>${bars}</svg></div>`;
-    }).join("");
-    const ticks=hours===2?["−2h","−1h 30m","−1h","−30m","Now"]:hours===4?["−4h","−3h","−2h","−1h","Now"]:hours===12?["−12h","−9h","−6h","−3h","Now"]:["−24h","−18h","−12h","−6h","Now"];
-    return `<div class="demand-axis">${ticks.map(t=>`<span>${t}</span>`).join("")}</div>${rows||'<div class="chart-empty">No rooms configured.</div>'}`;
-  }
   _energyChart(days, rangeHours=720) {
     const cutoff = new Date(Date.now() - rangeHours * 3600000).toLocaleDateString("en-CA");
     const rows = (days || []).filter(d => d.date >= cutoff && (Number.isFinite(Number(d.gas_kwh)) || Number.isFinite(Number(d.electricity_kwh))));
@@ -1139,7 +1102,6 @@ class HeatingIntelligenceCard extends HTMLElement {
     if(this._openInfoKey){const button=[...this.shadowRoot.querySelectorAll(".info-button")].find(b=>b.dataset.infoKey===this._openInfoKey);if(button){const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");}}
     const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="Learning questions"?"learning":h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
     this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>applyView(b.dataset.view)));applyView(this._activeView||"home");
-    this.shadowRoot.querySelectorAll("[data-hours]").forEach(b=>b.addEventListener("click",()=>{this._demandHours=Number(b.dataset.hours);this._render();}));
     this.shadowRoot.querySelectorAll("[data-learning-event]").forEach(button=>button.addEventListener("click",async()=>{
       const entryId=attrs.entry_id;
       if(!entryId||!button.dataset.learningEvent||!button.dataset.learningAnswer)return;

@@ -28,3 +28,46 @@ def test_overview_payload_sensor_capacity_covers_large_room_history_payload():
     assert required_chunks == 107
     assert MODULE.OVERVIEW_PAYLOAD_PARTS >= required_chunks
     assert MODULE.OVERVIEW_PAYLOAD_PARTS * 9000 >= 959110
+
+
+
+def test_overview_attributes_are_capped_below_recorder_limit():
+    attributes = {
+        "overview_payload_format": "json_chunks",
+        "overview_payload_part_count": 107,
+        "overview_payload_characters": 959558,
+        "room_count": 9,
+        "heating_rooms": 3,
+        "average_room_temperature": 21.4,
+        "water_temperature": 35.0,
+        "water_return_temperature": 29.0,
+        "running_pumps": 2,
+        "total_pump_power": 42.0,
+        "total_pump_energy": 12.3,
+        "rooms": {"room": {"history": "x" * 20000}},
+        "pumps": {"pump": {"details": "x" * 20000}},
+        "pwm_timers": {"timer": "x" * 20000},
+        "pump_synchronization": {"diagnostics": "x" * 20000},
+    }
+    result = MODULE.limit_recorder_attributes(attributes)
+    import json
+    assert len(json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode("utf-8")) <= 16000
+    assert result["overview_payload_format"] == "json_chunks"
+    assert result["room_count"] == 9
+    assert "rooms" not in result
+
+
+def test_overview_limit_preserves_compact_fields_when_optional_fields_are_removed():
+    attributes = {
+        "overview_payload_format": "json_chunks",
+        "overview_payload_part_count": 1,
+        "overview_payload_characters": 10,
+        "room_count": 9,
+        "heating_rooms": 2,
+        "average_room_temperature": 20.5,
+        "rooms": {"room": {"history": "x" * 20000}},
+    }
+    result = MODULE.limit_recorder_attributes(attributes)
+    assert result["room_count"] == 9
+    assert result["heating_rooms"] == 2
+    assert "rooms" not in result

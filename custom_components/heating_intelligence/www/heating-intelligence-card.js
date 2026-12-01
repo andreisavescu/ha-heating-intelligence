@@ -171,12 +171,12 @@ class HeatingIntelligenceCard extends HTMLElement {
     const actualLine = line(actual);
 
     return `<div class="chart-wrap"><div class="chart-heading"><strong>Room temperature · 24h history</strong><span>°C</span></div>
-      <svg viewBox="0 0 400 146" role="img" aria-label="Room temperature history and forecast">
+      <svg viewBox="0 0 400 146" role="img" aria-label="Room temperature history">
         <line x1="36" y1="22" x2="380" y2="22" class="chart-grid"/><line x1="36" y1="69" x2="380" y2="69" class="chart-grid"/><line x1="36" y1="116" x2="380" y2="116" class="chart-grid"/>
         ${demandBands}<line x1="36" y1="${targetY.toFixed(1)}" x2="380" y2="${targetY.toFixed(1)}" class="chart-target"/>
         <polyline points="${actualLine}" class="chart-actual"/>
         <text x="3" y="25" class="chart-label">${maxY.toFixed(1)}</text><text x="3" y="72" class="chart-label">${((maxY+minY)/2).toFixed(1)}</text><text x="3" y="119" class="chart-label">${minY.toFixed(1)}</text>
-        <text x="36" y="138" class="chart-label">−24h</text><text x="208" y="138" text-anchor="middle" class="chart-label">Now</text><text x="380" y="138" text-anchor="end" class="chart-label">Now</text>
+        <text x="36" y="138" class="chart-label">−24h</text><text x="380" y="138" text-anchor="end" class="chart-label">Now</text>
       </svg><div class="chart-legend"><span><i class="legend-actual"></i>Measured</span><span><i class="legend-target"></i>Target ${Number(comfortTarget).toFixed(1)}°C</span><span><i class="legend-demand"></i>Heat demand</span></div></div>`;
   }
   _ufhCircuitFlow(hydraulics) {

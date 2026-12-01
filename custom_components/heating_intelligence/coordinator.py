@@ -129,6 +129,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._retrospective_ventilation_cache = None
         self._recorder_learning_cache_key = None
         self._recorder_learning_cache = {}
+        self._stage6_gain_cache_key = None
+        self._stage6_gain_cache = None
         self._learning_answers_revision = 0
         super().__init__(
             hass,
@@ -673,16 +675,45 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # result with an empty recomputation that looks like zero eligible and
         # zero rejected intervals.
         if self._identification_dataset_samples:
-            snapshot["stage6_gain_model"] = build_stage6_gain_model(
-                self._identification_dataset_samples,
-                absolute_anchor_rooms,
-                absolute_parameters,
-                require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
-                stage5_model=snapshot["stage5_ufh_slab_model"],
-                require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
-                require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
-                require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
+            stage6_samples = self._identification_dataset_samples
+            stage5_transfer_status = (
+                snapshot.get("stage5_ufh_slab_model") or {}
+            ).get("transfer_identification_status")
+            stage6_cache_key = (
+                id(stage6_samples),
+                len(stage6_samples),
+                stage6_samples[0].get("timestamp") if stage6_samples else None,
+                stage6_samples[-1].get("timestamp") if stage6_samples else None,
+                id(absolute_parameters),
+                tuple(
+                    (
+                        str(room.get("id", "unknown")),
+                        _as_float(room.get("envelope_conductance_w_per_k")),
+                        bool(room.get("window_entity")),
+                    )
+                    for room in absolute_anchor_rooms
+                ),
+                stage5_transfer_status,
+                bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
+                bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
+                bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
+                bool(self.entry.options.get(CONF_PUMPS)),
             )
+            if stage6_cache_key != self._stage6_gain_cache_key:
+                self._stage6_gain_cache = build_stage6_gain_model(
+                    stage6_samples,
+                    absolute_anchor_rooms,
+                    absolute_parameters,
+                    require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
+                    stage5_model={
+                        "transfer_identification_status": stage5_transfer_status,
+                    },
+                    require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
+                    require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
+                    require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
+                )
+                self._stage6_gain_cache_key = stage6_cache_key
+            snapshot["stage6_gain_model"] = self._stage6_gain_cache
         elif isinstance(validation.get("stage6_gain_model"), dict) and validation.get("stage6_gain_model"):
             snapshot["stage6_gain_model"] = validation["stage6_gain_model"]
         else:

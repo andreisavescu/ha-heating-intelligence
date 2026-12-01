@@ -281,3 +281,18 @@ def test_live_multizone_model_is_built_once_after_stage5_in_executor():
     ), "The live network must receive the completed Stage 5 slab model"
     assert "time.perf_counter" in source
     assert "Live multi-zone model build took" in source
+
+
+
+def test_dashboard_uses_on_demand_websocket_instead_of_recorder_payload_entities():
+    integration = _tree(INTEGRATION)
+    register = _module_function(integration, "_async_register_dashboard_websocket")
+    source = ast.unparse(register)
+    assert "websocket_api.async_register_command" in source
+    assert "_build_overview_attributes" in source
+    assert "connection.send_result" in source
+
+    card = (ROOT / "custom_components" / "heating_intelligence" / "www" / "heating-intelligence-card.js").read_text(encoding="utf-8")
+    assert 'type: "heating_intelligence/get_dashboard_data"' in card
+    assert "this._dashboardData = data" in card
+    assert "if (this._dashboardData && typeof this._dashboardData === \"object\") return this._dashboardData" in card

@@ -168,6 +168,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             and (entry.options.get(CONF_OUTDOOR_TEMPERATURE_ENTITY) or entry.options.get(CONF_WEATHER_ENTITY))
         ):
             entities.append(HumidityAchSensor(coordinator, room["id"], room["name"]))
+        if (
+            room.get("window_entity")
+            and room.get("humidity_entity")
+            and room.get("temperature_entity")
+            and (entry.options.get(CONF_OUTDOOR_HUMIDITY_ENTITY) or entry.options.get(CONF_WEATHER_ENTITY))
+            and (entry.options.get(CONF_OUTDOOR_TEMPERATURE_ENTITY) or entry.options.get(CONF_WEATHER_ENTITY))
+        ):
+            entities.append(WindowVentilationSensor(coordinator, room["id"], room["name"]))
         if room.get("co2_entity"):
             entities.append(RoomAirQualitySensor(coordinator, room["id"], room["name"], "co2_ppm"))
         if room.get("demand_entity"):
@@ -1812,6 +1820,33 @@ class HumidityAchSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
             self.coordinator.data.get("humidity_ach", {}).get("rooms", {}).get(self.room_id, {})
         )
         return estimate
+
+
+class WindowVentilationSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
+    """Latest humidity-derived equivalent ACH for a confirmed window event."""
+
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = "1/h"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:window-open-variant"
+
+    def __init__(self, coordinator, room_id: str, room_name: str) -> None:
+        super().__init__(coordinator)
+        self.room_id = room_id
+        self._attr_name = f"{room_name} Window-event ACH"
+        self._attr_unique_id = f"{DOMAIN}_{room_id}_window_event_ach"
+
+    @property
+    def native_value(self):
+        events = self.coordinator.data.get("window_ventilation", {}).get("rooms", {}).get(self.room_id, {}).get("events", [])
+        for event in reversed(events):
+            if event.get("status") == "humidity_exchange_candidate":
+                return event.get("equivalent_open_window_ach")
+        return None
+
+    @property
+    def extra_state_attributes(self):
+        return self.coordinator.data.get("window_ventilation", {}).get("rooms", {}).get(self.room_id, {})
 
 
 class HouseAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):

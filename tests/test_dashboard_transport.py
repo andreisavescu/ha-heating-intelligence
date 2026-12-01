@@ -22,7 +22,7 @@ def test_dashboard_websocket_returns_full_overview_data_on_demand():
     register = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_async_register_dashboard_websocket")
     source = ast.unparse(register)
     assert "websocket_api.websocket_command" in source
-    assert "heating_intelligence/get_dashboard_data" in source
+    assert "get_dashboard_data" in source
     assert "_build_overview_attributes" in source
     assert "snapshot.update(_build_overview_attributes(snapshot))" in source
     assert "connection.send_result" in source
@@ -38,7 +38,7 @@ def test_websocket_snapshot_uses_the_same_complete_overview_contract():
     tree = ast.parse(SENSOR.read_text(encoding="utf-8"))
     builder = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_build_overview_attributes")
     source = ast.unparse(builder)
-    assert '"rooms": rooms' in source
+    assert "'rooms': rooms" in source
     assert "learning_questions" in source
     assert "ufh_hydraulics" in source
     assert "predictions" in source

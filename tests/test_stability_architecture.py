@@ -178,3 +178,80 @@ def test_unload_and_failed_platform_setup_cancel_historical_task():
     unload = _module_function(tree, "async_unload_entry")
     assert _calls(setup, "async_shutdown")
     assert _calls(unload, "async_shutdown")
+
+
+
+def test_recorder_validation_is_armed_only_after_homeassistant_started():
+    coordinator = _tree(COORDINATOR)
+    schedule = _class_method(
+        coordinator, "HeatingIntelligenceCoordinator", "_schedule_historical_validation"
+    )
+    assert any(
+        isinstance(node, ast.If)
+        and "_historical_validation_armed" in ast.unparse(node.test)
+        for node in ast.walk(schedule)
+    )
+    starter = _class_method(
+        coordinator, "HeatingIntelligenceCoordinator", "async_start_historical_validation"
+    )
+    assert _calls(starter, "_schedule_historical_validation")
+
+    integration = _tree(INTEGRATION)
+    setup = _module_function(integration, "async_setup_entry")
+    setup_source = ast.unparse(setup)
+    assert "EVENT_HOMEASSISTANT_STARTED" in setup_source
+    assert "async_listen_once" in setup_source
+    assert "hass.is_running" in setup_source
+
+
+def test_large_diagnostic_payloads_are_prebuilt_in_executor_and_refreshed_slowly():
+    coordinator = _tree(COORDINATOR)
+    prepare = _class_method(
+        coordinator, "HeatingIntelligenceCoordinator", "_async_prepare_diagnostic_payloads"
+    )
+    assert any(
+        call.args and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "build_diagnostic_payload_cache"
+        for call in _calls(prepare, "async_add_executor_job")
+    )
+    assert "DIAGNOSTIC_PAYLOAD_REFRESH_SECONDS" in ast.unparse(prepare)
+
+    live = _class_method(coordinator, "HeatingIntelligenceCoordinator", "_async_update_data")
+    historical = _class_method(
+        coordinator, "HeatingIntelligenceCoordinator", "_async_refresh_historical_validation"
+    )
+    assert _calls(live, "_async_prepare_diagnostic_payloads")
+    assert _calls(historical, "_async_prepare_diagnostic_payloads")
+
+    sensors = _tree(SENSOR)
+    builder = _module_function(sensors, "build_diagnostic_payload_cache")
+    assert _calls(builder, "serialize_payload_chunks")
+    source_list = ast.unparse(_module_function(sensors, "build_diagnostic_payload_cache"))
+    for source in (
+        "physical_model_experiments_multizone_part_2",
+        "physical_model_simulation_audit",
+        "stage6_gain_model",
+    ):
+        assert source in source_list
+
+
+def test_oversized_audit_sensors_publish_chunk_references_not_full_attributes():
+    tree = _tree(SENSOR)
+    for class_name in (
+        "PhysicalModelExperimentsMultizonePart2Sensor",
+        "PhysicalModelSimulationAuditSensor",
+        "Stage6GainModelSensor",
+    ):
+        method = _class_method(tree, class_name, "extra_state_attributes")
+        assert _calls(method, "_diagnostic_payload_chunk")
+        source = ast.unparse(method)
+        assert "payload_parts_entity_prefix" in source
+        assert '"rooms":' not in source
+        assert "return audit" not in source
+
+
+def test_diagnostic_payload_entities_write_only_when_precomputed_cache_changes():
+    tree = _tree(SENSOR)
+    method = _class_method(tree, "DiagnosticPayloadPartSensor", "_handle_coordinator_update")
+    assert "_last_payload_cache" in ast.unparse(method)
+    assert "super()._handle_coordinator_update()" in ast.unparse(method)

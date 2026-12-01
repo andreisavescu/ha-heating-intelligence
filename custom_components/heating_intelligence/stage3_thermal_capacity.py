@@ -279,12 +279,14 @@ def build_stage3_thermal_capacity(
         # Keep the physical inventories visible as separate thermal stores.
         # This is an accounting budget, not an assertion that all materials
         # are instantaneously coupled to room air.
+        furniture_capacity = _positive(room.get("furniture_thermal_capacity_wh_per_k"))
         capacity_components = {
             "room_air_wh_per_k": air_capacity,
             "ufh_screed_wh_per_k": slab_capacity,
             "floor_finish_wh_per_k": finish_total_capacity if finish_zones else None,
             "opaque_envelope_layers_wh_per_k": opaque_capacity if opaque_capacity > 0 else None,
             "allocated_internal_walls_wh_per_k": internal_wall_capacity if internal_wall_capacity > 0 else None,
+            "furniture_wh_per_k": furniture_capacity,
         }
         known_capacity = sum(value for value in capacity_components.values() if value is not None)
         known_capacity_components = sum(value is not None for value in capacity_components.values())
@@ -302,7 +304,8 @@ def build_stage3_thermal_capacity(
             "interpretation": (
                 "Sum of known room-air and configured material heat capacities. Components remain separate "
                 "thermal stores; this total is an inventory budget, not an identified effective room capacity. "
-                "It excludes furniture unless explicitly modelled, and does not imply instantaneous coupling."
+                "Furniture is included only when an explicit effective Wh/K estimate is configured; "
+                "none is inferred from room area. Components do not imply instantaneous coupling."
             ),
         }
         combined_material_capacity = (

@@ -415,3 +415,30 @@ def test_stage3_ignores_malformed_persisted_envelope_layer_records():
     assert mass["total_mass_kg"] == 1776.0
     assert mass["total_capacity_wh_per_k"] == 414.4
     assert len(mass["layers"]) == 1
+
+
+
+def test_room_capacity_budget_keeps_air_floor_walls_and_furniture_separate():
+    result = MODULE.build_stage3_thermal_capacity(
+        {},
+        [{
+            "id": "living",
+            "area_m2": 20.0,
+            "volume_m3": 50.0,
+            "ufh_screed_thickness_cm": 5.0,
+            "furniture_thermal_capacity_wh_per_k": 125.0,
+            "floor_finish_zones": [{
+                "id": "tile", "area_m2": 20.0, "thickness_mm": 10.0,
+                "conductivity_w_mk": 1.3, "density_kg_m3": 2300.0,
+                "specific_heat_j_kgk": 840.0,
+            }],
+        }],
+    )
+    budget = result["rooms"]["living"]["thermal_capacity_budget"]
+    components = budget["components_wh_per_k"]
+    assert components["room_air_wh_per_k"] == 16.75
+    assert components["ufh_screed_wh_per_k"] == 550.0
+    assert components["furniture_wh_per_k"] == 125.0
+    assert components["floor_finish_wh_per_k"] > 0
+    assert budget["known_component_count"] == 4
+    assert budget["status"] == "partial_static_inventory"

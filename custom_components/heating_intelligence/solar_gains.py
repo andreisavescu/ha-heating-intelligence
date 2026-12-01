@@ -53,10 +53,10 @@ def _irradiance_w_m2(value: Any, unit: Any) -> float | None:
     }
     if normalized in scales:
         return number * scales[normalized]
-    # Do not suppress a useful estimate solely because a sensor omits its unit.
-    # Treat unknown numeric units as W/m² rather than withholding the estimate.
-    # The returned metadata makes this fallback visible to the user.
-    return number
+    # Irradiance without a recognized unit is ambiguous (lux, W/m² and
+    # kW/m² differ by orders of magnitude). Withhold rather than silently
+    # interpreting an unknown sensor as W/m².
+    return None
 
 
 def estimate_solar_gains(
@@ -80,7 +80,7 @@ def estimate_solar_gains(
     elif normalized_unit in {"lux", "klux"}:
         unit_assumption = "approximate_lux_to_w_m2_conversion_120_lux_per_w_m2"
     else:
-        unit_assumption = "unknown_or_missing_unit_assumed_w_m2"
+        unit_assumption = "unknown_or_missing_unit_withheld"
     rooms: dict[str, dict[str, Any]] = {}
     if ghi is None:
         return {"status": "missing_or_unsupported_irradiance", "solar_gain_w": None,

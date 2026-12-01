@@ -69,6 +69,7 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
     assert "slow_stages[:5]" in source
     assert "stages=%s" in source
 
+
 def test_room_analytics_and_dashboard_materialization_run_in_executor():
     tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
     live_update = _method(tree, "_async_update_data")

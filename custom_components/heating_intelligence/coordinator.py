@@ -213,6 +213,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         )
         learning_answers = copy.deepcopy(self.learning_answers)
         learning_answers_revision = self._learning_answers_revision
+        captured_now_utc = dt_util.utcnow()
         async with self._physical_analysis_lock:
             await self.hass.async_add_executor_job(
                 self._apply_physical_model_experiments,
@@ -225,6 +226,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 boiler_energy_experiment,
                 learning_answers,
                 learning_answers_revision,
+                captured_now_utc,
             )
 
     def set_ufh_flow_rate(self, circuit_id: str, value: float) -> None:
@@ -696,6 +698,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         boiler_energy_experiment: dict,
         learning_answers: dict,
         learning_answers_revision: int,
+        now_utc,
     ) -> None:
         """Expose physical experiments using only captured non-HA data."""
         snapshot["entry_id"] = entry_id
@@ -973,7 +976,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # snapshot, relevant room configuration, user labels, or fallback
         # weather inputs change. The live sensible-loss estimate is refreshed
         # separately below without rescanning Recorder history.
-        learning_questions_bucket = int(dt_util.utcnow().timestamp() // 300)
+        learning_questions_bucket = int(now_utc.timestamp() // 300)
         recorder_learning_cache_key = (
             sample_fingerprint,
             room_analysis_fingerprint,
@@ -995,6 +998,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     retrospective_samples,
                     configured_rooms,
                     learning_answers,
+                    now=now_utc,
                 ),
                 "occupancy_gain_learning": build_occupancy_gain_model(
                     learning_answers,

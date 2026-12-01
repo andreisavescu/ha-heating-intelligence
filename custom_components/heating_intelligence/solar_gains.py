@@ -54,8 +54,9 @@ def _irradiance_w_m2(value: Any, unit: Any) -> float | None:
     if normalized in scales:
         return number * scales[normalized]
     # Do not suppress a useful estimate solely because a sensor omits its unit.
-    # Treat an unlabelled numeric reading as W/m² and expose that assumption.
-    return number if not normalized else None
+    # Treat unknown numeric units as W/m² rather than withholding the estimate.
+    # The returned metadata makes this fallback visible to the user.
+    return number
 
 
 def estimate_solar_gains(
@@ -73,11 +74,19 @@ def estimate_solar_gains(
     orientation exposure; this is an estimate, not a facade pyranometer reading.
     """
     ghi = _irradiance_w_m2(solar_radiation, solar_unit)
+    normalized_unit = str(solar_unit or "").strip().lower().replace(" ", "").replace("²", "2")
+    if normalized_unit in {"w/m2", "kw/m2", "mw/m2"}:
+        unit_assumption = "converted_from_configured_irradiance_unit"
+    elif normalized_unit in {"lux", "klux"}:
+        unit_assumption = "approximate_lux_to_w_m2_conversion_120_lux_per_w_m2"
+    else:
+        unit_assumption = "unknown_or_missing_unit_assumed_w_m2"
     rooms: dict[str, dict[str, Any]] = {}
     if ghi is None:
         return {"status": "missing_or_unsupported_irradiance", "solar_gain_w": None,
                 "daily_energy_kwh": None, "rooms": {}, "windows_used": 0,
-                "note": "Solar irradiance must have an explicit W/m², kW/m² or mW/m² unit."}
+                "irradiance_unit_assumption": unit_assumption,
+                "note": "Solar estimate unavailable because the sensor value is not numeric."}
     altitude, sun_azimuth = _solar_position(now, latitude, longitude)
     if altitude <= 0 or ghi <= 0:
         return {"status": "night_or_no_irradiance", "solar_gain_w": 0.0,
@@ -121,6 +130,7 @@ def estimate_solar_gains(
         "rooms": rooms,
         "windows_used": sum(item["window_count"] for item in rooms.values()),
         "solar_irradiance_w_m2": round(ghi, 1),
+        "irradiance_unit_assumption": unit_assumption,
         "sun_altitude_deg": round(altitude, 1),
         "sun_azimuth_deg": round(sun_azimuth, 1),
         "method": "approximate_vertical_facade_irradiance_from_global_horizontal_irradiance",

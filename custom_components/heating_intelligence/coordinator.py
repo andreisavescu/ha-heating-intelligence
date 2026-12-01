@@ -20,6 +20,7 @@ from .room_analytics import demand_is_active, room_statistics, update_room_histo
 from .thermal_analytics import record_temperature_sample, thermal_statistics
 from .efficiency_analytics import update_efficiency_history, efficiency_statistics
 from .advanced_diagnostics import build_advanced_diagnostics
+from .solar_gains import estimate_solar_gains
 from .prediction_engine import build_predictions
 from .floor_efficiency import build_floor_performance, weather_normalised_efficiency
 from .advanced_heating import update_advanced_history
@@ -98,6 +99,7 @@ from .const import (
     CONF_WATER_TEMPERATURE_ENTITY,
     CONF_RETURN_WATER_TEMPERATURE_ENTITY,
     CONF_WATER_FLOW_RATE_ENTITY,
+    CONF_WINDOWS,
     CONF_GROUND_FLOOR_THERMAL_OUTPUT_ENTITY,
     CONF_UPSTAIRS_THERMAL_OUTPUT_ENTITY,
     CONF_WINDOW_ENTITY,
@@ -1574,6 +1576,29 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             room_data["temperature"] for room_data in result["rooms"].values()
             if room_data.get("temperature") is not None
         ]
+        solar_reading = read_sensor(CONF_SOLAR_RADIATION_ENTITY)
+        solar_estimate = estimate_solar_gains(
+            self.entry.options.get(CONF_WINDOWS, []),
+            solar_reading.get("value") if solar_reading else None,
+            solar_reading.get("unit") if solar_reading else None,
+            float(self.hass.config.latitude),
+            float(self.hass.config.longitude),
+            now_local,
+        )
+        if solar_estimate.get("solar_gain_w") is not None and elapsed > 0 and not continuity_gap:
+            solar_energy_kwh = solar_estimate["solar_gain_w"] * elapsed / 3_600_000
+            daily["solar_gain_kwh"] = float(daily.get("solar_gain_kwh", 0.0)) + solar_energy_kwh
+            room_daily = daily.setdefault("solar_room_kwh", {})
+            for room_id, room_gain in solar_estimate.get("rooms", {}).items():
+                room_daily[room_id] = float(room_daily.get(room_id, 0.0)) + float(room_gain.get("solar_gain_w", 0.0)) * elapsed / 3_600_000
+        solar_estimate["daily_energy_kwh"] = round(float(daily.get("solar_gain_kwh", 0.0)), 3)
+        for room_id, room_gain in solar_estimate.get("rooms", {}).items():
+            room_gain["daily_energy_kwh"] = round(float(daily.get("solar_room_kwh", {}).get(room_id, 0.0)), 3)
+        result["solar_gains"] = solar_estimate
+        for room_id, room_data in result["rooms"].items():
+            room_data["solar_gain_w"] = solar_estimate.get("rooms", {}).get(room_id, {}).get("solar_gain_w", 0.0)
+            room_data["solar_gain_daily_kwh"] = solar_estimate.get("rooms", {}).get(room_id, {}).get("daily_energy_kwh", 0.0)
+
         readings = {
             "outdoor_temperature": read_sensor(CONF_OUTDOOR_TEMPERATURE_ENTITY),
             "solar_radiation": read_sensor(CONF_SOLAR_RADIATION_ENTITY),

@@ -272,9 +272,15 @@ def test_live_multizone_model_is_built_once_after_stage5_in_executor():
     live_update = _class_method(
         tree, "HeatingIntelligenceCoordinator", "_async_update_data"
     )
-    multizone_calls = _calls(live_update, "build_multizone_observation_model")
-    assert len(multizone_calls) == 1, (
-        "The live coordinator must build the multi-zone model only once per update"
+    direct_calls = [
+        call for call in _calls(live_update, "build_multizone_observation_model")
+        if not (
+            isinstance(call.func, ast.Attribute)
+            and call.func.attr == "async_add_executor_job"
+        )
+    ]
+    assert not direct_calls, (
+        "The live multi-zone builder must not be called synchronously"
     )
     dispatches = [
         call for call in _calls(live_update, "async_add_executor_job")

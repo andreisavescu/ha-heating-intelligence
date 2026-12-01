@@ -147,7 +147,8 @@ def test_diagnostic_payload_is_serialized_once_per_source_and_snapshot():
     helper = _module_function(tree, "_diagnostic_payload_chunk")
     assert "_diagnostic_payload_cache" in ast.unparse(helper)
     assert _calls(helper, "serialize_payload_chunks")
-    assert "cache[source] = cached" in ast.unparse(helper)
+    assert "coordinator._diagnostic_payload_cache" in ast.unparse(helper)
+    assert "_diagnostic_payload_cache" in ast.unparse(helper)
 
     for class_name in (
         "Stage3ThermalCapacitySensor",

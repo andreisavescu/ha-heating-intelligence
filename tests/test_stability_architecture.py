@@ -296,10 +296,32 @@ def test_dashboard_uses_on_demand_websocket_instead_of_recorder_payload_entities
     register = _module_function(integration, "_async_register_dashboard_websocket")
     source = ast.unparse(register)
     assert "websocket_api.async_register_command" in source
-    assert "_build_overview_attributes" in source
+    assert "_dashboard_data_cache" in source
+    assert "dict(snapshot)" in source
+    assert "_build_overview_attributes" not in source
     assert "connection.send_result" in source
 
     card = (ROOT / "custom_components" / "heating_intelligence" / "www" / "heating-intelligence-card.js").read_text(encoding="utf-8")
     assert 'type: "heating_intelligence/get_dashboard_data"' in card
     assert "this._dashboardData = data" in card
     assert "if (this._dashboardData && typeof this._dashboardData === \"object\") return this._dashboardData" in card
+
+
+
+def test_room_modulation_sensor_profiles_its_own_property_cost():
+    tree = _tree(SENSOR)
+    for method_name in ("native_value", "extra_state_attributes"):
+        method = _class_method(
+            tree, "RoomModulationPowerSensor", method_name
+        )
+        source = ast.unparse(method)
+        assert "time.perf_counter" in source
+        assert "_log_slow_property" in source
+    sensor_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and node.name == "RoomModulationPowerSensor"
+    )
+    class_source = ast.unparse(sensor_class)
+    assert "_SLOW_PROPERTY_THRESHOLD_SECONDS = 0.1" in class_source
+    assert "Room modulation sensor property %s took %.3f s" in class_source

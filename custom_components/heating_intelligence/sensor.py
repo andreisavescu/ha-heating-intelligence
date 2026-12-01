@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CONF_PUMPS, CONF_ROOMS, DOMAIN,
-    CONF_OUTDOOR_TEMPERATURE_ENTITY, CONF_SOLAR_RADIATION_ENTITY,
+    CONF_OUTDOOR_TEMPERATURE_ENTITY, CONF_OUTDOOR_HUMIDITY_ENTITY, CONF_SOLAR_RADIATION_ENTITY,
     CONF_DELTA_T_ENTITY, CONF_GAS_CONSUMPTION_ENTITY,
     CONF_ELECTRICITY_BOILER_POWER_ENTITY,
     CONF_ELECTRICITY_BOILER_ENERGY_ENTITY,
@@ -161,6 +161,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         entities.append(RoomDailyEnvelopeHeatLossSensor(coordinator, room["id"], room["name"]))
         if room.get("humidity_entity"):
             entities.append(RoomAirQualitySensor(coordinator, room["id"], room["name"], "humidity"))
+        if (
+            room.get("humidity_entity")
+            and room.get("temperature_entity")
+            and (entry.options.get(CONF_OUTDOOR_HUMIDITY_ENTITY) or entry.options.get(CONF_WEATHER_ENTITY))
+            and (entry.options.get(CONF_OUTDOOR_TEMPERATURE_ENTITY) or entry.options.get(CONF_WEATHER_ENTITY))
+        ):
+            entities.append(HumidityAchSensor(coordinator, room["id"], room["name"]))
         if room.get("co2_entity"):
             entities.append(RoomAirQualitySensor(coordinator, room["id"], room["name"], "co2_ppm"))
         if room.get("demand_entity"):
@@ -1779,6 +1786,32 @@ class RoomAirQualitySensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
             "relative_humidity_percent": room.get("humidity"),
         }
 
+
+
+class HumidityAchSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
+    """Diagnostic room ACH candidate estimated from humidity decay."""
+
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = "1/h"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:air-filter"
+
+    def __init__(self, coordinator, room_id: str, room_name: str) -> None:
+        super().__init__(coordinator)
+        self.room_id = room_id
+        self._attr_name = f"{room_name} Humidity-based ACH"
+        self._attr_unique_id = f"{DOMAIN}_{room_id}_humidity_ach"
+
+    @property
+    def native_value(self):
+        return self.coordinator.data.get("rooms", {}).get(self.room_id, {}).get("humidity_ach")
+
+    @property
+    def extra_state_attributes(self):
+        estimate = (
+            self.coordinator.data.get("humidity_ach", {}).get("rooms", {}).get(self.room_id, {})
+        )
+        return estimate
 
 
 class HouseAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):

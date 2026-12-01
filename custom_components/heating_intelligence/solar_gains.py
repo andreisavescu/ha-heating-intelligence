@@ -42,8 +42,20 @@ def _irradiance_w_m2(value: Any, unit: Any) -> float | None:
     if not math.isfinite(number) or number < 0:
         return None
     normalized = str(unit or "").strip().lower().replace(" ", "").replace("²", "2")
-    scales = {"w/m2": 1.0, "kw/m2": 1000.0, "mw/m2": 0.001}
-    return number * scales[normalized] if normalized in scales else None
+    scales = {
+        "w/m2": 1.0,
+        "kw/m2": 1000.0,
+        "mw/m2": 0.001,
+        # Approximate photometric-to-radiometric conversion for daylight.
+        # The factor varies with spectrum, so the result remains explicitly estimated.
+        "lux": 1.0 / 120.0,
+        "klux": 1000.0 / 120.0,
+    }
+    if normalized in scales:
+        return number * scales[normalized]
+    # Do not suppress a useful estimate solely because a sensor omits its unit.
+    # Treat an unlabelled numeric reading as W/m² and expose that assumption.
+    return number if not normalized else None
 
 
 def estimate_solar_gains(

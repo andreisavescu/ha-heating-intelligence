@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass, SensorDeviceClass
 from homeassistant.helpers.entity import EntityCategory
@@ -97,13 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     # Keep detailed physical-model data available without oversized Recorder attributes.
     entities.extend(
         DiagnosticPayloadPartSensor(coordinator, source, part)
-        for source in (
-            "overview",
-            "physical_model_experiments",
-            "physical_model_experiments_diagnostics",
-            "stage3_thermal_capacity",
-            "stage5_ufh_slab_model",
-        )
+        for source in DIAGNOSTIC_PAYLOAD_SOURCES
         for part in range(
             OVERVIEW_PAYLOAD_PARTS if source == "overview" else DIAGNOSTIC_PAYLOAD_PARTS
         )
@@ -523,6 +518,52 @@ class UFHHydraulicAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity)
 
 
 DIAGNOSTIC_PAYLOAD_PART_SIZE = 9000
+def _build_multizone_part2_payload(data: dict) -> dict:
+    """Return the copy-friendly second half of native-event multizone diagnostics."""
+    response = data.get("multizone_response_identification", {})
+    room_keys = (
+        "excluded_intervals", "interval_audit", "attic_predictor_excitation",
+        "predictor_excitation", "bidirectionally_excited_room_links",
+        "weakly_excited_room_links", "room_link_excitation_status",
+        "temporal_coefficient_stability", "temporal_training_windows",
+        "coefficient_uncertainty", "bootstrap_rejected_non_identifiable_replicates",
+        "holdout_residual_diagnostics",
+    )
+    return {
+        "part": 2,
+        "global_diagnostics": {
+            key: response[key] for key in (
+                "max_predictor_correlation_threshold",
+                "identifiability_method",
+                "coefficient_uncertainty_method",
+            ) if key in response
+        },
+        "rooms": {
+            room_id: {key: item[key] for key in room_keys if key in item}
+            for room_id, item in (response.get("rooms") or {}).items()
+        },
+    }
+
+
+def _build_simulation_audit_payload(data: dict) -> dict:
+    """Return the complete simulation audit with its legacy state metric."""
+    audit = dict(data.get("physical_model_simulation_audit", {}))
+    audit["state_metric"] = "configured_rooms_audited"
+    return audit
+
+
+DIAGNOSTIC_PAYLOAD_SOURCES = (
+    "overview",
+    "physical_model_experiments",
+    "physical_model_experiments_diagnostics",
+    "stage3_thermal_capacity",
+    "stage5_ufh_slab_model",
+    "physical_model_experiments_multizone_part_2",
+    "physical_model_simulation_audit",
+    "stage6_gain_model",
+)
+
+
 def _diagnostic_payload(coordinator, source: str) -> dict:
     data = coordinator.data
     if source == "overview":
@@ -552,27 +593,41 @@ def _diagnostic_payload(coordinator, source: str) -> dict:
                 "ventilation_learning",
             )
         }
+    if source == "physical_model_experiments_multizone_part_2":
+        return _build_multizone_part2_payload(data)
+    if source == "physical_model_simulation_audit":
+        return _build_simulation_audit_payload(data)
     return data.get(source, {})
 
 
-def _diagnostic_payload_chunk(coordinator, source: str, part: int) -> tuple[str, int, int]:
-    """Serialize each diagnostic source once per coordinator snapshot, not per entity."""
-    snapshot = coordinator.data
-    cache = getattr(coordinator, "_diagnostic_payload_cache", None)
-    if cache is None:
-        cache = {}
-        coordinator._diagnostic_payload_cache = cache
+def build_diagnostic_payload_cache(snapshot: dict) -> dict:
+    """Build bounded JSON payloads in the executor before sensor properties read them."""
+    coordinator_view = SimpleNamespace(data=snapshot)
+    cache = {}
+    for source in DIAGNOSTIC_PAYLOAD_SOURCES:
+        chunks, total_chars = serialize_payload_chunks(
+            _diagnostic_payload(coordinator_view, source),
+            DIAGNOSTIC_PAYLOAD_PART_SIZE,
+        )
+        cache[source] = (snapshot, chunks, total_chars)
+    return cache
 
+
+def _diagnostic_payload_chunk(coordinator, source: str, part: int) -> tuple[str, int, int]:
+    """Read prebuilt JSON chunks; never serialize a large payload in a sensor getter."""
+    cache = getattr(coordinator, "_diagnostic_payload_cache", None) or {}
     cached = cache.get(source)
-    if cached is None or cached[0] is not snapshot:
+    if cached is None:
+        # Defensive fallback for tests or an interrupted first refresh. Normal HA
+        # operation prewarms all sources through async_add_executor_job first.
+        snapshot = coordinator.data
         chunks, total_chars = serialize_payload_chunks(
             _diagnostic_payload(coordinator, source),
             DIAGNOSTIC_PAYLOAD_PART_SIZE,
         )
         cached = (snapshot, chunks, total_chars)
-        cache[source] = cached
+        coordinator._diagnostic_payload_cache = {**cache, source: cached}
         if source == "overview":
-            # Preserve the older attribute for integrations/tests that inspect it.
             coordinator._overview_payload_cache = cached
 
     _, chunks, total_chars = cached
@@ -600,9 +655,21 @@ class DiagnosticPayloadPartSensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
             "physical_model_experiments_diagnostics": "Physical Model Diagnostics Payload",
             "stage3_thermal_capacity": "Stage 3 Thermal Capacity Payload",
             "stage5_ufh_slab_model": "Stage 5 UFH Slab Model Payload",
+            "physical_model_experiments_multizone_part_2": "Physical Model Multizone Part 2 Payload",
+            "physical_model_simulation_audit": "Physical Model Simulation Audit Payload",
+            "stage6_gain_model": "Stage 6 Gain Model Payload",
         }
         self._attr_name = f"{labels[source]} Part {part + 1}"
         self._attr_unique_id = f"{DOMAIN}_{source}_payload_part_{part + 1}"
+        self._last_payload_cache = None
+
+    def _handle_coordinator_update(self) -> None:
+        """Write large chunks only when their precomputed cache is refreshed."""
+        cache = getattr(self.coordinator, "_diagnostic_payload_cache", None)
+        if cache is self._last_payload_cache:
+            return
+        self._last_payload_cache = cache
+        super()._handle_coordinator_update()
 
     @property
     def native_value(self):
@@ -1779,7 +1846,14 @@ class Stage6GainModelSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return self.coordinator.data.get("stage6_gain_model", {})
+        _, total_chars, part_count = _diagnostic_payload_chunk(
+            self.coordinator, "stage6_gain_model", 0
+        )
+        return {
+            "payload_parts_entity_prefix": f"{DOMAIN}_stage6_gain_model_payload_part_",
+            "payload_characters": total_chars,
+            "payload_part_count": part_count,
+        }
 
 
 class Stage5UfhSlabModelSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):
@@ -1951,28 +2025,16 @@ class PhysicalModelExperimentsMultizonePart2Sensor(AuditDeviceMixin, Coordinator
 
     @property
     def extra_state_attributes(self):
-        response = self.coordinator.data.get("multizone_response_identification", {})
-        room_keys = (
-            "excluded_intervals", "interval_audit", "attic_predictor_excitation",
-            "predictor_excitation", "bidirectionally_excited_room_links",
-            "weakly_excited_room_links", "room_link_excitation_status",
-            "temporal_coefficient_stability", "temporal_training_windows",
-            "coefficient_uncertainty", "bootstrap_rejected_non_identifiable_replicates",
-            "holdout_residual_diagnostics",
+        _, total_chars, part_count = _diagnostic_payload_chunk(
+            self.coordinator, "physical_model_experiments_multizone_part_2", 0
         )
         return {
             "part": 2,
-            "global_diagnostics": {
-                key: response[key] for key in (
-                    "max_predictor_correlation_threshold",
-                    "identifiability_method",
-                    "coefficient_uncertainty_method",
-                ) if key in response
-            },
-            "rooms": {
-                room_id: {key: item[key] for key in room_keys if key in item}
-                for room_id, item in (response.get("rooms") or {}).items()
-            },
+            "payload_parts_entity_prefix": (
+                f"{DOMAIN}_physical_model_experiments_multizone_part_2_payload_part_"
+            ),
+            "payload_characters": total_chars,
+            "payload_part_count": part_count,
         }
 
 
@@ -2088,9 +2150,17 @@ class PhysicalModelSimulationAuditSensor(AuditDeviceMixin, CoordinatorEntity, Se
 
     @property
     def extra_state_attributes(self):
-        audit = dict(self.coordinator.data.get("physical_model_simulation_audit", {}))
-        audit["state_metric"] = "configured_rooms_audited"
-        return audit
+        _, total_chars, part_count = _diagnostic_payload_chunk(
+            self.coordinator, "physical_model_simulation_audit", 0
+        )
+        return {
+            "state_metric": "configured_rooms_audited",
+            "payload_parts_entity_prefix": (
+                f"{DOMAIN}_physical_model_simulation_audit_payload_part_"
+            ),
+            "payload_characters": total_chars,
+            "payload_part_count": part_count,
+        }
 
 
 class MeasurementAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):

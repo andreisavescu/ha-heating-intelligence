@@ -265,3 +265,28 @@ def test_diagnostic_payload_entities_write_only_when_precomputed_cache_changes()
     method = _class_method(tree, "DiagnosticPayloadPartSensor", "_handle_coordinator_update")
     assert "_last_payload_cache" in ast.unparse(method)
     assert "super()._handle_coordinator_update()" in ast.unparse(method)
+
+
+def test_live_multizone_model_is_built_once_after_stage5_in_executor():
+    tree = _tree(COORDINATOR)
+    live_update = _class_method(
+        tree, "HeatingIntelligenceCoordinator", "_async_update_data"
+    )
+    multizone_calls = _calls(live_update, "build_multizone_observation_model")
+    assert len(multizone_calls) == 1, (
+        "The live coordinator must build the multi-zone model only once per update"
+    )
+    dispatches = [
+        call for call in _calls(live_update, "async_add_executor_job")
+        if call.args and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "build_multizone_observation_model"
+    ]
+    assert len(dispatches) == 1, (
+        "The live multi-zone model must run in the executor, not on HA's event loop"
+    )
+    source = ast.unparse(live_update)
+    assert source.index("build_stage5_ufh_slab_model") < source.index(
+        "build_multizone_observation_model"
+    ), "The live network must receive the completed Stage 5 slab model"
+    assert "time.perf_counter" in source
+    assert "Live multi-zone model build took" in source

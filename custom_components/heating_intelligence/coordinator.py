@@ -354,7 +354,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     _LOGGER.warning(
                         "Unable to retrieve solar irradiance Recorder attributes: %s", err
                     )
-            options = copy.deepcopy(self.entry.options)
+            failed_stage = "history_processing"
+        options = copy.deepcopy(self.entry.options)
         captured_solar_state = _state_snapshot(self.hass, options.get(CONF_SOLAR_RADIATION_ENTITY))
         captured_ground_state = _state_snapshot(self.hass, options.get(CONF_GROUND_TEMPERATURE_ENTITY))
         captured_ac_state = _state_snapshot(self.hass, options.get(CONF_AC_POWER_ENTITY))
@@ -363,6 +364,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             calibration_dataset_samples = []
             identification_samples = []
             failed_stage = "history_processing"
+            try:
                 summary = build_recorder_history_summary(history, start, now)
                 summary["requested_history_days"] = history_days
                 summary["control_event_resolution"] = "native_recorder_timestamps"
@@ -469,7 +471,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     max_age_minutes=90, include_samples=True,
                 )
                 identification_samples = identification_dataset.pop("samples", [])
-                identification_samples = identification_samples
                 summary["multizone_identification_dataset"] = identification_dataset
                 # Core physical identification and water-side integration use native
                 # Recorder events. The legacy cadence dataset remains for descriptive
@@ -664,6 +665,20 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         )
         self._calibration_dataset_samples = calibration_samples
         self._identification_dataset_samples = identification_samples
+        except Exception as err:
+            _LOGGER.exception(
+                "Recorder thermal validation failed during %s",
+                failed_stage,
+            )
+            summary = build_recorder_failure_summary(
+                failed_stage=failed_stage,
+                error=err,
+                entity_count=len(entity_ids),
+                history_days=history_days,
+                attempted_at=now.isoformat(),
+            )
+            self._calibration_dataset_samples = []
+            self._identification_dataset_samples = []
         summary["analysis_schema_version"] = RECORDER_HISTORY_ANALYSIS_VERSION
         self._history["recorder_history_checked_at"] = now.isoformat()
         self._history["recorder_history_summary"] = summary
@@ -867,6 +882,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 topology_fingerprint,
                 eligibility_fingerprint,
                 id(validation.get("water_side_thermal_output")),
+                (snapshot.get("stage5_ufh_slab_model") or {}).get("transfer_identification_status"),
             )
             if coupled_cache_key != self._coupled_validation_cache_key:
                 self._coupled_validation_cache = build_coupled_network_validation(

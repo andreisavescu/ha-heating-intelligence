@@ -155,3 +155,80 @@ def test_humidity_decay_rejects_non_decaying_moisture_excess():
     )
     assert result["ach"] is None
     assert result["status"] == "humidity_excess_not_decaying"
+
+
+window_spec = importlib.util.spec_from_file_location(
+    f"{PACKAGE}.window_ventilation",
+    ROOT / "custom_components" / "heating_intelligence" / "window_ventilation.py",
+)
+WINDOW_MODULE = importlib.util.module_from_spec(window_spec)
+sys.modules[window_spec.name] = WINDOW_MODULE
+window_spec.loader.exec_module(WINDOW_MODULE)
+
+
+def _window_event_samples(post_close_lag_minutes=5):
+    start = datetime(2026, 12, 2, 9, 55, tzinfo=timezone.utc)
+    outdoor_temp, outdoor_rh, indoor_temp = 5.0, 80.0, 21.0
+    outdoor_ah = WINDOW_MODULE.absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
+    before_rh = _relative_humidity_for_absolute_humidity(outdoor_ah + 4.0, indoor_temp)
+    after_rh = _relative_humidity_for_absolute_humidity(outdoor_ah + 1.5, indoor_temp)
+    after_stamp = start + timedelta(minutes=35 + post_close_lag_minutes - 5)
+    return [
+        {
+            "timestamp": start.isoformat(),
+            "outdoor_temperature_c": outdoor_temp,
+            "outdoor_humidity_percent": outdoor_rh,
+            "outdoor_temperature_timestamp": start.isoformat(),
+            "outdoor_humidity_timestamp": start.isoformat(),
+            "rooms": {"bedroom": {
+                "temperature_c": indoor_temp, "temperature_timestamp": start.isoformat(),
+                "humidity_percent": before_rh, "humidity_timestamp": start.isoformat(),
+                "window_open": False, "window_timestamp": start.isoformat(),
+            }},
+        },
+        {
+            "timestamp": (start + timedelta(minutes=5)).isoformat(),
+            "outdoor_temperature_c": outdoor_temp,
+            "outdoor_humidity_percent": outdoor_rh,
+            "outdoor_temperature_timestamp": (start + timedelta(minutes=5)).isoformat(),
+            "outdoor_humidity_timestamp": (start + timedelta(minutes=5)).isoformat(),
+            "rooms": {"bedroom": {
+                "temperature_c": indoor_temp, "temperature_timestamp": start.isoformat(),
+                "humidity_percent": before_rh, "humidity_timestamp": start.isoformat(),
+                "window_open": True, "window_timestamp": (start + timedelta(minutes=5)).isoformat(),
+            }},
+        },
+        {
+            "timestamp": (start + timedelta(minutes=35)).isoformat(),
+            "outdoor_temperature_c": outdoor_temp,
+            "outdoor_humidity_percent": outdoor_rh,
+            "outdoor_temperature_timestamp": (start + timedelta(minutes=35)).isoformat(),
+            "outdoor_humidity_timestamp": (start + timedelta(minutes=35)).isoformat(),
+            "rooms": {"bedroom": {
+                "temperature_c": indoor_temp, "temperature_timestamp": after_stamp.isoformat(),
+                "humidity_percent": after_rh, "humidity_timestamp": after_stamp.isoformat(),
+                "window_open": False, "window_timestamp": (start + timedelta(minutes=35)).isoformat(),
+            }},
+        },
+    ]
+
+
+def test_window_event_estimates_air_exchange_from_timestamped_humidity_change():
+    result = WINDOW_MODULE.estimate_window_events(
+        _window_event_samples(),
+        {"id": "bedroom", "volume_m3": 32, "window_entity": "binary_sensor.window"},
+    )
+    event = result["events"][0]
+    assert event["status"] == "humidity_exchange_candidate"
+    assert event["air_exchange_fraction"] == 0.625
+    assert event["estimated_replacement_air_volume_m3"] == 20.0
+    assert event["equivalent_open_window_ach"] > 1.0
+    assert event["confidence"] == "low"
+
+
+def test_window_event_rejects_sensor_update_beyond_allowed_lag():
+    result = WINDOW_MODULE.estimate_window_events(
+        _window_event_samples(post_close_lag_minutes=60),
+        {"id": "bedroom", "volume_m3": 32, "window_entity": "binary_sensor.window"},
+    )
+    assert result["events"][0]["status"] == "sensor_update_outside_allowed_lag"

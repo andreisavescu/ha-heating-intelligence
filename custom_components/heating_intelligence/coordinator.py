@@ -204,9 +204,27 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self, snapshot: dict, validation: dict
     ) -> None:
         """Run CPU-heavy, state-independent physical modelling outside the event loop."""
+        options = copy.deepcopy(self.entry.options)
+        envelope_inventory = self._get_envelope_inventory()
+        entry_id = self.entry.entry_id
+        identification_samples = self._identification_dataset_samples
+        boiler_energy_experiment = copy.deepcopy(
+            self._history.get("boiler_energy_experiment", {})
+        )
+        learning_answers = copy.deepcopy(self.learning_answers)
+        learning_answers_revision = self._learning_answers_revision
         async with self._physical_analysis_lock:
             await self.hass.async_add_executor_job(
-                self._apply_physical_model_experiments, snapshot, validation
+                self._apply_physical_model_experiments,
+                snapshot,
+                validation,
+                options,
+                envelope_inventory,
+                entry_id,
+                identification_samples,
+                boiler_energy_experiment,
+                learning_answers,
+                learning_answers_revision,
             )
 
     def set_ufh_flow_rate(self, circuit_id: str, value: float) -> None:
@@ -234,7 +252,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 self._history.pop("recorder_history_checked_at", None)
 
     async def _async_recorder_history_summary(self, now, efficiency=None):
-        """Read a bounded Recorder window at most every six hours."""
+        """Read a bounded Recorder window and process its history off the event loop."""
         last_value = self._history.get("recorder_history_checked_at")
         last_check = dt_util.parse_datetime(last_value) if last_value else None
         cached = self._history.get("recorder_history_summary")
@@ -269,10 +287,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "binary_sensor", DOMAIN, f"{DOMAIN}_{room_id}_heating_demand"
             )
             recorder_room["source_demand_entity"] = room.get(CONF_DEMAND_ENTITY)
-            # Recorder-backed analytics must use the integration's normalized
-            # room-demand entity exclusively. If it is not registered yet,
-            # leave demand unavailable rather than silently falling back to
-            # the raw hardware relay.
             recorder_room[CONF_DEMAND_ENTITY] = normalized_demand_entity
             if normalized_demand_entity:
                 entity_ids.add(normalized_demand_entity)
@@ -286,10 +300,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             }
             recorder_rooms.append(recorder_room)
         for room in configured_rooms:
-            for key in (
-                CONF_TEMPERATURE_ENTITY, CONF_WINDOW_ENTITY,
-                CONF_HUMIDITY_ENTITY, CONF_CO2_ENTITY,
-            ):
+            for key in (CONF_TEMPERATURE_ENTITY, CONF_WINDOW_ENTITY, CONF_HUMIDITY_ENTITY, CONF_CO2_ENTITY):
                 entity_id = room.get(key)
                 if entity_id:
                     entity_ids.add(entity_id)
@@ -355,16 +366,16 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                         "Unable to retrieve solar irradiance Recorder attributes: %s", err
                     )
             failed_stage = "history_processing"
-        options = copy.deepcopy(self.entry.options)
-        captured_solar_state = _state_snapshot(self.hass, options.get(CONF_SOLAR_RADIATION_ENTITY))
-        captured_ground_state = _state_snapshot(self.hass, options.get(CONF_GROUND_TEMPERATURE_ENTITY))
-        captured_ac_state = _state_snapshot(self.hass, options.get(CONF_AC_POWER_ENTITY))
 
-        def _process_history():
-            calibration_dataset_samples = []
-            identification_samples = []
-            failed_stage = "history_processing"
-            try:
+            options = copy.deepcopy(self.entry.options)
+            captured_solar_state = _state_snapshot(self.hass, options.get(CONF_SOLAR_RADIATION_ENTITY))
+            captured_ground_state = _state_snapshot(self.hass, options.get(CONF_GROUND_TEMPERATURE_ENTITY))
+            captured_ac_state = _state_snapshot(self.hass, options.get(CONF_AC_POWER_ENTITY))
+
+            def _process_history():
+                calibration_dataset_samples = []
+                identification_samples = []
+                summary = None
                 summary = build_recorder_history_summary(history, start, now)
                 summary["requested_history_days"] = history_days
                 summary["control_event_resolution"] = "native_recorder_timestamps"
@@ -485,7 +496,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 solar_entity = options.get(CONF_SOLAR_RADIATION_ENTITY)
                 solar_state = captured_solar_state
                 solar_age_minutes = (
-                    max(0.0, (dt_util.utcnow() - solar_state.last_updated).total_seconds() / 60)
+                    max(0.0, (now - solar_state.last_updated).total_seconds() / 60)
                     if solar_state else None
                 )
                 summary["solar_radiation_source_audit"] = {
@@ -645,26 +656,15 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     summary["floor_room_demand_lag_analysis"],
                     summary["solar_room_response_analysis"],
                 )
-            except Exception as err:
-                _LOGGER.exception(
-                    "Recorder thermal validation failed during %s",
-                    failed_stage,
-                )
-                summary = build_recorder_failure_summary(
-                    failed_stage=failed_stage,
-                    error=err,
-                    entity_count=len(entity_ids),
-                    history_days=history_days,
-                    attempted_at=now.isoformat(),
-                )
     
-            return summary, calibration_dataset_samples, identification_samples
+                return summary, calibration_dataset_samples, identification_samples
 
-        summary, calibration_samples, identification_samples = (
-            await self.hass.async_add_executor_job(_process_history)
-        )
-        self._calibration_dataset_samples = calibration_samples
-        self._identification_dataset_samples = identification_samples
+            failed_stage = "history_processing"
+            summary, calibration_samples, identification_samples = await self.hass.async_add_executor_job(
+                _process_history
+            )
+            self._calibration_dataset_samples = calibration_samples
+            self._identification_dataset_samples = identification_samples
         except Exception as err:
             _LOGGER.exception(
                 "Recorder thermal validation failed during %s",
@@ -679,24 +679,36 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             )
             self._calibration_dataset_samples = []
             self._identification_dataset_samples = []
+
         summary["analysis_schema_version"] = RECORDER_HISTORY_ANALYSIS_VERSION
         self._history["recorder_history_checked_at"] = now.isoformat()
         self._history["recorder_history_summary"] = summary
         return summary
 
-    def _apply_physical_model_experiments(self, snapshot: dict, validation: dict) -> None:
-        """Expose physical experiments on the coordinator snapshot using live inputs."""
-        snapshot["entry_id"] = self.entry.entry_id
+    def _apply_physical_model_experiments(
+        self,
+        snapshot: dict,
+        validation: dict,
+        options: dict,
+        envelope_inventory: dict,
+        entry_id: str,
+        identification_samples: list[dict],
+        boiler_energy_experiment: dict,
+        learning_answers: dict,
+        learning_answers_revision: int,
+    ) -> None:
+        """Expose physical experiments using only captured non-HA data."""
+        snapshot["entry_id"] = entry_id
         absolute_parameters = validation.get("absolute_parameter_identification") or {}
         configured_rooms = [
             {
                 **room,
                 "floor_finish_zones": [
-                    zone for zone in self.entry.options.get("floor_finish_zones", [])
+                    zone for zone in options.get("floor_finish_zones", [])
                     if zone.get("room_id") == room.get("id")
                 ],
             }
-            for room in self.entry.options.get(CONF_ROOMS, [])
+            for room in options.get(CONF_ROOMS, [])
         ]
         current_room_snapshot = {
             room_id: {"temperature": room_data.get("temperature")}
@@ -720,7 +732,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         snapshot["multizone_response_identification"] = validation.get("multizone_response_identification", {})
         snapshot["absolute_parameter_identification"] = absolute_parameters
         snapshot["stage6_gain_model"] = validation.get("stage6_gain_model", {})
-        envelope_inventory = self._get_envelope_inventory()
+        envelope_inventory = envelope_inventory
         absolute_anchor_rooms = build_absolute_anchor_rooms(configured_rooms, envelope_inventory)
         snapshot["solar_radiation_source_audit"] = validation.get("solar_radiation_source_audit", {})
         snapshot["solar_internal_gain_diagnostics"] = validation.get("solar_internal_gain_diagnostics", {})
@@ -742,7 +754,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             {
                 **room,
                 "floor_finish_zones": [
-                    zone for zone in self.entry.options.get("floor_finish_zones", [])
+                    zone for zone in options.get("floor_finish_zones", [])
                     if zone.get("room_id") == room.get("id")
                 ],
             }
@@ -750,9 +762,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         ]
         snapshot["stage5_ufh_slab_model"] = build_stage5_ufh_slab_model(
             configured_rooms_with_finishes,
-            self.entry.options.get("ufh_circuits", []),
+            options.get("ufh_circuits", []),
             snapshot.get("ufh_hydraulics", {}),
-            self._history.get("boiler_energy_experiment", {}),
+            boiler_energy_experiment,
             snapshot.get("water_temperature"),
             validation.get("water_side_thermal_output", {}),
         )
@@ -761,8 +773,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # Stage 6 result while this private list is empty. Do not overwrite that
         # result with an empty recomputation that looks like zero eligible and
         # zero rejected intervals.
-        if self._identification_dataset_samples:
-            stage6_samples = self._identification_dataset_samples
+        if identification_samples:
+            stage6_samples = identification_samples
             stage5_transfer_status = (
                 snapshot.get("stage5_ufh_slab_model") or {}
             ).get("transfer_identification_status")
@@ -781,23 +793,23 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     for room in absolute_anchor_rooms
                 ),
                 stage5_transfer_status,
-                bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
-                bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
-                bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
-                bool(self.entry.options.get(CONF_PUMPS)),
+                bool(options.get(CONF_AC_POWER_ENTITY)),
+                bool(options.get(CONF_BOILER_BURNER_ENTITY)),
+                bool(options.get(CONF_BOILER_MODULATION_ENTITY)),
+                bool(options.get(CONF_PUMPS)),
             )
             if stage6_cache_key != self._stage6_gain_cache_key:
                 self._stage6_gain_cache = build_stage6_gain_model(
                     stage6_samples,
                     absolute_anchor_rooms,
                     absolute_parameters,
-                    require_ac_power=bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
+                    require_ac_power=bool(options.get(CONF_AC_POWER_ENTITY)),
                     stage5_model={
                         "transfer_identification_status": stage5_transfer_status,
                     },
-                    require_boiler_burner_off=bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
-                    require_boiler_modulation_zero=bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
-                    require_pump_telemetry=bool(self.entry.options.get(CONF_PUMPS)),
+                    require_boiler_burner_off=bool(options.get(CONF_BOILER_BURNER_ENTITY)),
+                    require_boiler_modulation_zero=bool(options.get(CONF_BOILER_MODULATION_ENTITY)),
+                    require_pump_telemetry=bool(options.get(CONF_PUMPS)),
                 )
                 self._stage6_gain_cache_key = stage6_cache_key
             snapshot["stage6_gain_model"] = self._stage6_gain_cache
@@ -825,7 +837,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         room_heat_inputs_w = {}
         for floor in ((snapshot.get("stage5_ufh_slab_model") or {}).get("floors") or {}).values():
             room_heat_inputs_w.update(floor.get("allocated_room_power_w") or {})
-        coupled_samples = self._identification_dataset_samples or []
+        coupled_samples = identification_samples or []
         if coupled_samples:
             sample_fingerprint = (
                 id(coupled_samples),
@@ -869,11 +881,11 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 ),
             )
             eligibility_fingerprint = (
-                bool(self.entry.options.get(CONF_SOLAR_RADIATION_ENTITY)),
-                bool(self.entry.options.get(CONF_AC_POWER_ENTITY)),
-                bool(self.entry.options.get(CONF_BOILER_BURNER_ENTITY)),
-                bool(self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)),
-                bool(self.entry.options.get(CONF_PUMPS)),
+                bool(options.get(CONF_SOLAR_RADIATION_ENTITY)),
+                bool(options.get(CONF_AC_POWER_ENTITY)),
+                bool(options.get(CONF_BOILER_BURNER_ENTITY)),
+                bool(options.get(CONF_BOILER_MODULATION_ENTITY)),
+                bool(options.get(CONF_PUMPS)),
             )
             coupled_cache_key = (
                 sample_fingerprint,
@@ -930,7 +942,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         outdoor_humidity = (snapshot.get("weather") or {}).get("outdoor_humidity")
         if isinstance(outdoor_humidity, dict):
             outdoor_humidity = outdoor_humidity.get("value")
-        retrospective_samples = self._identification_dataset_samples or []
+        retrospective_samples = identification_samples or []
         room_analysis_fingerprint = tuple(
             (
                 str(room.get("id", "unknown")),
@@ -940,7 +952,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             for room in configured_rooms
         )
         sample_fingerprint = (
-            id(self._identification_dataset_samples),
+            id(identification_samples),
             len(retrospective_samples),
             retrospective_samples[0].get("timestamp") if retrospective_samples else None,
             retrospective_samples[-1].get("timestamp") if retrospective_samples else None,
@@ -962,7 +974,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             sample_fingerprint,
             room_analysis_fingerprint,
             weather_fingerprint,
-            self._learning_answers_revision,
+            learning_answers_revision,
             id(validation.get("stage6_gain_model")),
             learning_questions_bucket,
         )
@@ -978,10 +990,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "learning_questions": build_learning_questions(
                     retrospective_samples,
                     configured_rooms,
-                    self.learning_answers,
+                    learning_answers,
                 ),
                 "occupancy_gain_learning": build_occupancy_gain_model(
-                    self.learning_answers,
+                    learning_answers,
                     snapshot.get("stage6_gain_model", {}),
                 ),
             }
@@ -1647,7 +1659,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         house_profile["house_effective_rc_calibration"] = (
             result["thermal_model"]["historical_validation"].get("house_effective_rc_calibration", {})
         )
-        result["thermal_model"]["multi_zone"] = build_multizone_observation_model(
+        result["thermal_model"]["multi_zone"] = await self.hass.async_add_executor_job(
+            build_multizone_observation_model,
             result["rooms"],
             result["weather"],
             result["attic_thermal"],

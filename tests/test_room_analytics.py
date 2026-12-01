@@ -122,3 +122,15 @@ def test_long_observation_gap_does_not_inflate_active_cycle():
     assert room["total_cycles"] == 1
     assert stats["active_cycle_seconds"] == 0
     assert stats["demand_seconds_today"] == 0
+
+
+
+def test_retained_completed_demand_cycles_are_bounded():
+    history = {}
+    start = dt("2026-11-12T00:00:00")
+    for index in range(ROOM_ANALYTICS.MAX_CYCLE_RECORDS + 3):
+        cycle_start = start.replace(minute=0) + __import__("datetime").timedelta(minutes=index * 2)
+        cycle_end = cycle_start + __import__("datetime").timedelta(minutes=1)
+        update_room_history(history, "bounded", True, cycle_start, cycle_start, cycle_start)
+        update_room_history(history, "bounded", False, cycle_end, cycle_start, cycle_end)
+    assert len(history["rooms"]["bounded"]["cycles"]) == ROOM_ANALYTICS.MAX_CYCLE_RECORDS

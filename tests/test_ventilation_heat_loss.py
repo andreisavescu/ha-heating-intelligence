@@ -58,3 +58,26 @@ def test_missing_background_measurements_do_not_invent_total_energy():
     room = result["rooms"]["bedroom"]
     assert room["background_sensible_heat_loss_w"] is None
     assert room["total_ventilation_loss_wh_24h"] is None
+
+
+
+def test_window_event_energy_remains_reported_when_background_ach_is_unavailable():
+    result = MODULE.build_ventilation_heat_loss(
+        [{"id": "bedroom", "volume_m3": 32}],
+        {"rooms": {"bedroom": {"status": "awaiting_observation", "ach": None}}},
+        {"rooms": {"bedroom": {"events": [
+            {
+                "closed_at": "2026-12-02T10:00:00+00:00",
+                "status": "humidity_exchange_candidate",
+                "estimated_sensible_heat_loss_wh": 95,
+            }
+        ]}}},
+        {"bedroom": 21},
+        5,
+        now=datetime(2026, 12, 2, 12, tzinfo=timezone.utc),
+    )
+    room = result["rooms"]["bedroom"]
+    assert room["background_sensible_heat_loss_w"] is None
+    assert room["window_event_sensible_heat_loss_wh_24h"] == 95
+    assert room["total_ventilation_loss_wh_24h"] == 95
+    assert room["total_24h_method"] == "observed_window_event_energy_only_background_unavailable"

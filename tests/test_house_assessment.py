@@ -106,6 +106,11 @@ def test_configured_construction_snapshot_exposes_saved_physical_inputs_without_
         "floor_finish_zones": [
             {"id": "finish_1", "name": "Living tile", "room_id": "living", "material": "ceramic_tile", "area_m2": 35.66, "thickness_mm": 10}
         ],
+        "house_assessment": {
+            "room_connections": [
+                {"from_room": "living", "to_room": "bedroom", "conductance_w_per_k": 45}
+            ]
+        },
         "windows": [
             {"id": "window_1", "name": "Living south", "room_id": "living", "orientation": "south", "glass_area_m2": 4.0, "frame_area_m2": 0.5, "whole_window_u_value_w_m2k": 0.9}
         ],
@@ -115,6 +120,8 @@ def test_configured_construction_snapshot_exposes_saved_physical_inputs_without_
     assert result["opaque_surfaces"][0]["room"] == "Living"
     assert result["material_layers"][0]["surface"] == "Living external wall"
     assert result["floor_finishes"][0]["material"] == "ceramic_tile"
+    assert result["inter_room_connections"][0]["from_room"] == "Living"
+    assert result["inter_room_connections"][0]["conductance_w_per_k"] == 45
     assert result["windows"][0]["orientation"] == "south"
     assert "temperature_entity" not in result["rooms"][0]
 

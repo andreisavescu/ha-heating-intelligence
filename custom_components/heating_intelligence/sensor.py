@@ -556,24 +556,26 @@ def _diagnostic_payload(coordinator, source: str) -> dict:
 
 
 def _diagnostic_payload_chunk(coordinator, source: str, part: int) -> tuple[str, int, int]:
-    if source == "overview":
-        # The overview is requested by 16 entities on every coordinator update.
-        # Build and serialize it once per data snapshot, not once per chunk.
-        cache = getattr(coordinator, "_overview_payload_cache", None)
-        snapshot = coordinator.data
-        if cache is None or cache[0] is not snapshot:
-            chunks, total_chars = serialize_payload_chunks(
-                _diagnostic_payload(coordinator, source),
-                DIAGNOSTIC_PAYLOAD_PART_SIZE,
-            )
-            coordinator._overview_payload_cache = (snapshot, chunks, total_chars)
-        else:
-            _, chunks, total_chars = cache
-    else:
+    """Serialize each diagnostic source once per coordinator snapshot, not per entity."""
+    snapshot = coordinator.data
+    cache = getattr(coordinator, "_diagnostic_payload_cache", None)
+    if cache is None:
+        cache = {}
+        coordinator._diagnostic_payload_cache = cache
+
+    cached = cache.get(source)
+    if cached is None or cached[0] is not snapshot:
         chunks, total_chars = serialize_payload_chunks(
             _diagnostic_payload(coordinator, source),
             DIAGNOSTIC_PAYLOAD_PART_SIZE,
         )
+        cached = (snapshot, chunks, total_chars)
+        cache[source] = cached
+        if source == "overview":
+            # Preserve the older attribute for integrations/tests that inspect it.
+            coordinator._overview_payload_cache = cached
+
+    _, chunks, total_chars = cached
     return (
         chunks[part] if part < len(chunks) else "",
         total_chars,
@@ -1800,12 +1802,13 @@ class Stage5UfhSlabModelSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity
 
     @property
     def extra_state_attributes(self):
-        payload = _diagnostic_payload(self.coordinator, "stage5_ufh_slab_model")
-        serialized = json.dumps(payload, ensure_ascii=True, separators=(",", ":"), default=str)
+        _, total_chars, part_count = _diagnostic_payload_chunk(
+            self.coordinator, "stage5_ufh_slab_model", 0
+        )
         return {
             "payload_parts_entity_prefix": f"{DOMAIN}_stage5_ufh_slab_model_payload_part_",
-            "payload_characters": len(serialized),
-            "payload_part_count": max(1, (len(serialized) + DIAGNOSTIC_PAYLOAD_PART_SIZE - 1) // DIAGNOSTIC_PAYLOAD_PART_SIZE),
+            "payload_characters": total_chars,
+            "payload_part_count": part_count,
         }
 
 
@@ -1832,12 +1835,13 @@ class Stage3ThermalCapacitySensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
 
     @property
     def extra_state_attributes(self):
-        payload = _diagnostic_payload(self.coordinator, "stage3_thermal_capacity")
-        serialized = json.dumps(payload, ensure_ascii=True, separators=(",", ":"), default=str)
+        _, total_chars, part_count = _diagnostic_payload_chunk(
+            self.coordinator, "stage3_thermal_capacity", 0
+        )
         return {
             "payload_parts_entity_prefix": f"{DOMAIN}_stage3_thermal_capacity_payload_part_",
-            "payload_characters": len(serialized),
-            "payload_part_count": max(1, (len(serialized) + DIAGNOSTIC_PAYLOAD_PART_SIZE - 1) // DIAGNOSTIC_PAYLOAD_PART_SIZE),
+            "payload_characters": total_chars,
+            "payload_part_count": part_count,
         }
 
 
@@ -1860,12 +1864,13 @@ class PhysicalModelExperimentsSensor(AuditDeviceMixin, CoordinatorEntity, Sensor
 
     @property
     def extra_state_attributes(self):
-        payload = _diagnostic_payload(self.coordinator, "physical_model_experiments")
-        serialized = json.dumps(payload, ensure_ascii=True, separators=(",", ":"), default=str)
+        _, total_chars, part_count = _diagnostic_payload_chunk(
+            self.coordinator, "physical_model_experiments", 0
+        )
         return {
             "payload_parts_entity_prefix": f"{DOMAIN}_physical_model_experiments_payload_part_",
-            "payload_characters": len(serialized),
-            "payload_part_count": max(1, (len(serialized) + DIAGNOSTIC_PAYLOAD_PART_SIZE - 1) // DIAGNOSTIC_PAYLOAD_PART_SIZE),
+            "payload_characters": total_chars,
+            "payload_part_count": part_count,
             "fixed_scenario_temperatures_c": {"baie_matr": 22.0, "baie_parter": 20.5},
             "fixed_temperature_policy": "scenario_initial_conditions_only_never_historical_measurements",
         }
@@ -1991,12 +1996,13 @@ class PhysicalModelExperimentsDiagnosticsSensor(AuditDeviceMixin, CoordinatorEnt
 
     @property
     def extra_state_attributes(self):
-        payload = _diagnostic_payload(self.coordinator, "physical_model_experiments_diagnostics")
-        serialized = json.dumps(payload, ensure_ascii=True, separators=(",", ":"), default=str)
+        _, total_chars, part_count = _diagnostic_payload_chunk(
+            self.coordinator, "physical_model_experiments_diagnostics", 0
+        )
         return {
             "payload_parts_entity_prefix": f"{DOMAIN}_physical_model_experiments_diagnostics_payload_part_",
-            "payload_characters": len(serialized),
-            "payload_part_count": max(1, (len(serialized) + DIAGNOSTIC_PAYLOAD_PART_SIZE - 1) // DIAGNOSTIC_PAYLOAD_PART_SIZE),
+            "payload_characters": total_chars,
+            "payload_part_count": part_count,
             "stage3_entity": f"{DOMAIN}_stage3_thermal_capacity",
             "stage5_entity": f"{DOMAIN}_stage5_ufh_slab_model",
         }

@@ -91,3 +91,22 @@ def test_saving_a_learning_answer_invalidates_cached_learning_diagnostics():
         and node.value.value == 1
         for node in ast.walk(method)
     )
+
+
+
+def test_stage6_recorder_residual_analysis_is_cached_by_its_own_input_key():
+    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
+    method = _method(
+        tree, "HeatingIntelligenceCoordinator",
+        "_apply_physical_model_experiments",
+    )
+    guarded = False
+    for node in ast.walk(method):
+        if not isinstance(node, ast.If):
+            continue
+        if "stage6_cache_key" in ast.unparse(node.test):
+            guarded = any(
+                _call_name(child) == "build_stage6_gain_model"
+                for child in ast.walk(node)
+            )
+    assert guarded

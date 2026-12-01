@@ -663,9 +663,28 @@ def build_multizone_observation_model(
         finish = _finite_or_none((slab.get("floor_finish") or {}).get("capacity_wh_per_k"))
         wall_capacity = _finite_or_none(wall_capacity_shares.get(room_id))
         furniture = _finite_or_none(room.get("furniture_thermal_capacity_wh_per_k"))
+        opaque_capacity = 0.0
+        opaque_capacity_known = False
+        material_layers = envelope_audit.get("material_layers", []) or []
+        for surface in envelope_audit.get("surfaces", []) or []:
+            if str(surface.get("room_id")) != str(room_id):
+                continue
+            surface_area = _finite_or_none(surface.get("area_m2"))
+            layers = [
+                layer for layer in material_layers
+                if str(layer.get("surface_id")) == str(surface.get("id"))
+            ] or (surface.get("layers") or [])
+            for layer in layers:
+                thickness_mm = _finite_or_none(layer.get("thickness_mm"))
+                density = _finite_or_none(layer.get("density_kg_m3", layer.get("material_density_kg_m3")))
+                specific_heat = _finite_or_none(layer.get("specific_heat_j_kgk", layer.get("material_specific_heat_j_kgk")))
+                if all(value is not None and value > 0 for value in (surface_area, thickness_mm, density, specific_heat)):
+                    opaque_capacity += surface_area * thickness_mm / 1000.0 * density * specific_heat / 3600.0
+                    opaque_capacity_known = True
         components = {
             "room_air_wh_per_k": room_air, "ufh_screed_wh_per_k": screed,
             "floor_finish_wh_per_k": finish,
+            "opaque_envelope_layers_wh_per_k": opaque_capacity if opaque_capacity_known else None,
             "allocated_internal_walls_wh_per_k": wall_capacity,
             "furniture_wh_per_k": furniture,
         }

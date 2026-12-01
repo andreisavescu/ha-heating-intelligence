@@ -87,3 +87,60 @@ def test_attic_floor_insulation_is_reported_separately_from_roof_insulation():
     assert characteristics["attic_floor_insulation_material"] == "Mineral wool"
     assert characteristics["attic_floor_u_value_w_m2k"] == 0.183
     assert any("Attic-floor insulation thickness recorded as 20 cm" in item for item in result["observations"])
+
+
+
+def test_configured_construction_snapshot_exposes_saved_physical_inputs_without_entity_ids():
+    from custom_components.heating_intelligence.house_assessment import build_configured_construction_snapshot
+
+    result = build_configured_construction_snapshot({
+        "rooms": [
+            {"id": "living", "name": "Living", "floor": "ground_floor", "area_m2": 35.66, "volume_m3": 99.8, "temperature_entity": "sensor.secret"}
+        ],
+        "envelope_surfaces": [
+            {"id": "wall_1", "name": "Living external wall", "room_id": "living", "boundary": "outdoor", "area_m2": 18.0, "u_value_w_m2k": 0.183}
+        ],
+        "envelope_layers": [
+            {"id": "layer_1", "name": "Porotherm", "surface_id": "wall_1", "material": "cemacon_evoceramic_24_lm", "thickness_mm": 240, "density_kg_m3": 740, "specific_heat_j_kgk": 840, "conductivity_w_mk": 0.30}
+        ],
+        "floor_finish_zones": [
+            {"id": "finish_1", "name": "Living tile", "room_id": "living", "material": "ceramic_tile", "area_m2": 35.66, "thickness_mm": 10}
+        ],
+        "house_assessment": {
+            "room_connections": [
+                {"from_room": "living", "to_room": "bedroom", "conductance_w_per_k": 45}
+            ]
+        },
+        "windows": [
+            {"id": "window_1", "name": "Living south", "room_id": "living", "orientation": "south", "glass_area_m2": 4.0, "frame_area_m2": 0.5, "whole_window_u_value_w_m2k": 0.9}
+        ],
+    })
+
+    assert result["rooms"][0]["name"] == "Living"
+    assert result["opaque_surfaces"][0]["room"] == "Living"
+    assert result["material_layers"][0]["surface"] == "Living external wall"
+    assert result["floor_finishes"][0]["material"] == "ceramic_tile"
+    assert result["inter_room_connections"][0]["from_room"] == "Living"
+    assert result["inter_room_connections"][0]["conductance_w_per_k"] == 45
+    assert result["windows"][0]["orientation"] == "south"
+    assert "temperature_entity" not in result["rooms"][0]
+
+
+def test_all_house_assessment_profile_values_are_exposed_as_building_characteristics():
+    result = build_house_assessment(
+        {
+            "wall_construction": "brick",
+            "roof_type": "pitched",
+            "floor_construction": "slab_on_ground",
+            "construction_year": 2023,
+            "window_frame": "uPVC",
+        },
+        {},
+        {},
+    )
+    characteristics = result["building_characteristics"]
+    assert characteristics["wall_construction"] == "brick"
+    assert characteristics["roof_type"] == "pitched"
+    assert characteristics["floor_construction"] == "slab_on_ground"
+    assert characteristics["construction_year"] == 2023
+    assert characteristics["window_frame"] == "uPVC"

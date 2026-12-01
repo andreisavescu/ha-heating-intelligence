@@ -757,6 +757,8 @@ class HeatingIntelligenceCard extends HTMLElement {
           </div>
           <div class="subtle">${(attrs.house_assessment?.observations || []).map(item => this._esc(item)).join(" ") || "Complete the optional House assessment in integration settings to add building characteristics."}</div>
           <div class="pumps">${Object.entries(attrs.house_assessment?.building_characteristics || {}).filter(([key,value]) => value !== null && value !== undefined && typeof value !== "object" && key !== "total_configured_window_area_m2" && key !== "largest_window_orientation").map(([key,value]) => `<div class="metric"><span>${this._esc(key.replaceAll("_"," "))}</span><strong>${this._esc(String(value))}</strong></div>`).join("")}</div>
+          <div class="subsection-title">Configured construction, rooms and systems</div>
+          ${this._renderConfiguredConstruction(attrs.house_assessment?.configured_construction)}
           <div class="subtle">${this._esc(attrs.house_assessment?.interpretation || "")}</div>
           <div class="subtle">Thermal estimate assumptions: boiler efficiency ${this._fmt((attrs.house_assessment?.measurement_assumptions?.boiler_efficiency ?? null) == null ? null : attrs.house_assessment.measurement_assumptions.boiler_efficiency * 100, "%", 0)} · AC heating COP ${this._fmt(attrs.house_assessment?.measurement_assumptions?.ac_heating_cop, "COP", 1)} · envelope area ${this._fmt(attrs.house_assessment?.measurement_assumptions?.envelope_area_m2, "m²", 1)}. Valid completed days: ${attrs.house_assessment?.measurement_assumptions?.valid_days_7d ?? 0}/7 and ${attrs.house_assessment?.measurement_assumptions?.valid_days_30d ?? 0}/30.</div>
         </div>
@@ -823,37 +825,18 @@ class HeatingIntelligenceCard extends HTMLElement {
           </div>
           <div class="subtle">Rooms missing attic-floor conductance: ${(attrs.thermal_model?.multi_zone?.attic_thermal_diagnostics?.rooms_missing_attic_conductance || []).map(id => this._esc(id)).join(", ") || "None"}.</div>
           <div class="subtle">Attic-floor share check: ${this._esc(attrs.thermal_model?.multi_zone?.attic_thermal_diagnostics?.attic_floor_total_match_status || "Not assessed")} · ${this._esc(attrs.thermal_model?.multi_zone?.attic_thermal_diagnostics?.note || "")}</div>
-          <div class="subsection-title">Multi-zone historical holdout replay</div>
+          <div class="subsection-title">Forecast validation</div>
           <div class="overview">
-            <div class="metric"><span>Replay status</span><strong>${this._esc(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.status || "Waiting for Recorder analysis")}</strong></div>
-            <div class="metric"><span>Eligible holdout intervals</span><strong>${attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.eligible_intervals ?? 0}</strong><div class="subtle">Segments initialized ${attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.reinitialized_segments ?? 0}</div></div>
-            <div class="metric"><span>Coupled replay MAE</span><strong>${this._fmt(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.aggregate_mae_c, "°C", 3)}</strong></div>
+            <div class="metric"><span>Validation status</span><strong>${this._esc(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.status || "Waiting for Recorder analysis")}</strong></div>
+            <div class="metric"><span>Eligible held-out intervals</span><strong>${attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.eligible_intervals ?? 0}</strong></div>
+            <div class="metric"><span>Model MAE</span><strong>${this._fmt(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.aggregate_mae_c, "°C", 3)}</strong></div>
             <div class="metric"><span>Persistence baseline MAE</span><strong>${this._fmt(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.persistence_baseline_mae_c, "°C", 3)}</strong></div>
-            <div class="metric"><span>Attic boundary used</span><strong>${attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.attic_boundary_used ? "Yes" : "No"}</strong></div>
-            <div class="metric"><span>Improved over persistence</span><strong>${attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.improved_over_persistence == null ? "—" : attrs.thermal_model.historical_validation.multi_zone_historical_replay.improved_over_persistence ? "Yes" : "No"}</strong></div>
+            <div class="metric"><span>Better than baseline</span><strong>${attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.improved_over_persistence == null ? "—" : attrs.thermal_model.historical_validation.multi_zone_historical_replay.improved_over_persistence ? "Yes" : "No"}</strong></div>
+            <div class="metric"><span>Attic boundary included</span><strong>${attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.attic_boundary_used ? "Yes" : "No"}</strong></div>
           </div>
-          <div class="pumps">${Object.entries(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.rooms || {}).map(([id, item]) => {
-            const room = rooms[id] || {};
-            return `<div class="metric"><span>${this._esc(room.name || id)} · ${item.sample_count ?? 0} samples</span><strong>${this._fmt(item.mae_c, "°C", 3)} MAE · bias ${this._fmt(item.bias_c, "°C", 3)}</strong><div class="subtle">Persistence MAE ${this._fmt(item.persistence_baseline_mae_c, "°C", 3)} · improved ${item.improved_over_persistence == null ? "—" : item.improved_over_persistence ? "yes" : "no"}</div></div>`;
-          }).join("") || '<p class="subtle">Waiting for enough clean, held-out coasting history across all configured rooms.</p>'}</div>
-          <div class="subtle">${this._esc(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.interpretation || "The replay is a normalized response diagnostic, not an absolute physical RC simulation.")}</div>
-          <div class="subtle">Network blockers: ${(attrs.thermal_model?.multi_zone?.network_diagnostics?.simulation_blockers || []).map(item => this._esc(item.replaceAll("_", " "))).join(", ") || "None"}.</div>
+          <div class="subtle">${this._esc(attrs.thermal_model?.historical_validation?.multi_zone_historical_replay?.interpretation || "This is a chronological historical holdout replay, not a live forecast guarantee. MAE is the average absolute room-temperature prediction error; compare it with the persistence baseline. Only compact aggregate results are shown here.")}</div>
+          <div class="subtle">No additional forecast history is retained by this card; the section displays the existing compact validation summary.</div>
 
-        </div>
-        <div class="section"><div class="section-title">Recorder history & calibration</div>
-          <div class="overview">
-            <div class="metric"><span>Recorder status</span><strong>${this._esc(attrs.thermal_model?.historical_validation?.status || "Waiting")}</strong></div>
-            <div class="metric"><span>Historical data points</span><strong>${attrs.thermal_model?.historical_validation?.total_samples ?? 0}</strong></div>
-            <div class="metric"><span>Entities with history</span><strong>${attrs.thermal_model?.historical_validation?.entities_with_history ?? 0} / ${attrs.thermal_model?.historical_validation?.entity_count ?? 0}</strong></div>
-            <div class="metric"><span>Lookback window</span><strong>${this._fmt(attrs.thermal_model?.historical_validation?.window_hours, "h", 0)}</strong></div>
-            <div class="metric"><span>Rooms with usable response data</span><strong>${Object.values(attrs.thermal_model?.historical_validation?.room_response || {}).filter(item => item.heating?.status === "available" || item.coasting?.status === "available").length}</strong></div>
-          </div>
-          <div class="subtle">${this._esc(attrs.thermal_model?.historical_validation?.note || "Recorder history is queried locally every six hours; raw samples remain in Home Assistant.")}</div>
-          <div class="subtle">${Object.entries(attrs.thermal_model?.historical_validation?.room_response || {}).map(([id, item]) => {
-            const room = (attrs.rooms || {})[id] || {};
-            return `${this._esc(room.name || id)}: heat ${this._fmt(item.heating?.rate_c_per_hour, "°C/h", 2)} (${item.heating?.valid_intervals || 0} intervals) · coast ${this._fmt(item.coasting?.rate_c_per_hour, "°C/h", 2)} (${item.coasting?.valid_intervals || 0} intervals)`;
-          }).join(" | ") || "Waiting for sufficient clean Recorder intervals."}</div>
-          <div class="subtle">This is a coverage summary of Home Assistant Recorder history, not a copy of raw history. The physical multi-zone model remains uncalibrated until its missing thermal capacities and conductances are identified.</div>
         </div>
         <div class="section"><div class="section-title">Today's heating activity</div>
           <div class="overview">
@@ -879,17 +862,6 @@ class HeatingIntelligenceCard extends HTMLElement {
           <div class="subtle">Gas correlation · HDD: ${attrs.efficiency?.gas_hdd_correlation ?? "—"} · ΔT: ${attrs.efficiency?.gas_delta_t_correlation ?? "—"} · solar: ${attrs.efficiency?.gas_solar_correlation ?? "—"}</div>
           <div class="subtle">Electricity correlation · HDD: ${attrs.efficiency?.electricity_hdd_correlation ?? "—"} · ΔT: ${attrs.efficiency?.electricity_delta_t_correlation ?? "—"} · solar: ${attrs.efficiency?.electricity_solar_correlation ?? "—"} · days sampled: ${attrs.efficiency?.days_with_data ?? 0}</div>
         </div>
-        <div class="section"><div class="section-title">Heating-water analysis</div>
-          <div class="overview">
-            <div class="metric"><span>Flow / supply</span><strong>${this._fmt(attrs.advanced_heating?.water?.flow_temperature_c)}</strong></div>
-            <div class="metric"><span>Return</span><strong>${this._fmt(attrs.advanced_heating?.water?.return_temperature_c)}</strong></div>
-            <div class="metric"><span>Water-side ΔT</span><strong>${this._fmt(attrs.advanced_heating?.water?.water_delta_t_c)}</strong></div>
-            <div class="metric"><span>24h average ΔT</span><strong>${this._fmt(attrs.advanced_heating?.water?.average_delta_t_24h_c)}</strong></div>
-            <div class="metric"><span>24h min / max ΔT</span><strong>${this._fmt(attrs.advanced_heating?.water?.minimum_delta_t_24h_c)} / ${this._fmt(attrs.advanced_heating?.water?.maximum_delta_t_24h_c)}</strong></div>
-            <div class="metric"><span>Samples (24h)</span><strong>${attrs.advanced_heating?.water?.samples_24h ?? 0}</strong></div>
-          </div>
-          <div class="subtle">Flow temperature uses the existing heating-water inlet sensor. Configure a return-water sensor in Global settings to calculate water-side ΔT. Values are observational; no target range is assumed.</div>
-        </div>
         <div class="section"><div class="section-title">Solar contribution analysis</div>
           <div class="overview">
             <div class="metric"><span>Model status</span><strong>${this._esc(attrs.advanced_heating?.solar?.status || "Collecting data")}</strong></div>
@@ -900,6 +872,8 @@ class HeatingIntelligenceCard extends HTMLElement {
             <div class="metric"><span>High-solar difference</span><strong>${this._fmt(attrs.advanced_heating?.solar?.high_solar_reduction_percent, "%", 1)}</strong></div>
           </div>
           <div class="subtle">${this._esc(attrs.advanced_heating?.solar?.note || "At least 10 valid daily observations are required.")}</div>
+          <div class="subtle">Correlation is a statistical relationship from −1 to +1: a negative value means higher-solar days tend to coincide with lower weather-normalised gas use; it does not prove causation.</div>
+          <div class="subtle">Low-solar and high-solar gas/HDD compare gas energy per heating degree day in the lower- and higher-solar groups. A positive high-solar reduction means the high-solar group used less gas per degree day. These are grouped historical comparisons, not a direct measurement of solar heat entering the rooms.</div>
         </div>
         <div class="section"><div class="section-title">Seasonal and monthly trends</div>
           <div class="pumps">
@@ -911,7 +885,6 @@ class HeatingIntelligenceCard extends HTMLElement {
             ${(attrs.advanced_heating?.anomalies || []).map(item => `<article class="insight ${item.severity === "warning" ? "insight-warning" : "insight-info"}"><div class="insight-top"><strong>${this._esc(item.title)}</strong><span class="severity">${this._esc(item.severity)}</span></div><p>${this._esc(item.detail)}</p></article>`).join("") || '<div class="empty-insights">No additional water or robust-baseline anomalies detected.</div>'}
           </div>
         </div>
-        <div class="section"><div class="section-title">Operational insights</div><div class="subhead">Rule-based observations · diagnostic guidance, not automatic fault detection</div><div class="insights">${insightCards}</div></div>
         <div class="section"><div class="section-title">Pump synchronisation</div>
           <div class="metric"><span>Latest result</span><strong class="${syncClass}">${this._esc(syncLabel)}</strong>
             <div class="subtle">Mismatches: ${sync.mismatch_count ?? 0} · Allowed start difference: ${sync.tolerance_seconds ?? 60}s</div>
@@ -940,7 +913,6 @@ class HeatingIntelligenceCard extends HTMLElement {
           </div>
         </div>
         <div class="section"><div class="section-title">Historical comparisons ${this._info("Historical comparisons","Compares the latest seven completed days with the preceding seven completed days. Percentage change is descriptive and is not weather-adjusted unless the weather-normalised series is available. Only the last 30 daily records are currently retained in the overview payload.")}</div><div class="section-content"><div class="comparison-heading">Latest 7 days vs preceding 7 days</div>${this._historyComparisons(attrs.energy_history)}</div></div>
-        <div class="section"><div class="section-title">Energy history</div>${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"active_flow_l_min",label:"Active configured flow"}],"Hydraulic flow","L/min")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"modulation",label:"Boiler modulation"}],"Boiler modulation","%")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"modulation_output_kw",label:"Modulation-estimated output"}],"Boiler output from modulation","kW")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"modulation_calibrated_output_kw",label:"Gas-calibrated modulation output"}],"Calibrated boiler output","kW")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"burner_on",label:"Burner on (1) / off (0)"}],"Burner activity","state")}${this._energyChart(attrs.energy_history,this._systemRange||720)}</div>
         <div class="section"><div class="section-title">Weather-normalised efficiency</div>
           <div class="overview">
             <div class="metric"><span>Model status</span><strong>${this._esc(attrs.efficiency?.weather_normalised?.status || "collecting data")}</strong></div>
@@ -1050,6 +1022,46 @@ class HeatingIntelligenceCard extends HTMLElement {
     // the new timer nodes exist instead of showing the markup's 25:00 default
     // until the next one-second ticker tick.
     this._updatePwmCountdownDisplay();
+  }
+  _renderConfiguredConstruction(configuration) {
+    if (!configuration || typeof configuration !== "object") return "";
+    const groups = [
+      ["Rooms", configuration.rooms],
+      ["Opaque envelope surfaces", configuration.opaque_surfaces],
+      ["Construction material layers", configuration.material_layers],
+      ["Internal walls", configuration.internal_walls],
+      ["Floor finishes", configuration.floor_finishes],
+      ["Windows", configuration.windows],
+      ["UFH circuits", configuration.ufh_circuits],
+      ["Inter-room thermal connections", configuration.inter_room_connections],
+    ];
+    const units = {
+      area_m2: "m²", volume_m3: "m³", air_changes_per_hour: "ACH",
+      pipe_length_m: "m", length_m: "m", height_m: "m",
+      u_value_w_m2k: "W/m²K", whole_window_u_value_w_m2k: "W/m²K",
+      conductivity_w_mk: "W/m·K", density_kg_m3: "kg/m³",
+      specific_heat_j_kgk: "J/kg·K", thickness_mm: "mm",
+      material_thickness_mm: "mm", plaster_a_thickness_mm: "mm",
+      plaster_b_thickness_mm: "mm", glass_area_m2: "m²",
+      frame_area_m2: "m²", opening_area_m2: "m²",
+    };
+    const humanize = key => key.replaceAll("_", " ").replace(/\b[a-z]/g, letter => letter.toUpperCase());
+    return groups.filter(([, items]) => Array.isArray(items) && items.length).map(([title, items]) => {
+      const records = items.map((item, index) => {
+        const entries = Object.entries(item || {}).filter(([key, value]) =>
+          key !== "id" && value !== null && value !== undefined && value !== ""
+        );
+        const heading = item.name || `${title.slice(0, -1)} ${index + 1}`;
+        const format = ([key, value]) => {
+          const rendered = Array.isArray(value) ? value.join(", ") : String(value);
+          return `${humanize(key)}: ${rendered}${units[key] ? " " + units[key] : ""}`;
+        };
+        const summary = entries.slice(0, 2).map(format).join(" · ");
+        const details = entries.slice(2).map(format).join(" · ");
+        return `<div class="metric"><span>${this._esc(heading)}</span><strong>${this._esc(summary || "Configured")}</strong>${details ? `<div class="subtle">${this._esc(details)}</div>` : ""}</div>`;
+      }).join("");
+      return `<div class="subsection-title">${this._esc(title)}</div><div class="pumps">${records}</div>`;
+    }).join("");
   }
   static getStubConfig() { return { entity:"sensor.heating_intelligence_overview", title:"Heating Intelligence" }; }
 }

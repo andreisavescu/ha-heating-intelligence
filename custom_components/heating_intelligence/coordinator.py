@@ -22,7 +22,7 @@ from .efficiency_analytics import update_efficiency_history, efficiency_statisti
 from .advanced_diagnostics import build_advanced_diagnostics
 from .solar_gains import estimate_solar_gains
 from .floor_efficiency import build_floor_performance, weather_normalised_efficiency
-from .house_assessment import build_house_assessment
+from .house_assessment import build_house_assessment, build_configured_construction_snapshot
 from .building_audits import build_house_audit, build_thermal_readiness_audit, build_measurement_audit
 from .envelope_conductance import build_envelope_conductance, build_absolute_anchor_rooms
 from .room_heat_loss import update_ground_temperature_model, build_room_boundary_heat_loss, update_daily_room_heat_loss
@@ -1766,6 +1766,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             result["efficiency"],
             result["rooms"],
         )
+        result["house_assessment"]["configured_construction"] = build_configured_construction_snapshot(self.entry.options)
         result["house_assessment"]["attic_thermal"] = result["attic_thermal"]
         result["house_assessment"]["cross_system_context"] = {
             "indoor_air_quality_status": result["indoor_air_quality"].get("co2", {}).get("status"),

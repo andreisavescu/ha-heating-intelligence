@@ -1595,6 +1595,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         for room_id, room_gain in solar_estimate.get("rooms", {}).items():
             room_gain["daily_energy_kwh"] = round(float(daily.get("solar_room_kwh", {}).get(room_id, 0.0)), 3)
         result["solar_gains"] = solar_estimate
+        result["daily"]["solar_gain_kwh"] = solar_estimate.get("daily_energy_kwh")
         for room_id, room_data in result["rooms"].items():
             room_data["solar_gain_w"] = solar_estimate.get("rooms", {}).get(room_id, {}).get("solar_gain_w", 0.0)
             room_data["solar_gain_daily_kwh"] = solar_estimate.get("rooms", {}).get(room_id, {}).get("daily_energy_kwh", 0.0)

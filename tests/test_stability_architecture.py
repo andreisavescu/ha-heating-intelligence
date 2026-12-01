@@ -205,44 +205,29 @@ def test_recorder_validation_is_armed_only_after_homeassistant_started():
     assert "hass.is_running" in setup_source
 
 
-def test_large_diagnostic_payloads_are_prebuilt_in_executor_and_refreshed_slowly():
+def test_large_diagnostic_payload_generation_and_entities_are_disabled():
     coordinator = _tree(COORDINATOR)
-    prepare = _class_method(
-        coordinator, "HeatingIntelligenceCoordinator", "_async_prepare_diagnostic_payloads"
+    coordinator_class = next(
+        node for node in coordinator.body
+        if isinstance(node, ast.ClassDef)
+        and node.name == "HeatingIntelligenceCoordinator"
     )
-    assert any(
-        call.args and isinstance(call.args[0], ast.Name)
-        and call.args[0].id == "build_diagnostic_payload_cache"
-        for call in _calls(prepare, "async_add_executor_job")
-    )
-    assert "DIAGNOSTIC_PAYLOAD_REFRESH_SECONDS" in ast.unparse(prepare)
+    method_names = {
+        node.name for node in coordinator_class.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "_async_prepare_diagnostic_payloads" not in method_names
+    assert "DIAGNOSTIC_PAYLOAD_REFRESH_SECONDS" not in ast.unparse(coordinator)
 
-    live = _class_method(coordinator, "HeatingIntelligenceCoordinator", "_async_update_data")
-    historical = _class_method(
-        coordinator, "HeatingIntelligenceCoordinator", "_async_refresh_historical_validation"
-    )
-    assert _calls(live, "_async_prepare_diagnostic_payloads")
-    assert _calls(historical, "_async_prepare_diagnostic_payloads")
+    for method_name in ("_async_update_data", "_async_refresh_historical_validation"):
+        method = _class_method(coordinator, "HeatingIntelligenceCoordinator", method_name)
+        assert not _calls(method, "_async_prepare_diagnostic_payloads")
 
     sensors = _tree(SENSOR)
-    builder = _module_function(sensors, "build_diagnostic_payload_cache")
-    assert _calls(builder, "serialize_payload_chunks")
-    source_assignment = next(
-        node for node in sensors.body
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name)
-            and target.id == "DIAGNOSTIC_PAYLOAD_SOURCES"
-            for target in node.targets
-        )
-    )
-    source_list = ast.unparse(source_assignment.value)
-    for source in (
-        "physical_model_experiments_multizone_part_2",
-        "physical_model_simulation_audit",
-        "stage6_gain_model",
-    ):
-        assert source in source_list
+    setup = _module_function(sensors, "async_setup_entry")
+    setup_source = ast.unparse(setup)
+    assert "DiagnosticPayloadPartSensor" not in setup_source
+    assert "DIAGNOSTIC_PAYLOAD_SOURCES" not in setup_source
 
 
 def test_oversized_audit_sensors_publish_chunk_references_not_full_attributes():

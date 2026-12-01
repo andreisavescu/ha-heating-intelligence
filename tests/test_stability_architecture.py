@@ -187,11 +187,18 @@ def test_recorder_validation_is_armed_only_after_homeassistant_started():
     schedule = _class_method(
         coordinator, "HeatingIntelligenceCoordinator", "_schedule_historical_validation"
     )
+    assert _calls(schedule, "add_job")
+    on_loop = _class_method(
+        coordinator, "HeatingIntelligenceCoordinator",
+        "_schedule_historical_validation_on_loop"
+    )
     assert any(
         isinstance(node, ast.If)
         and "_historical_validation_armed" in ast.unparse(node.test)
-        for node in ast.walk(schedule)
+        for node in ast.walk(on_loop)
     )
+    assert _calls(on_loop, "async_create_task")
+    assert not _calls(schedule, "async_create_task")
     starter = _class_method(
         coordinator, "HeatingIntelligenceCoordinator", "async_start_historical_validation"
     )

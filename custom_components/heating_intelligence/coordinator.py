@@ -1515,7 +1515,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "window_open": window_open,
                 "window_state_known": window_state_known,
                 "demand_state_known": demand_state_known,
-                "daily_demand_seconds": round(demand_seconds),
+                "daily_demand_seconds": 0,
                 "demand_history": [{"start": item.get("start"), "end": item.get("end"), "duration_seconds": item.get("duration_seconds")} for item in room_history.get("cycles", []) if item.get("start") and item.get("end")][-500:] + ([{"start": room_history.get("cycle_start"), "end": now_local.isoformat(), "duration_seconds": max(0, (now_local - dt_util.parse_datetime(room_history["cycle_start"])).total_seconds()), "active": True}] if room_history.get("last_demand") is True and room_history.get("cycle_start") else []),
             }
         room_analytics_started = time.perf_counter()
@@ -1534,6 +1534,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             room_snapshot.update(analysis["statistics"])
             room_snapshot.update(analysis["thermal"])
             room_snapshot["thermal_model"] = analysis["thermal_model"]
+            room_snapshot["daily_demand_seconds"] = round(
+                analysis["statistics"]["demand_seconds_today"]
+            )
             learned_room_models[room_id] = analysis["thermal_model"]
             daily["room_demand_" + room_id] = analysis["statistics"]["demand_seconds_today"]
         finish_stage("room_snapshots_and_room_models")

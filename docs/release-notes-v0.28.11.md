@@ -3,7 +3,7 @@
 ## Performance and stability
 
 - Keep Recorder-backed ventilation and learning analyses out of the 10-second live coordinator hot path.
-- Cache legacy window/CO₂/humidity ventilation analysis, learning-question generation, and occupancy-associated residual analysis against the historical Recorder snapshot and their relevant inputs.
+- Cache Stage 6 native-Recorder residual analysis, legacy window/CO₂/humidity ventilation analysis, learning-question generation, and occupancy-associated residual analysis against their historical inputs.
 - Refresh the live sensible ventilation heat-loss estimate from current room/outdoor temperatures without rescanning Recorder history.
 - Invalidate learning diagnostics when a new Recorder snapshot arrives, room configuration or fallback weather inputs change, or a learning answer is saved.
 - Refresh time-windowed learning questions on a five-minute boundary so questions age out without repeating full-history analysis every coordinator tick.

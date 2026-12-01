@@ -607,8 +607,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     require_boiler_modulation_zero=bool(options.get(CONF_BOILER_MODULATION_ENTITY)),
                 )
                 # Physical validation is based only on chronological Recorder samples.
-                # Forecasts and what-if scenarios are recalculated from live inputs
-                # when the results are merged into the current coordinator snapshot.
                 summary["physical_model_validation"] = build_physical_model_validation(
                     calibration_dataset_samples, absolute_anchor_rooms,
                     summary["absolute_parameter_identification"],
@@ -1293,7 +1291,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # Exclude room samples while the configured AC electrical input indicates active use.
         ac_heating_active = bool(ac_power_entity) and (ac_power_value is None or ac_power_value > 50)
 
-        prediction_rooms = {}
         learned_room_models = {}
         room_analytics_inputs = {}
         floor_analysis = {
@@ -1365,11 +1362,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             floor_data = floor_analysis.setdefault(floor, {"active_rooms": 0})
             if demand_active:
                 floor_data["active_rooms"] = int(floor_data.get("active_rooms", 0)) + 1
-            prediction_rooms[room_id] = {
-                "temperature": temperature_value,
-                "demand": demand_active,
-                "temperature_samples": room_history.get("temperature_samples", []),
-            }
             result["rooms"][room_id] = {
                 "floor": floor,
                 "area_m2": _as_float(room.get("area_m2")),

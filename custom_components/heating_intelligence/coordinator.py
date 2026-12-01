@@ -1,6 +1,7 @@
 """Coordinator for read-only heating state snapshots."""
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from datetime import timedelta
@@ -126,6 +127,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._recorder_history_attempted = False
         self._retrospective_ventilation_cache_key = None
         self._retrospective_ventilation_cache = None
+        self._recorder_learning_cache_key = None
+        self._recorder_learning_cache = {}
+        self._learning_answers_revision = 0
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -748,44 +752,106 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         outdoor_humidity = (snapshot.get("weather") or {}).get("outdoor_humidity")
         if isinstance(outdoor_humidity, dict):
             outdoor_humidity = outdoor_humidity.get("value")
-        legacy_ventilation = build_ventilation_learning(
-            self._identification_dataset_samples or [],
-            configured_rooms,
-            outdoor_temperature_c=outdoor,
-            outdoor_humidity_percent=_as_float(outdoor_humidity),
-            current_room_temperatures={
-                room_id: room_data.get("temperature")
-                for room_id, room_data in (snapshot.get("rooms") or {}).items()
-            },
-        )
         retrospective_samples = self._identification_dataset_samples or []
-        retrospective_cache_key = (
+        room_analysis_fingerprint = tuple(
+            (
+                str(room.get("id", "unknown")),
+                str(room.get("name") or room.get("id") or "unknown"),
+                _as_float(room.get("volume_m3")),
+            )
+            for room in configured_rooms
+        )
+        sample_fingerprint = (
             id(self._identification_dataset_samples),
             len(retrospective_samples),
             retrospective_samples[0].get("timestamp") if retrospective_samples else None,
             retrospective_samples[-1].get("timestamp") if retrospective_samples else None,
-            tuple(
-                (str(room.get("id", "unknown")), _as_float(room.get("volume_m3")))
-                for room in configured_rooms
-            ),
+        )
+        outdoor_temperature = _as_float(outdoor)
+        outdoor_humidity = _as_float(outdoor_humidity)
+        weather_fingerprint = (
+            round(outdoor_temperature, 2) if outdoor_temperature is not None else None,
+            round(outdoor_humidity, 2) if outdoor_humidity is not None else None,
+        )
+
+        # The Recorder-backed analyses depend on a historical snapshot, not on
+        # the 10-second live coordinator cadence. Rebuild them only when that
+        # snapshot, relevant room configuration, user labels, or fallback
+        # weather inputs change. The live sensible-loss estimate is refreshed
+        # separately below without rescanning Recorder history.
+        learning_questions_bucket = int(dt_util.utcnow().timestamp() // 300)
+        recorder_learning_cache_key = (
+            sample_fingerprint,
+            room_analysis_fingerprint,
+            weather_fingerprint,
+            self._learning_answers_revision,
+            id(snapshot.get("stage6_gain_model")),
+            learning_questions_bucket,
+        )
+        if recorder_learning_cache_key != self._recorder_learning_cache_key:
+            self._recorder_learning_cache = {
+                "legacy_ventilation": build_ventilation_learning(
+                    retrospective_samples,
+                    configured_rooms,
+                    outdoor_temperature_c=outdoor_temperature,
+                    outdoor_humidity_percent=outdoor_humidity,
+                    current_room_temperatures={},
+                ),
+                "learning_questions": build_learning_questions(
+                    retrospective_samples,
+                    configured_rooms,
+                    self.learning_answers,
+                ),
+                "occupancy_gain_learning": build_occupancy_gain_model(
+                    self.learning_answers,
+                    snapshot.get("stage6_gain_model", {}),
+                ),
+            }
+            self._recorder_learning_cache_key = recorder_learning_cache_key
+
+        legacy_ventilation = copy.deepcopy(
+            self._recorder_learning_cache.get("legacy_ventilation", {})
+        )
+        for room in configured_rooms:
+            room_id = str(room.get("id", "unknown"))
+            room_result = (legacy_ventilation.get("rooms") or {}).get(room_id)
+            if not isinstance(room_result, dict):
+                continue
+            ach = _as_float(room_result.get("ach_estimate"))
+            volume = _as_float(room_result.get("volume_m3"))
+            live_room = (snapshot.get("rooms") or {}).get(room_id) or {}
+            room_temperature = _as_float(live_room.get("temperature"))
+            delta_t = (
+                room_temperature - outdoor_temperature
+                if room_temperature is not None and outdoor_temperature is not None
+                else None
+            )
+            room_result["sensible_ventilation_heat_loss_w"] = (
+                round(0.333 * ach * volume * delta_t, 1)
+                if ach is not None and volume is not None and volume > 0
+                and delta_t is not None and delta_t > 0
+                else None
+            )
+
+        retrospective_cache_key = (
+            sample_fingerprint,
+            room_analysis_fingerprint,
+            weather_fingerprint[0],
         )
         if retrospective_cache_key != self._retrospective_ventilation_cache_key:
             self._retrospective_ventilation_cache = build_retrospective_ventilation_learning(
                 retrospective_samples,
                 configured_rooms,
-                outdoor_temperature_c=outdoor,
+                outdoor_temperature_c=outdoor_temperature,
             )
             self._retrospective_ventilation_cache_key = retrospective_cache_key
         snapshot["ventilation_learning"] = dict(self._retrospective_ventilation_cache or {})
         snapshot["ventilation_learning"]["legacy_interval_analysis"] = legacy_ventilation
-        snapshot["learning_questions"] = build_learning_questions(
-            self._identification_dataset_samples or [],
-            configured_rooms,
-            self.learning_answers,
+        snapshot["learning_questions"] = copy.deepcopy(
+            self._recorder_learning_cache.get("learning_questions", {})
         )
-        snapshot["occupancy_gain_learning"] = build_occupancy_gain_model(
-            self.learning_answers,
-            snapshot.get("stage6_gain_model", {}),
+        snapshot["occupancy_gain_learning"] = copy.deepcopy(
+            self._recorder_learning_cache.get("occupancy_gain_learning", {})
         )
 
     async def async_answer_learning_question(self, event_id: str, answer: str, notes: str = "") -> None:
@@ -799,6 +865,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             raise ValueError("Unsupported learning answer")
         event = next(item for item in questions.get("recent_questions", []) if item.get("event_id") == event_id)
         self.learning_answers[event_id] = {"event": event, "answer": answer, "notes": str(notes or "")[:500], "answered_at": dt_util.utcnow().isoformat(), "label_type": "user_confirmed_context_not_heat_measurement"}
+        self._learning_answers_revision += 1
         await self._learning_store.async_save({"answers": self.learning_answers, "notification_signature": self._learning_notification_signature})
         updated = dict(self.data or {})
         updated["learning_questions"] = build_learning_questions(self._identification_dataset_samples or [], self.entry.options.get(CONF_ROOMS, []), self.learning_answers)

@@ -296,7 +296,9 @@ def test_dashboard_uses_on_demand_websocket_instead_of_recorder_payload_entities
     register = _module_function(integration, "_async_register_dashboard_websocket")
     source = ast.unparse(register)
     assert "websocket_api.async_register_command" in source
-    assert "_build_overview_attributes" in source
+    assert "_dashboard_data_cache" in source
+    assert "dict(snapshot)" in source
+    assert "_build_overview_attributes" not in source
     assert "connection.send_result" in source
 
     card = (ROOT / "custom_components" / "heating_intelligence" / "www" / "heating-intelligence-card.js").read_text(encoding="utf-8")

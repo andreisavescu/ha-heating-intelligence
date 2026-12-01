@@ -1403,6 +1403,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
         prediction_rooms = {}
         learned_room_models = {}
+        room_analytics_inputs = {}
         floor_analysis = {
             "ground_floor": {"active_rooms": 0, "pump_running": bool(result["pumps"].get("ground_floor", {}).get("running")), "pump_power_w": result["pumps"].get("ground_floor", {}).get("power")},
             "upstairs": {"active_rooms": 0, "pump_running": bool(result["pumps"].get("upstairs", {}).get("running")), "pump_power_w": result["pumps"].get("upstairs", {}).get("power")},
@@ -1440,7 +1441,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 now_local,
                 continuity_gap,
             )
-            stats = room_statistics(room_history, now_local)
             window_open = bool(window and window.state == "on")
             window_state_known = bool(window_id and window and window.state not in ("unknown", "unavailable"))
             if room_history.get("window_open_demand_date") != local_date:
@@ -1457,14 +1457,20 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 window_state_known=window_state_known,
                 demand_state_known=demand_state_known,
             )
-            thermal = thermal_statistics(room_history, now_local)
-            learned_model = build_room_thermal_model(room_history, now_local, temperature_value, demand_active, bool(ac_power_entity), ac_heating_active, window_open, window_state_known, bool(window_id), demand_state_known)
-            learned_room_models[room_id] = learned_model
+            room_analytics_inputs[room_id] = {
+                "history": room_history,
+                "now": now_local,
+                "temperature": temperature_value,
+                "demand": demand_active,
+                "ac_power_sensor_configured": bool(ac_power_entity),
+                "external_heating_active": ac_heating_active,
+                "window_open": window_open,
+                "window_state_known": window_state_known,
+                "window_contact_configured": bool(window_id),
+                "demand_state_known": demand_state_known,
+            }
             floor = room.get(CONF_FLOOR, "unassigned")
             floor_data = floor_analysis.setdefault(floor, {"active_rooms": 0})
-            daily_key = "room_demand_" + room_id
-            demand_seconds = stats["demand_seconds_today"]
-            daily[daily_key] = demand_seconds
             if demand_active:
                 floor_data["active_rooms"] = int(floor_data.get("active_rooms", 0)) + 1
             prediction_rooms[room_id] = {
@@ -1489,9 +1495,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "demand_entity": demand_entity,
                 "demand_state": demand_state,
                 "demand": demand_active,
-                **stats,
-                **thermal,
-                "thermal_model": learned_model,
+                "thermal_model": None,
                 "window_open_demand_seconds_today": round(float(room_history.get("window_open_demand_seconds_today", 0))),
                 "temperature_history": [
                     {"time": sample.get("time"), "temperature": sample.get("temperature"),
@@ -1514,6 +1518,24 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "daily_demand_seconds": round(demand_seconds),
                 "demand_history": [{"start": item.get("start"), "end": item.get("end"), "duration_seconds": item.get("duration_seconds")} for item in room_history.get("cycles", []) if item.get("start") and item.get("end")][-500:] + ([{"start": room_history.get("cycle_start"), "end": now_local.isoformat(), "duration_seconds": max(0, (now_local - dt_util.parse_datetime(room_history["cycle_start"])).total_seconds()), "active": True}] if room_history.get("last_demand") is True and room_history.get("cycle_start") else []),
             }
+        room_analytics_started = time.perf_counter()
+        room_analytics = await self.hass.async_add_executor_job(
+            _build_room_analytics, room_analytics_inputs
+        )
+        room_analytics_duration = time.perf_counter() - room_analytics_started
+        if room_analytics_duration >= 1.0:
+            _LOGGER.warning(
+                "Room analytics executor build took %.3fs (rooms=%d)",
+                room_analytics_duration,
+                len(room_analytics),
+            )
+        for room_id, analysis in room_analytics.items():
+            room_snapshot = result["rooms"][room_id]
+            room_snapshot.update(analysis["statistics"])
+            room_snapshot.update(analysis["thermal"])
+            room_snapshot["thermal_model"] = analysis["thermal_model"]
+            learned_room_models[room_id] = analysis["thermal_model"]
+            daily["room_demand_" + room_id] = analysis["statistics"]["demand_seconds_today"]
         finish_stage("room_snapshots_and_room_models")
         result["ufh_hydraulics"] = build_ufh_hydraulic_snapshot(
             self.entry.options.get("ufh_circuits", []),
@@ -1986,8 +2008,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             "rooms": result.get("rooms", {}),
         })
         result["system_history"] = self._history.get("system_samples", [])
+        finish_stage("audits_and_energy_allocation")
         cached_validation = self._history.get("recorder_history_summary") or {}
         await self._async_apply_physical_model_experiments(result, cached_validation)
+        finish_stage("physical_model_experiments")
         save_due = (
             self._last_history_save_at is None
             or (now - self._last_history_save_at).total_seconds()
@@ -2001,10 +2025,21 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # the large room/diagnostic view on the Home Assistant event loop.
         from .sensor import _build_overview_attributes
 
-        finish_stage("audits_energy_allocation_and_dashboard_snapshot")
         dashboard_snapshot = dict(result)
-        dashboard_snapshot.update(_build_overview_attributes(dashboard_snapshot))
+        dashboard_started = time.perf_counter()
+        dashboard_attributes = await self.hass.async_add_executor_job(
+            _build_overview_attributes, dashboard_snapshot
+        )
+        dashboard_duration = time.perf_counter() - dashboard_started
+        if dashboard_duration >= 1.0:
+            _LOGGER.warning(
+                "Dashboard overview materialization took %.3fs (rooms=%d)",
+                dashboard_duration,
+                len(result.get("rooms", {})),
+            )
+        dashboard_snapshot.update(dashboard_attributes)
         self._dashboard_data_cache = dashboard_snapshot
+        finish_stage("dashboard_snapshot_materialization")
 
         update_duration = time.perf_counter() - update_started
         if update_duration >= 1.0:
@@ -2031,3 +2066,28 @@ def _as_float(value):
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
+
+def _build_room_analytics(room_inputs: dict) -> dict:
+    """Build read-only per-room analytics in one executor job."""
+    results = {}
+    for room_id, inputs in room_inputs.items():
+        room_history = inputs["history"]
+        now = inputs["now"]
+        results[room_id] = {
+            "statistics": room_statistics(room_history, now),
+            "thermal": thermal_statistics(room_history, now),
+            "thermal_model": build_room_thermal_model(
+                room_history,
+                now,
+                inputs["temperature"],
+                inputs["demand"],
+                inputs["ac_power_sensor_configured"],
+                inputs["external_heating_active"],
+                inputs["window_open"],
+                inputs["window_state_known"],
+                inputs["window_contact_configured"],
+                inputs["demand_state_known"],
+            ),
+        }
+    return results
+

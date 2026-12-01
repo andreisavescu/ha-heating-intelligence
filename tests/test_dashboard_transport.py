@@ -23,8 +23,9 @@ def test_dashboard_websocket_returns_full_overview_data_on_demand():
     source = ast.unparse(register)
     assert "websocket_api.websocket_command" in source
     assert "get_dashboard_data" in source
-    assert "_build_overview_attributes" in source
-    assert "snapshot.update(_build_overview_attributes(snapshot))" in source
+    assert "_dashboard_data_cache" in source
+    assert "connection.send_result" in source
+    assert "_build_overview_attributes" not in source
     assert "connection.send_result" in source
 
 def test_overview_card_uses_websocket_data_before_legacy_payload_chunks():
@@ -32,6 +33,8 @@ def test_overview_card_uses_websocket_data_before_legacy_payload_chunks():
     assert "_requestDashboardData()" in source
     assert "heating_intelligence/get_dashboard_data" in source
     assert "this._dashboardData" in source
+    assert "sourceUpdatedAt !== this._dashboardSourceUpdatedAt" in source
+    assert "now - (this._dashboardLastRequestAt || 0) < 10000" in source
     assert "if (this._dashboardData && typeof this._dashboardData === \"object\") return this._dashboardData;" in source
 
 def test_websocket_snapshot_uses_the_same_complete_overview_contract():
@@ -42,3 +45,14 @@ def test_websocket_snapshot_uses_the_same_complete_overview_contract():
     assert "learning_questions" in source
     assert "ufh_hydraulics" in source
     assert "predictions" in source
+
+
+def test_coordinator_materializes_dashboard_snapshot_once_and_profiles_update_duration():
+    tree = ast.parse((ROOT / "custom_components" / "heating_intelligence" / "coordinator.py").read_text(encoding="utf-8"))
+    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "HeatingIntelligenceCoordinator")
+    method = next(node for node in cls.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "_async_update_data")
+    source = ast.unparse(method)
+    assert "_build_overview_attributes" in source
+    assert "self._dashboard_data_cache = dashboard_snapshot" in source
+    assert "update_started = time.perf_counter()" in source
+    assert "Heating Intelligence coordinator update took" in source

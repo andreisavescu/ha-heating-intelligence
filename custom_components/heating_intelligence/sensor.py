@@ -24,7 +24,13 @@ from .const import (
 from .coordinator import HeatingIntelligenceCoordinator
 from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin
 from .insights import build_heating_insights
-from .recorder_payloads import OVERVIEW_ATTRIBUTE_MAX_BYTES, limit_recorder_attributes
+from .recorder_payloads import (
+    DIAGNOSTIC_PAYLOAD_PARTS,
+    OVERVIEW_ATTRIBUTE_MAX_BYTES,
+    OVERVIEW_PAYLOAD_PARTS,
+    limit_recorder_attributes,
+    serialize_payload_chunks,
+)
 
 
 # Human-readable calculation metadata surfaced in Home Assistant entity details.

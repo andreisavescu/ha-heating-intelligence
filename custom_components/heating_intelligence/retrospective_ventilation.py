@@ -7,6 +7,7 @@ timestamps after the event. Results are exploratory and never promoted to RC inp
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Any
@@ -90,39 +91,101 @@ def _fit_open_window_ach(points: list[tuple[datetime, float]]) -> dict:
     }
 
 
+def _nearest_before(points: list[tuple[datetime, float]], stamps: list[datetime],
+                    target: datetime, minimum: datetime) -> tuple[datetime, float] | None:
+    index = bisect_right(stamps, target) - 1
+    if index < 0 or stamps[index] < minimum:
+        return None
+    return points[index]
+
+
+def _nearest_after(points: list[tuple[datetime, float]], stamps: list[datetime],
+                   target: datetime, maximum: datetime) -> tuple[datetime, float] | None:
+    index = bisect_right(stamps, target)
+    if index >= len(points) or stamps[index] > maximum:
+        return None
+    return points[index]
+
+
 def build_retrospective_ventilation_learning(
     samples: list[dict],
     rooms: list[dict],
     outdoor_temperature_c: float | None = None,
     maximum_sensor_lag_minutes: float = MAX_SENSOR_LAG_MINUTES,
 ) -> dict:
-    """Pair window events with dense CO2 and delayed temperature/humidity updates."""
-    ordered = sorted(
-        (sample for sample in samples if _stamp(sample.get("timestamp")) is not None),
-        key=lambda sample: _stamp(sample.get("timestamp")),
-    )
+    """Pair window events with dense CO2 and delayed temperature/humidity updates.
+
+    Recorder observations are indexed once per room. Event lookups then use
+    binary search instead of rescanning the complete history for every event.
+    """
+    parsed_samples = []
+    for sample in samples:
+        stamp = _stamp(sample.get("timestamp"))
+        if stamp is not None:
+            parsed_samples.append((stamp, sample))
+    parsed_samples.sort(key=lambda item: item[0])
+
     room_results: dict[str, dict] = {}
     total_events = 0
     rooms_with_estimates = 0
+    sensor_lag = timedelta(minutes=maximum_sensor_lag_minutes)
+
     for room in rooms:
         rid = str(room.get("id", "unknown"))
         volume = _number(room.get("volume_m3"))
         rows = []
-        for sample in ordered:
-            data = (sample.get("rooms") or {}).get(rid) or {}
-            rows.append((_stamp(sample.get("timestamp")), data, sample.get("channels") or {}))
-        transitions = []
+        window_transitions = []
         previous_state = None
-        for stamp, data, _channels in rows:
+        co2_points: list[tuple[datetime, float]] = []
+        temperature_points: list[tuple[datetime, float]] = []
+        humidity_points: list[tuple[datetime, float]] = []
+        outdoor_points: list[tuple[datetime, float]] = []
+
+        for sample_stamp, sample in parsed_samples:
+            data = (sample.get("rooms") or {}).get(rid) or {}
+            channels = sample.get("channels") or {}
+            rows.append((sample_stamp, data, channels))
+
             state = _window(data.get("window"))
-            source_stamp = _stamp(data.get("window_timestamp")) or stamp
+            source_stamp = _stamp(data.get("window_timestamp")) or sample_stamp
             if state is not None and previous_state is not None and state != previous_state:
-                transitions.append((source_stamp, state))
+                window_transitions.append((source_stamp, state))
             if state is not None:
                 previous_state = state
+
+            co2_stamp = _stamp(data.get("co2_timestamp"))
+            co2_value = _number(data.get("co2"))
+            if co2_stamp is not None and co2_value is not None:
+                co2_points.append((co2_stamp, co2_value))
+
+            temp_stamp = _stamp(data.get("temperature_timestamp"))
+            temp_value = _number(data.get("temperature"))
+            if temp_stamp is not None and temp_value is not None:
+                temperature_points.append((temp_stamp, temp_value))
+
+            humidity_stamp = _stamp(data.get("humidity_timestamp"))
+            humidity_value = _number(data.get("humidity"))
+            if humidity_stamp is not None and humidity_value is not None:
+                humidity_points.append((humidity_stamp, humidity_value))
+
+            outside_stamp = _stamp(channels.get("outdoor_temperature_timestamp"))
+            outside_value = _number(channels.get("outdoor_temperature"))
+            if outside_stamp is not None and outside_value is not None:
+                outdoor_points.append((outside_stamp, outside_value))
+
+        # Source timestamps can differ from the enclosing Recorder sample time.
+        co2_points.sort(key=lambda item: item[0])
+        temperature_points.sort(key=lambda item: item[0])
+        humidity_points.sort(key=lambda item: item[0])
+        outdoor_points.sort(key=lambda item: item[0])
+        co2_stamps = [item[0] for item in co2_points]
+        temperature_stamps = [item[0] for item in temperature_points]
+        humidity_stamps = [item[0] for item in humidity_points]
+        outdoor_stamps = [item[0] for item in outdoor_points]
+
         events = []
         opened_at = None
-        for stamp, is_open in transitions:
+        for stamp, is_open in window_transitions:
             if is_open:
                 opened_at = stamp
             elif opened_at is not None and stamp > opened_at:
@@ -134,59 +197,53 @@ def build_retrospective_ventilation_learning(
             duration_minutes = (closed_at - opened_at).total_seconds() / 60
             if duration_minutes <= 0 or duration_minutes > 240:
                 continue
-            co2_by_stamp = {}
-            for sample_stamp, data, _channels in rows:
-                co2_stamp = _stamp(data.get("co2_timestamp"))
-                co2_value = _number(data.get("co2"))
-                if co2_stamp and co2_value is not None and opened_at <= co2_stamp <= closed_at:
-                    co2_by_stamp[co2_stamp] = co2_value
+
+            co2_start = bisect_left(co2_stamps, opened_at)
+            co2_end = bisect_right(co2_stamps, closed_at)
+            co2_by_stamp = dict(co2_points[co2_start:co2_end])
             co2_fit = _fit_open_window_ach(list(co2_by_stamp.items()))
 
-            before_temp = None
-            after_temp = None
-            before_rh = None
-            after_rh = None
+            before_temp = _nearest_before(
+                temperature_points, temperature_stamps, opened_at, opened_at - sensor_lag
+            )
+            after_temp = _nearest_after(
+                temperature_points, temperature_stamps, closed_at, closed_at + sensor_lag
+            )
+            before_rh = _nearest_before(
+                humidity_points, humidity_stamps, opened_at, opened_at - sensor_lag
+            )
+            after_rh = _nearest_after(
+                humidity_points, humidity_stamps, closed_at, closed_at + sensor_lag
+            )
             outdoor_at_open = _number(outdoor_temperature_c)
-            for sample_stamp, data, channels in rows:
-                temp_stamp = _stamp(data.get("temperature_timestamp"))
-                temp_value = _number(data.get("temperature"))
-                if temp_stamp and temp_value is not None:
-                    if (temp_stamp <= opened_at and (opened_at - temp_stamp).total_seconds() <= maximum_sensor_lag_minutes * 60
-                            and (before_temp is None or temp_stamp > before_temp[0])):
-                        before_temp = (temp_stamp, temp_value)
-                    if closed_at < temp_stamp <= closed_at + timedelta(minutes=maximum_sensor_lag_minutes):
-                        if after_temp is None or temp_stamp < after_temp[0]:
-                            after_temp = (temp_stamp, temp_value)
-                rh_stamp = _stamp(data.get("humidity_timestamp"))
-                rh_value = _number(data.get("humidity"))
-                if rh_stamp and rh_value is not None:
-                    if (rh_stamp <= opened_at and (opened_at - rh_stamp).total_seconds() <= maximum_sensor_lag_minutes * 60
-                            and (before_rh is None or rh_stamp > before_rh[0])):
-                        before_rh = (rh_stamp, rh_value)
-                    if closed_at < rh_stamp <= closed_at + timedelta(minutes=maximum_sensor_lag_minutes):
-                        if after_rh is None or rh_stamp < after_rh[0]:
-                            after_rh = (rh_stamp, rh_value)
-                outside_stamp = _stamp(channels.get("outdoor_temperature_timestamp"))
-                outside_value = _number(channels.get("outdoor_temperature"))
-                if outside_stamp and outside_value is not None and outside_stamp <= opened_at:
-                    if opened_at - timedelta(minutes=maximum_sensor_lag_minutes) <= outside_stamp <= opened_at:
-                        outdoor_at_open = outside_value
+            outside = _nearest_before(
+                outdoor_points, outdoor_stamps, opened_at, opened_at - sensor_lag
+            )
+            if outside is not None:
+                outdoor_at_open = outside[1]
 
             ach = co2_fit.get("ach")
             indoor_at_open = before_temp[1] if before_temp else None
-            delta_t = indoor_at_open - outdoor_at_open if indoor_at_open is not None and outdoor_at_open is not None else None
+            delta_t = (
+                indoor_at_open - outdoor_at_open
+                if indoor_at_open is not None and outdoor_at_open is not None else None
+            )
             heat_loss_w = (
                 0.333 * ach * volume * delta_t
-                if ach is not None and volume is not None and volume > 0 and delta_t is not None and delta_t > 0
+                if ach is not None and volume is not None and volume > 0
+                and delta_t is not None and delta_t > 0
                 else None
             )
-            event_energy_wh = heat_loss_w * duration_minutes / 60 if heat_loss_w is not None else None
+            event_energy_wh = (
+                heat_loss_w * duration_minutes / 60 if heat_loss_w is not None else None
+            )
             humidity_change = None
             if before_rh and after_rh and before_temp and after_temp:
                 ah_before = _absolute_humidity(before_temp[1], before_rh[1])
                 ah_after = _absolute_humidity(after_temp[1], after_rh[1])
                 if ah_before is not None and ah_after is not None:
                     humidity_change = round(ah_after - ah_before, 2)
+
             room_events.append({
                 "opened_at": opened_at.isoformat(),
                 "closed_at": closed_at.isoformat(),
@@ -206,8 +263,12 @@ def build_retrospective_ventilation_learning(
                 "status": "event_heat_loss_candidate_available" if event_energy_wh is not None else co2_fit["status"],
                 "interpretation": "Exploratory sensible heat required to warm replacement air during the confirmed open interval; not the measured room-temperature drop.",
             })
+
         total_events += len(room_events)
-        valid_ach = [event["co2_fit"]["ach"] for event in room_events if event["co2_fit"].get("ach") is not None]
+        valid_ach = [
+            event["co2_fit"]["ach"] for event in room_events
+            if event["co2_fit"].get("ach") is not None
+        ]
         if valid_ach:
             rooms_with_estimates += 1
         room_results[rid] = {

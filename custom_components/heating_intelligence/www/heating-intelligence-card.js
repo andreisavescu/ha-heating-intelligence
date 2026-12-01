@@ -12,14 +12,19 @@ class HeatingIntelligenceCard extends HTMLElement {
   }
   set hass(hass) {
     this._hass = hass;
-    this._requestDashboardData();
+    const source = hass?.states?.[this._config?.entity];
+    const sourceUpdatedAt = source?.last_updated || source?.last_changed || null;
+    if (!this._dashboardData || sourceUpdatedAt !== this._dashboardSourceUpdatedAt) {
+      this._dashboardSourceUpdatedAt = sourceUpdatedAt;
+      this._requestDashboardData();
+    }
     if (this.shadowRoot?.activeElement?.matches("select, .info-button")) { this._pendingRender = true; return; }
     this._render();
   }
   _requestDashboardData() {
     if (!this._hass?.callWS || !this._config?.entity || this._dashboardRequestPending) return;
     const now = Date.now();
-    if (this._dashboardData && now - (this._dashboardLastRequestAt || 0) < 5000) return;
+    if (this._dashboardData && now - (this._dashboardLastRequestAt || 0) < 10000) return;
     this._dashboardRequestPending = true;
     this._dashboardLastRequestAt = now;
     this._hass.callWS({

@@ -1442,6 +1442,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     "estimated_from_presence_and_configured_wattage"
                     if presence_known else "presence_unavailable_or_not_configured"
                 ),
+                "internal_gain_method": "presence_sensor_times_configured_sensible_wattage",
                 "internal_gain_assumption_w": assumed_gain_w,
                 "presence_occupied_seconds_today": round(float(gain_history.get("occupied_seconds_today", 0.0))),
                 "co2_ppm": co2_value,

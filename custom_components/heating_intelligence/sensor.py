@@ -24,6 +24,7 @@ from .const import (
     CONF_HEATING_GAS_ENTITY, CONF_DHW_GAS_ENTITY,
 )
 from .coordinator import HeatingIntelligenceCoordinator
+from .ufh_hydraulics import allocate_room_active_flow
 from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin, house_device_info, room_device_info
 from .insights import build_heating_insights
 _LOGGER = logging.getLogger(__name__)
@@ -506,25 +507,7 @@ class RoomActiveUfhFlowSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
 
     def _allocation(self):
         circuits = (self.coordinator.data.get("ufh_hydraulics") or {}).get("circuits") or {}
-        total = 0.0
-        allocations = []
-        for circuit_id, circuit in circuits.items():
-            served = [rid for rid in (circuit.get("served_rooms") or []) if rid]
-            if self.room_id not in served or not circuit.get("flow_active"):
-                continue
-            flow = max(0.0, float(circuit.get("active_configured_flow_l_min") or 0.0))
-            if flow <= 0:
-                continue
-            share = flow / len(served)
-            total += share
-            allocations.append({
-                "circuit_id": circuit_id,
-                "circuit_name": circuit.get("name", circuit_id),
-                "active_circuit_flow_l_min": flow,
-                "served_rooms": served,
-                "room_share_l_min": round(share, 3),
-            })
-        return round(total, 3), allocations
+        return allocate_room_active_flow(circuits, self.room_id)
 
     @property
     def native_value(self):

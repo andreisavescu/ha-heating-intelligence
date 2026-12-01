@@ -124,6 +124,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self.ufh_circuit_state: dict[str, dict] = {}
         self._historical_validation_task = None
         self._recorder_history_attempted = False
+        self._retrospective_ventilation_cache_key = None
+        self._retrospective_ventilation_cache = None
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -756,11 +758,25 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 for room_id, room_data in (snapshot.get("rooms") or {}).items()
             },
         )
-        snapshot["ventilation_learning"] = build_retrospective_ventilation_learning(
-            self._identification_dataset_samples or [],
-            configured_rooms,
-            outdoor_temperature_c=outdoor,
+        retrospective_samples = self._identification_dataset_samples or []
+        retrospective_cache_key = (
+            id(self._identification_dataset_samples),
+            len(retrospective_samples),
+            retrospective_samples[0].get("timestamp") if retrospective_samples else None,
+            retrospective_samples[-1].get("timestamp") if retrospective_samples else None,
+            tuple(
+                (str(room.get("id", "unknown")), _as_float(room.get("volume_m3")))
+                for room in configured_rooms
+            ),
         )
+        if retrospective_cache_key != self._retrospective_ventilation_cache_key:
+            self._retrospective_ventilation_cache = build_retrospective_ventilation_learning(
+                retrospective_samples,
+                configured_rooms,
+                outdoor_temperature_c=outdoor,
+            )
+            self._retrospective_ventilation_cache_key = retrospective_cache_key
+        snapshot["ventilation_learning"] = dict(self._retrospective_ventilation_cache or {})
         snapshot["ventilation_learning"]["legacy_interval_analysis"] = legacy_ventilation
         snapshot["learning_questions"] = build_learning_questions(
             self._identification_dataset_samples or [],

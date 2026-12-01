@@ -1,3 +1,6 @@
+from datetime import datetime, timedelta, timezone
+
+import custom_components.heating_intelligence.retrospective_ventilation as ventilation
 from custom_components.heating_intelligence.retrospective_ventilation import build_retrospective_ventilation_learning
 
 
@@ -59,3 +62,38 @@ def test_window_event_without_co2_decay_is_still_retained():
     )
     assert result["window_events_detected"] == 1
     assert result["rooms"]["bedroom"]["events"][0]["co2_fit"]["ach"] is None
+
+
+
+def test_large_history_indexes_sensor_observations_once(monkeypatch):
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    samples = []
+    for event_index in range(12):
+        opened = start + timedelta(hours=event_index)
+        samples.extend([
+            _sample((opened - timedelta(minutes=1)).isoformat(), "off"),
+            _sample(opened.isoformat(), "on", co2=1200),
+            _sample((opened + timedelta(minutes=3)).isoformat(), "on", co2=900),
+            _sample((opened + timedelta(minutes=6)).isoformat(), "on", co2=700),
+            _sample((opened + timedelta(minutes=7)).isoformat(), "off"),
+            _sample((opened + timedelta(minutes=17)).isoformat(), "off", temp=20.8,
+                    humidity=46),
+        ])
+
+    original_stamp = ventilation._stamp
+    stamp_calls = 0
+
+    def counted_stamp(value):
+        nonlocal stamp_calls
+        stamp_calls += 1
+        return original_stamp(value)
+
+    monkeypatch.setattr(ventilation, "_stamp", counted_stamp)
+    result = build_retrospective_ventilation_learning(
+        samples, [{"id": "bedroom", "volume_m3": 50}], outdoor_temperature_c=5
+    )
+
+    assert result["window_events_detected"] == 12
+    # Timestamp parsing should scale with Recorder rows, not rows multiplied
+    # by the number of detected window events.
+    assert stamp_calls <= len(samples) * 7

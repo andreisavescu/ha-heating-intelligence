@@ -443,7 +443,9 @@ def test_malformed_persisted_modulation_room_ledgers_are_sanitized():
     same_iso_week = today.isocalendar()[:2] == yesterday.isocalendar()[:2]
     expected_weekly = 2.0 if same_iso_week else 0.75
     assert result["boiler_modulation_weekly_room_energy_kwh"] == {"living": expected_weekly}
-    assert result["boiler_modulation_monthly_room_energy_kwh"] == {"living": 2.0}
+    same_calendar_month = (today.year, today.month) == (yesterday.year, yesterday.month)
+    expected_monthly = 2.0 if same_calendar_month else 0.75
+    assert result["boiler_modulation_monthly_room_energy_kwh"] == {"living": expected_monthly}
 
 
 def test_daily_room_energy_reader_unwraps_only_redundant_matching_date_layer():

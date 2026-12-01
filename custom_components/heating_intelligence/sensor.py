@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from types import SimpleNamespace
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass, SensorDeviceClass
@@ -24,6 +26,9 @@ from .const import (
 from .coordinator import HeatingIntelligenceCoordinator
 from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin
 from .insights import build_heating_insights
+_LOGGER = logging.getLogger(__name__)
+
+
 from .recorder_payloads import (
     DIAGNOSTIC_PAYLOAD_PARTS,
     OVERVIEW_ATTRIBUTE_MAX_BYTES,
@@ -890,13 +895,19 @@ class WaterTemperatureSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
 
 
 class RoomModulationPowerSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
-    """Live room heat-power estimate allocated from calibrated boiler modulation."""
+    """Live room heat-power estimate allocated from calibrated boiler modulation.
+
+    Keep the per-entity getter intentionally cheap. Instrument the getters
+    separately from Home Assistant's overall entity-write timing so a slow
+    HA state update can be distinguished from slow sensor calculations.
+    """
 
     _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "W"
     _attr_icon = "mdi:heat-wave"
+    _SLOW_PROPERTY_THRESHOLD_SECONDS = 0.1
 
     def __init__(self, coordinator, room_id: str, room_name: str) -> None:
         super().__init__(coordinator)
@@ -905,54 +916,72 @@ class RoomModulationPowerSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity
         self._attr_name = f"{room_name} Estimated Modulation Heating Power"
         self._attr_unique_id = f"{DOMAIN}_{room_id}_modulation_heating_power_w"
 
+    def _log_slow_property(self, property_name: str, started: float) -> None:
+        duration = time.perf_counter() - started
+        if duration >= self._SLOW_PROPERTY_THRESHOLD_SECONDS:
+            _LOGGER.warning(
+                "Room modulation sensor property %s took %.3f s (room=%s)",
+                property_name,
+                duration,
+                self.room_id,
+            )
+
     @property
     def native_value(self):
-        data = self.coordinator.data
-        experiment = data.get("boiler_energy_experiment", {})
-        circuits = data.get("ufh_hydraulics", {}).get("circuits", {})
-        rooms = data.get("rooms", {})
-        output_kw = experiment.get(
-            "boiler_modulation_calibrated_output_kw",
-            experiment.get("boiler_modulation_estimated_output_kw"),
-        )
-        if output_kw is None or self.room_id not in rooms:
-            return None
-        output_w = max(0.0, float(output_kw)) * 1000.0
-        eligible = []
-        for circuit in circuits.values():
-            flow = max(0.0, float(
-                circuit.get("active_configured_flow_l_min")
-                or circuit.get("configured_flow_l_min") or 0.0
-            ))
-            served = [
-                room_id for room_id in (circuit.get("served_rooms") or [])
-                if room_id in rooms
-            ]
-            if circuit.get("flow_active") and flow > 0 and served:
-                eligible.append((flow, served))
-        total_flow = sum(flow for flow, _ in eligible)
-        if output_w <= 0 or total_flow <= 0:
-            return 0.0
-        room_power = 0.0
-        for flow, served in eligible:
-            if self.room_id in served:
-                room_power += output_w * flow / total_flow / len(served)
-        return round(room_power, 1)
+        started = time.perf_counter()
+        try:
+            data = self.coordinator.data
+            experiment = data.get("boiler_energy_experiment", {})
+            circuits = data.get("ufh_hydraulics", {}).get("circuits", {})
+            rooms = data.get("rooms", {})
+            output_kw = experiment.get(
+                "boiler_modulation_calibrated_output_kw",
+                experiment.get("boiler_modulation_estimated_output_kw"),
+            )
+            if output_kw is None or self.room_id not in rooms:
+                return None
+            output_w = max(0.0, float(output_kw)) * 1000.0
+            eligible = []
+            for circuit in circuits.values():
+                flow = max(0.0, float(
+                    circuit.get("active_configured_flow_l_min")
+                    or circuit.get("configured_flow_l_min") or 0.0
+                ))
+                served = [
+                    room_id for room_id in (circuit.get("served_rooms") or [])
+                    if room_id in rooms
+                ]
+                if circuit.get("flow_active") and flow > 0 and served:
+                    eligible.append((flow, served))
+            total_flow = sum(flow for flow, _ in eligible)
+            if output_w <= 0 or total_flow <= 0:
+                return 0.0
+            room_power = 0.0
+            for flow, served in eligible:
+                if self.room_id in served:
+                    room_power += output_w * flow / total_flow / len(served)
+            return round(room_power, 1)
+        finally:
+            self._log_slow_property("native_value", started)
 
     @property
     def extra_state_attributes(self):
-        experiment = self.coordinator.data.get("boiler_energy_experiment", {})
-        return {
-            "estimate": True,
-            "method": "Gas-calibrated boiler output from modulation, allocated by active configured UFH flow and split equally among each circuit's served rooms.",
-            "source": "boiler_modulation",
-            "modulation_percent": experiment.get("boiler_modulation_percent"),
-            "boiler_output_kw": experiment.get("boiler_modulation_calibrated_output_kw")
-                if experiment.get("boiler_modulation_calibrated_output_kw") is not None
-                else experiment.get("boiler_modulation_estimated_output_kw"),
-            "calibration_factor": experiment.get("boiler_calibration_factor"),
-            **_calculation_attributes("boiler_modulation_calibrated_output_kw"),
-        }
+        started = time.perf_counter()
+        try:
+            experiment = self.coordinator.data.get("boiler_energy_experiment", {})
+            return {
+                "estimate": True,
+                "method": "Gas-calibrated boiler output from modulation, allocated by active configured UFH flow and split equally among each circuit's served rooms.",
+                "source": "boiler_modulation",
+                "modulation_percent": experiment.get("boiler_modulation_percent"),
+                "boiler_output_kw": experiment.get("boiler_modulation_calibrated_output_kw")
+                    if experiment.get("boiler_modulation_calibrated_output_kw") is not None
+                    else experiment.get("boiler_modulation_estimated_output_kw"),
+                "calibration_factor": experiment.get("boiler_calibration_factor"),
+                **_calculation_attributes("boiler_modulation_calibrated_output_kw"),
+            }
+        finally:
+            self._log_slow_property("extra_state_attributes", started)
 
 
 class RoomTemperatureSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):

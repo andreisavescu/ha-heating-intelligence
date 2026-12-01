@@ -226,7 +226,16 @@ def test_large_diagnostic_payloads_are_prebuilt_in_executor_and_refreshed_slowly
     sensors = _tree(SENSOR)
     builder = _module_function(sensors, "build_diagnostic_payload_cache")
     assert _calls(builder, "serialize_payload_chunks")
-    source_list = ast.unparse(_module_function(sensors, "build_diagnostic_payload_cache"))
+    source_assignment = next(
+        node for node in sensors.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "DIAGNOSTIC_PAYLOAD_SOURCES"
+            for target in node.targets
+        )
+    )
+    source_list = ast.unparse(source_assignment.value)
     for source in (
         "physical_model_experiments_multizone_part_2",
         "physical_model_simulation_audit",

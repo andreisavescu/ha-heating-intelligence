@@ -159,6 +159,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._coupled_validation_cache_key = None
         self._coupled_validation_cache = None
         self._last_history_save_at = None
+        self._dashboard_data_cache: dict = {}
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -1192,6 +1193,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         """Return a snapshot and update pump cycle accounting on state transitions."""
+        update_started = time.perf_counter()
         now = dt_util.utcnow()
         local_date = dt_util.now().date().isoformat()
         last_update = self._history.get("last_update")
@@ -1978,6 +1980,25 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         if changed or save_due:
             await self._store.async_save(self._history)
             self._last_history_save_at = now
+        # Materialize the dashboard contract once per coordinator snapshot. The
+        # WebSocket handler only returns this cached object; it never rebuilds
+        # the large room/diagnostic view on the Home Assistant event loop.
+        from .sensor import _build_overview_attributes
+
+        dashboard_snapshot = dict(result)
+        dashboard_snapshot.update(_build_overview_attributes(dashboard_snapshot))
+        self._dashboard_data_cache = dashboard_snapshot
+
+        update_duration = time.perf_counter() - update_started
+        if update_duration >= 1.0:
+            _LOGGER.warning(
+                "Heating Intelligence coordinator update took %.3f s (rooms=%d, circuits=%d)",
+                update_duration,
+                len(result.get("rooms", {})),
+                len(self.entry.options.get("ufh_circuits", [])),
+            )
+        else:
+            _LOGGER.debug("Heating Intelligence coordinator update took %.3f s", update_duration)
         self._schedule_historical_validation(now)
         return result
 

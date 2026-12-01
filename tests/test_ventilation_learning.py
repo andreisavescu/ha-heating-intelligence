@@ -100,7 +100,7 @@ def test_humidity_decay_estimates_background_ach_from_closed_window_period():
     result = HUMIDITY_MODULE.estimate_room_humidity_ach(
         samples,
         {"id": "bedroom", "volume_m3": 32, "window_entity": "binary_sensor.window", "co2_entity": "sensor.co2"},
-        now=samples[-1]["timestamp"] and start + timedelta(hours=3),
+        now=start + timedelta(hours=3),
     )
     assert result["status"] == "humidity_decay_ach_candidate"
     assert result["ach"] == 0.5
@@ -109,13 +109,8 @@ def test_humidity_decay_estimates_background_ach_from_closed_window_period():
 
 
 def test_humidity_decay_requires_closed_window_and_observable_excess():
-    from custom_components.heating_intelligence.humidity_ach import (
-        absolute_humidity_g_m3,
-        estimate_room_humidity_ach,
-    )
-
     start = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
-    outdoor_ah = absolute_humidity_g_m3(5, 80)
+    outdoor_ah = HUMIDITY_MODULE.absolute_humidity_g_m3(5, 80)
     samples = []
     for index in range(37):
         stamp = start + timedelta(minutes=5 * index)
@@ -131,7 +126,7 @@ def test_humidity_decay_requires_closed_window_and_observable_excess():
             }},
         })
 
-    result = estimate_room_humidity_ach(
+    result = HUMIDITY_MODULE.estimate_room_humidity_ach(
         samples, {"id": "bedroom", "window_entity": "binary_sensor.window"},
         now=start + timedelta(hours=3),
     )

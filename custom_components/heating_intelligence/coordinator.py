@@ -684,7 +684,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 len(stage6_samples),
                 stage6_samples[0].get("timestamp") if stage6_samples else None,
                 stage6_samples[-1].get("timestamp") if stage6_samples else None,
-                id(absolute_parameters),
+                id(validation.get("absolute_parameter_identification")),
                 tuple(
                     (
                         str(room.get("id", "unknown")),

@@ -23,7 +23,13 @@ from .const import (
 from .coordinator import HeatingIntelligenceCoordinator
 from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin
 from .insights import build_heating_insights
-from .recorder_payloads import DIAGNOSTIC_PAYLOAD_PARTS, OVERVIEW_PAYLOAD_PARTS, serialize_payload_chunks
+from .recorder_payloads import (
+    DIAGNOSTIC_PAYLOAD_PARTS,
+    OVERVIEW_ATTRIBUTE_MAX_BYTES,
+    OVERVIEW_PAYLOAD_PARTS,
+    limit_recorder_attributes,
+    serialize_payload_chunks,
+)
 
 
 # Human-readable calculation metadata surfaced in Home Assistant entity details.
@@ -698,7 +704,7 @@ class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
         )
         # Retain compact, commonly consumed top-level values for automations.
         # The complete card contract is served by bounded JSON chunk entities.
-        return {
+        attributes = {
             "overview_payload_format": "json_chunks",
             "overview_payload_part_count": count,
             "overview_payload_characters": total_chars,
@@ -721,9 +727,7 @@ class HeatingOverviewSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
         room_json = json.dumps(rooms, ensure_ascii=True, separators=(",", ":"), default=str)
         if len(room_json) <= 7000:
             attributes["rooms"] = rooms
-        if len(json.dumps(attributes, ensure_ascii=True, separators=(",", ":"), default=str)) > 12000:
-            attributes.pop("rooms", None)
-        return attributes
+        return limit_recorder_attributes(attributes, OVERVIEW_ATTRIBUTE_MAX_BYTES)
 
 
 class AtticTemperatureSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):

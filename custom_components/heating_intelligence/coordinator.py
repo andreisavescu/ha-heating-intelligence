@@ -20,9 +20,8 @@ from .room_analytics import demand_is_active, room_statistics, update_room_histo
 from .thermal_analytics import record_temperature_sample, thermal_statistics
 from .efficiency_analytics import update_efficiency_history, efficiency_statistics
 from .advanced_diagnostics import build_advanced_diagnostics
-from .prediction_engine import build_predictions
+from .solar_gains import estimate_solar_gains
 from .floor_efficiency import build_floor_performance, weather_normalised_efficiency
-from .advanced_heating import update_advanced_history
 from .house_assessment import build_house_assessment
 from .building_audits import build_house_audit, build_thermal_readiness_audit, build_measurement_audit
 from .envelope_conductance import build_envelope_conductance, build_absolute_anchor_rooms
@@ -46,9 +45,7 @@ from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_
 from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
 from .retrospective_ventilation import build_retrospective_ventilation_learning
-from .learning_events import build_learning_questions
-from .occupancy_gain_learning import build_occupancy_gain_model
-from .thermal_experiments import build_physical_model_validation, build_predictive_forecast, build_what_if_simulator, build_simulation_audit, build_coupled_network_forecast, build_coupled_network_validation, select_predictive_forecast
+from .thermal_experiments import build_physical_model_validation, build_coupled_network_validation
 from .recorder_diagnostics import (
     RECORDER_HISTORY_ANALYSIS_VERSION,
     build_recorder_failure_summary,
@@ -98,6 +95,7 @@ from .const import (
     CONF_WATER_TEMPERATURE_ENTITY,
     CONF_RETURN_WATER_TEMPERATURE_ENTITY,
     CONF_WATER_FLOW_RATE_ENTITY,
+    CONF_WINDOWS,
     CONF_GROUND_FLOOR_THERMAL_OUTPUT_ENTITY,
     CONF_UPSTAIRS_THERMAL_OUTPUT_ENTITY,
     CONF_WINDOW_ENTITY,
@@ -131,9 +129,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
         self._store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_pump_history")
-        self._learning_store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_learning_feedback")
-        self.learning_answers: dict = {}
-        self._learning_notification_signature = ""
         self._history: dict = {"pumps": {}, "sync_mismatch_count": 0, "last_sync_result": "unknown"}
         self._calibration_dataset_samples: list[dict] = []
         self._identification_dataset_samples: list[dict] = []
@@ -147,11 +142,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._recorder_history_attempted = False
         self._retrospective_ventilation_cache_key = None
         self._retrospective_ventilation_cache = None
-        self._recorder_learning_cache_key = None
-        self._recorder_learning_cache = {}
         self._stage6_gain_cache_key = None
         self._stage6_gain_cache = None
-        self._learning_answers_revision = 0
         self._physical_analysis_lock = asyncio.Lock()
         self._envelope_inventory_cache = None
         self._stage3_thermal_capacity_cache_key = None
@@ -222,8 +214,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         boiler_energy_experiment = copy.deepcopy(
             self._history.get("boiler_energy_experiment", {})
         )
-        learning_answers = copy.deepcopy(self.learning_answers)
-        learning_answers_revision = self._learning_answers_revision
         captured_now_utc = dt_util.utcnow()
         async with self._physical_analysis_lock:
             await self.hass.async_add_executor_job(
@@ -235,8 +225,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 entry_id,
                 identification_samples,
                 boiler_energy_experiment,
-                learning_answers,
-                learning_answers_revision,
                 captured_now_utc,
             )
 
@@ -246,10 +234,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
     async def async_load_history(self) -> None:
         """Restore pump cycle counters and active-cycle timestamps."""
-        learning = await self._learning_store.async_load()
-        if isinstance(learning, dict):
-            self.learning_answers = learning.get("answers", {}) if isinstance(learning.get("answers"), dict) else {}
-            self._learning_notification_signature = str(learning.get("notification_signature") or "")
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self._history.update(stored)
@@ -623,8 +607,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     require_boiler_modulation_zero=bool(options.get(CONF_BOILER_MODULATION_ENTITY)),
                 )
                 # Physical validation is based only on chronological Recorder samples.
-                # Forecasts and what-if scenarios are recalculated from live inputs
-                # when the results are merged into the current coordinator snapshot.
                 summary["physical_model_validation"] = build_physical_model_validation(
                     calibration_dataset_samples, absolute_anchor_rooms,
                     summary["absolute_parameter_identification"],
@@ -707,8 +689,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         entry_id: str,
         identification_samples: list[dict],
         boiler_energy_experiment: dict,
-        learning_answers: dict,
-        learning_answers_revision: int,
         now_utc,
     ) -> None:
         """Expose physical experiments using only captured non-HA data."""
@@ -933,30 +913,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             # withholds scores. Do not fall back to fixed-cadence RC validation.
             physical_validation = self._coupled_validation_cache
             snapshot["physical_model_validation"] = physical_validation
-        coupled_forecast = build_coupled_network_forecast(
-            current_room_snapshot, configured_rooms, absolute_parameters, outdoor,
-            multi_zone, room_heat_inputs_w,
-        )
-        # Retain the legacy forecast as a fallback only when the coupled
-        # network cannot yet run; the published method makes the distinction.
-        fallback_forecast = build_predictive_forecast(
-            current_room_snapshot, configured_rooms, absolute_parameters, outdoor,
-        )
-        snapshot["predictive_forecast"] = select_predictive_forecast(
-            coupled_forecast, fallback_forecast,
-        )
-        snapshot["what_if_simulator"] = build_what_if_simulator(
-            current_room_snapshot, configured_rooms, absolute_parameters, outdoor,
-        )
-        snapshot["physical_model_simulation_audit"] = build_simulation_audit(
-            absolute_anchor_rooms,
-            current_room_snapshot,
-            absolute_parameters,
-            physical_validation,
-            snapshot["predictive_forecast"],
-            validation.get("multizone_identification_dataset", {}),
-            validation.get("multizone_response_identification", {}),
-        )
         outdoor_humidity = (snapshot.get("weather") or {}).get("outdoor_humidity")
         if isinstance(outdoor_humidity, dict):
             outdoor_humidity = outdoor_humidity.get("value")
@@ -982,45 +938,24 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             round(outdoor_humidity, 2) if outdoor_humidity is not None else None,
         )
 
-        # The Recorder-backed analyses depend on a historical snapshot, not on
-        # the 10-second live coordinator cadence. Rebuild them only when that
-        # snapshot, relevant room configuration, user labels, or fallback
-        # weather inputs change. The live sensible-loss estimate is refreshed
-        # separately below without rescanning Recorder history.
-        learning_questions_bucket = int(now_utc.timestamp() // 300)
+        # Recorder-backed ventilation analysis is cached independently of the
+        # live coordinator cadence.
         recorder_learning_cache_key = (
             sample_fingerprint,
             room_analysis_fingerprint,
             weather_fingerprint,
-            learning_answers_revision,
-            id(validation.get("stage6_gain_model")),
-            learning_questions_bucket,
         )
         if recorder_learning_cache_key != self._recorder_learning_cache_key:
-            self._recorder_learning_cache = {
-                "legacy_ventilation": build_ventilation_learning(
-                    retrospective_samples,
-                    configured_rooms,
-                    outdoor_temperature_c=outdoor_temperature,
-                    outdoor_humidity_percent=outdoor_humidity,
-                    current_room_temperatures={},
-                ),
-                "learning_questions": build_learning_questions(
-                    retrospective_samples,
-                    configured_rooms,
-                    learning_answers,
-                    now=now_utc,
-                ),
-                "occupancy_gain_learning": build_occupancy_gain_model(
-                    learning_answers,
-                    snapshot.get("stage6_gain_model", {}),
-                ),
-            }
+            self._recorder_learning_cache = build_ventilation_learning(
+                retrospective_samples,
+                configured_rooms,
+                outdoor_temperature_c=outdoor_temperature,
+                outdoor_humidity_percent=outdoor_humidity,
+                current_room_temperatures={},
+            )
             self._recorder_learning_cache_key = recorder_learning_cache_key
 
-        legacy_ventilation = copy.deepcopy(
-            self._recorder_learning_cache.get("legacy_ventilation", {})
-        )
+        legacy_ventilation = copy.deepcopy(self._recorder_learning_cache or {})
         for room in configured_rooms:
             room_id = str(room.get("id", "unknown"))
             room_result = (legacy_ventilation.get("rooms") or {}).get(room_id)
@@ -1056,49 +991,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             self._retrospective_ventilation_cache_key = retrospective_cache_key
         snapshot["ventilation_learning"] = dict(self._retrospective_ventilation_cache or {})
         snapshot["ventilation_learning"]["legacy_interval_analysis"] = legacy_ventilation
-        snapshot["learning_questions"] = copy.deepcopy(
-            self._recorder_learning_cache.get("learning_questions", {})
-        )
-        snapshot["occupancy_gain_learning"] = copy.deepcopy(
-            self._recorder_learning_cache.get("occupancy_gain_learning", {})
-        )
-
-    async def async_answer_learning_question(self, event_id: str, answer: str, notes: str = "") -> None:
-        """Persist a user-labelled contextual observation."""
-        questions = (self.data or {}).get("learning_questions") or {}
-        known_ids = {item.get("event_id") for item in questions.get("recent_questions", [])}
-        if event_id not in known_ids:
-            raise ValueError("Learning question is no longer available")
-        allowed = {"occupied", "unoccupied", "unsure", "shower", "cooking", "laundry_or_cleaning", "other_moisture_source", "none", "window_opened", "door_opened", "sensor_false_positive"}
-        if answer not in allowed:
-            raise ValueError("Unsupported learning answer")
-        event = next(item for item in questions.get("recent_questions", []) if item.get("event_id") == event_id)
-        self.learning_answers[event_id] = {"event": event, "answer": answer, "notes": str(notes or "")[:500], "answered_at": dt_util.utcnow().isoformat(), "label_type": "user_confirmed_context_not_heat_measurement"}
-        self._learning_answers_revision += 1
-        await self._learning_store.async_save({"answers": self.learning_answers, "notification_signature": self._learning_notification_signature})
-        updated = dict(self.data or {})
-        updated["learning_questions"] = build_learning_questions(self._identification_dataset_samples or [], self.entry.options.get(CONF_ROOMS, []), self.learning_answers)
-        updated["occupancy_gain_learning"] = build_occupancy_gain_model(
-            self.learning_answers, updated.get("stage6_gain_model", {}),
-        )
-        self.async_set_updated_data(updated)
-        await self._async_update_learning_notification(updated["learning_questions"])
-
-    async def _async_update_learning_notification(self, questions: dict) -> None:
-        """Maintain one deduplicated persistent notification per config entry."""
-        pending = questions.get("pending") or []
-        notification_id = f"{DOMAIN}_{self.entry.entry_id}_learning_questions"
-        signature = "|".join(sorted(str(item.get("event_id")) for item in pending))
-        if signature == self._learning_notification_signature:
-            return
-        self._learning_notification_signature = signature
-        await self._learning_store.async_save({"answers": self.learning_answers, "notification_signature": signature})
-        if pending:
-            message = (f"{len(pending)} room event question(s) are waiting in the Heating Intelligence card Learning tab. " "These observations label occupancy/moisture context; they are not measured heat gains.")
-            await self.hass.services.async_call("persistent_notification", "create", {"notification_id": notification_id, "title": "Heating Intelligence: learning observations", "message": message}, blocking=False)
-        else:
-            await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": notification_id}, blocking=False)
-
     async def _async_refresh_historical_validation(self) -> None:
         """Run expensive Recorder analysis after live data is already available."""
         try:
@@ -1156,7 +1048,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             )
             current["thermal_model"] = thermal_model
             self.async_set_updated_data(current)
-            await self._async_update_learning_notification(current.get("learning_questions") or {})
             await self._store.async_save(self._history)
         except Exception:
             _LOGGER.exception("Background Recorder thermal validation failed")
@@ -1400,7 +1291,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # Exclude room samples while the configured AC electrical input indicates active use.
         ac_heating_active = bool(ac_power_entity) and (ac_power_value is None or ac_power_value > 50)
 
-        prediction_rooms = {}
         learned_room_models = {}
         room_analytics_inputs = {}
         floor_analysis = {
@@ -1472,11 +1362,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             floor_data = floor_analysis.setdefault(floor, {"active_rooms": 0})
             if demand_active:
                 floor_data["active_rooms"] = int(floor_data.get("active_rooms", 0)) + 1
-            prediction_rooms[room_id] = {
-                "temperature": temperature_value,
-                "demand": demand_active,
-                "temperature_samples": room_history.get("temperature_samples", []),
-            }
             result["rooms"][room_id] = {
                 "floor": floor,
                 "area_m2": _as_float(room.get("area_m2")),
@@ -1574,6 +1459,30 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             room_data["temperature"] for room_data in result["rooms"].values()
             if room_data.get("temperature") is not None
         ]
+        solar_reading = read_sensor(CONF_SOLAR_RADIATION_ENTITY)
+        solar_estimate = estimate_solar_gains(
+            self.entry.options.get(CONF_WINDOWS, []),
+            solar_reading.get("value") if solar_reading else None,
+            solar_reading.get("unit") if solar_reading else None,
+            float(self.hass.config.latitude),
+            float(self.hass.config.longitude),
+            now_local,
+        )
+        if solar_estimate.get("solar_gain_w") is not None and elapsed > 0 and not continuity_gap:
+            solar_energy_kwh = solar_estimate["solar_gain_w"] * elapsed / 3_600_000
+            daily["solar_gain_kwh"] = float(daily.get("solar_gain_kwh", 0.0)) + solar_energy_kwh
+            room_daily = daily.setdefault("solar_room_kwh", {})
+            for room_id, room_gain in solar_estimate.get("rooms", {}).items():
+                room_daily[room_id] = float(room_daily.get(room_id, 0.0)) + float(room_gain.get("solar_gain_w", 0.0)) * elapsed / 3_600_000
+        solar_estimate["daily_energy_kwh"] = round(float(daily.get("solar_gain_kwh", 0.0)), 3)
+        for room_id, room_gain in solar_estimate.get("rooms", {}).items():
+            room_gain["daily_energy_kwh"] = round(float(daily.get("solar_room_kwh", {}).get(room_id, 0.0)), 3)
+        result["solar_gains"] = solar_estimate
+        result["daily"]["solar_gain_kwh"] = solar_estimate.get("daily_energy_kwh")
+        for room_id, room_data in result["rooms"].items():
+            room_data["solar_gain_w"] = solar_estimate.get("rooms", {}).get(room_id, {}).get("solar_gain_w", 0.0)
+            room_data["solar_gain_daily_kwh"] = solar_estimate.get("rooms", {}).get(room_id, {}).get("daily_energy_kwh", 0.0)
+
         readings = {
             "outdoor_temperature": read_sensor(CONF_OUTDOOR_TEMPERATURE_ENTITY),
             "solar_radiation": read_sensor(CONF_SOLAR_RADIATION_ENTITY),
@@ -1811,16 +1720,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         for room_id, metrics in advanced["room_diagnostics"].items():
             result["rooms"][room_id].update(metrics)
         result["advanced_diagnostics"] = advanced
-        result["predictions"] = build_predictions(prediction_rooms, result["efficiency"], now_local, float(self.entry.options.get(CONF_COMFORT_TARGET_C, 21.0)))
-        result["advanced_heating"] = update_advanced_history(
-            self._history,
-            result.get("water_temperature"),
-            result.get("water_return_temperature"),
-            result["rooms"],
-            result["predictions"],
-            now_local,
-        )
-        result["predictions"]["validation"] = result["advanced_heating"]["forecast_validation"]
         burner_entity = self.entry.options.get(CONF_BOILER_BURNER_ENTITY)
         modulation_entity = self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)
         burner_state = self.hass.states.get(burner_entity) if burner_entity else None
@@ -1836,7 +1735,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             if burner_state and burner_state.state.lower() not in ("unknown", "unavailable")
             else None
         )
-        finish_stage("advanced_diagnostics_and_predictions")
+        finish_stage("advanced_diagnostics")
         result["boiler_energy_experiment"] = update_boiler_energy_model(
             self._history,
             heating_gas_m3,

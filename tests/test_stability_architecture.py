@@ -98,7 +98,6 @@ def test_physical_model_pipeline_is_offloaded_and_serialized():
         and node.value.id == "dt_util"
         for node in ast.walk(worker)
     ), "The worker must use a timestamp captured on the event loop"
-    assert "now=now_utc" in ast.unparse(worker)
 
     live_update = _class_method(
         tree, "HeatingIntelligenceCoordinator", "_async_update_data"

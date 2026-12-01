@@ -30,7 +30,7 @@ def _call_name(node):
     return None
 
 
-def test_recorder_learning_analyses_are_built_only_inside_cache_miss_branch():
+def test_recorder_ventilation_analysis_is_built_only_inside_cache_miss_branch():
     tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
     method = _method(
         tree, "HeatingIntelligenceCoordinator",
@@ -50,12 +50,16 @@ def test_recorder_learning_analyses_are_built_only_inside_cache_miss_branch():
                 if (name := _call_name(child)) is not None
             )
 
-    expected = {
-        "build_ventilation_learning",
+    assert "build_ventilation_learning" in guarded_calls
+    coordinator_source = COORDINATOR.read_text(encoding="utf-8")
+    for removed_symbol in (
         "build_learning_questions",
         "build_occupancy_gain_model",
-    }
-    assert expected <= guarded_calls
+        "async_answer_learning_question",
+        "learning_answers",
+        "_learning_store",
+    ):
+        assert removed_symbol not in coordinator_source
 
 
 def test_retrospective_ventilation_rebuild_is_guarded_by_its_cache_key():
@@ -74,24 +78,6 @@ def test_retrospective_ventilation_rebuild_is_guarded_by_its_cache_key():
                 for child in ast.walk(node)
             )
     assert guarded
-
-
-def test_saving_a_learning_answer_invalidates_cached_learning_diagnostics():
-    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
-    method = _method(
-        tree, "HeatingIntelligenceCoordinator",
-        "async_answer_learning_question",
-    )
-    assert any(
-        isinstance(node, ast.AugAssign)
-        and isinstance(node.target, ast.Attribute)
-        and node.target.attr == "_learning_answers_revision"
-        and isinstance(node.op, ast.Add)
-        and isinstance(node.value, ast.Constant)
-        and node.value.value == 1
-        for node in ast.walk(method)
-    )
-
 
 
 def test_stage6_recorder_residual_analysis_is_cached_by_its_own_input_key():

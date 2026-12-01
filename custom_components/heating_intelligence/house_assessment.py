@@ -171,6 +171,14 @@ def build_configured_construction_snapshot(options: dict | None) -> dict[str, An
             }
             for item in options.get("ufh_circuits", []) or []
         ],
+        "inter_room_connections": [
+            {
+                "from_room": room_name(item.get("from_room")),
+                "to_room": room_name(item.get("to_room")),
+                "conductance_w_per_k": item.get("conductance_w_per_k"),
+            }
+            for item in (options.get("house_assessment", {}) or {}).get("room_connections", []) or []
+        ],
     }
 
 

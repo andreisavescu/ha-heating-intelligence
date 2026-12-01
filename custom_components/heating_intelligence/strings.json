@@ -29,7 +29,8 @@
           "windows": "Configure individual windows",
           "envelope_surfaces": "Configure explicit envelope surfaces (area × U-value)",
           "envelope_layers": "Configure envelope construction layers",
-          "internal_walls": "Configure internal walls and partitions"
+          "internal_walls": "Configure internal walls and partitions",
+          "room_occupancy": "Configure room presence and internal-gain estimate"
         }
       },
       "thermal_topology": {
@@ -197,7 +198,8 @@
           "edit_room": "Change a room's floor",
           "edit_room_demand": "Change a room's heating demand",
           "room_air_quality": "Configure room air quality",
-          "room_area": "Configure room area, ACH and window contact"
+          "room_area": "Configure room area, ACH and window contact",
+          "room_occupancy": "Configure room presence and internal-gain estimate"
         }
       },
       "edit_room_demand": {
@@ -318,6 +320,18 @@
           "plaster_b_thickness_mm": "Plaster thickness on room B side (mm)",
           "plaster_density_kg_m3": "Plaster density (kg/m³)",
           "plaster_specific_heat_j_kgk": "Plaster specific heat (J/kg·K)"
+        }
+      },
+      "room_occupancy": {
+        "title": "Select room",
+        "description": "Choose the room whose binary presence sensor and sensible-gain assumption you want to configure."
+      },
+      "room_occupancy_config": {
+        "title": "Room presence and internal gains",
+        "description": "Select an optional binary presence sensor for {room_name}. The configured sensible gain is an explicit estimate while the sensor is on, not a measured heat output or occupant count. Leave presence empty to disable this estimate.",
+        "data": {
+          "presence_entity": "Room presence sensor",
+          "occupancy_sensible_gain_w": "Assumed sensible gain while occupied (W)"
         }
       }
     },

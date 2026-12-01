@@ -27,7 +27,8 @@
           "ufh_circuits": "Configure UFH circuits",
           "thermal_topology": "Configure room thermal paths (W/K)",
           "envelope_surfaces": "Configure explicit envelope surfaces (area × U-value)",
-          "floor_finishes": "Configure per-room UFH floor finishes"
+          "floor_finishes": "Configure per-room UFH floor finishes",
+          "room_occupancy": "Configure room presence and internal-gain estimate"
         }
       },
       "thermal_topology": {
@@ -196,7 +197,8 @@
           "edit_room": "Change a room's floor",
           "edit_room_demand": "Change a room's heating demand",
           "room_air_quality": "Configure room air quality",
-          "room_area": "Configure room area, ACH and window contact"
+          "room_area": "Configure room area, ACH and window contact",
+          "room_occupancy": "Configure room presence and internal-gain estimate"
         }
       },
       "edit_room_demand": {
@@ -265,6 +267,18 @@
           "conductivity_w_mk": "Thermal conductivity (W/m·K)",
           "density_kg_m3": "Density (kg/m³)",
           "specific_heat_j_kgk": "Specific heat capacity (J/kg·K)"
+        }
+      },
+      "room_occupancy": {
+        "title": "Select room",
+        "description": "Choose the room whose binary presence sensor and sensible-gain assumption you want to configure."
+      },
+      "room_occupancy_config": {
+        "title": "Room presence and internal gains",
+        "description": "Select an optional binary presence sensor for {room_name}. The configured sensible gain is an explicit estimate while the sensor is on, not a measured heat output or occupant count. Leave presence empty to disable this estimate.",
+        "data": {
+          "presence_entity": "Room presence sensor",
+          "occupancy_sensible_gain_w": "Assumed sensible gain while occupied (W)"
         }
       }
     },

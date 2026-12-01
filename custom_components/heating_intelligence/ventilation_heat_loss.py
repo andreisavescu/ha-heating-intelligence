@@ -75,8 +75,16 @@ def build_ventilation_heat_loss(
             "window_event_sensible_heat_loss_wh_24h": round(event_wh, 2),
             "window_event_count_24h": len(recent_events),
             "window_events_24h": recent_events,
-            "total_ventilation_loss_wh_24h": round(event_wh + background_w * 24, 2) if background_w is not None else None,
-            "total_24h_method": "24h_extrapolation_of_current_background_power_plus_observed_window_event_energy" if background_w is not None else "incomplete_background_measurement",
+            "total_ventilation_loss_wh_24h": (
+                round(event_wh + background_w * 24, 2)
+                if background_w is not None else round(event_wh, 2) if recent_events else None
+            ),
+            "total_24h_method": (
+                "24h_extrapolation_of_current_background_power_plus_observed_window_event_energy"
+                if background_w is not None
+                else "observed_window_event_energy_only_background_unavailable"
+                if recent_events else "incomplete_background_measurement"
+            ),
             "confidence": "low" if recent_events or ach is not None else "none",
         }
 

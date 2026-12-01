@@ -493,3 +493,69 @@ def test_multizone_slab_nodes_expose_measured_water_side_room_allocation_as_esti
     assert slab["thermal_capacity_wh_per_k"] is None
     assert slab["slab_to_room_conductance_w_per_k"] is None
 
+
+
+
+def test_internal_wall_material_creates_latent_mass_and_half_resistance_links():
+    result = MODEL._build_internal_wall_network(
+        {
+            "living": {"name": "Living"},
+            "hall": {"name": "Hall"},
+        },
+        [{
+            "id": "living_hall", "name": "Living-Hall partition",
+            "room_a_id": "living", "room_b_id": "hall",
+            "length_m": 4.0, "height_m": 2.6, "thickness_mm": 120.0,
+            "opening_area_m2": 2.0, "density_kg_m3": 740.0,
+            "specific_heat_j_kgk": 840.0, "conductivity_w_mk": 0.3,
+            "plaster_a_thickness_mm": 10.0, "plaster_b_thickness_mm": 10.0,
+            "plaster_density_kg_m3": 1600.0, "plaster_specific_heat_j_kgk": 840.0,
+        }],
+    )
+    wall = result["nodes"]["internal_wall:living_hall"]
+    assert wall["net_area_m2"] == 8.4
+    assert wall["temperature_c"] is None
+    assert wall["thermal_capacity_wh_per_k"] > 170
+    assert len(result["connections"]) == 2
+    assert all(item["conductance_w_per_k"] == 42.0 for item in result["connections"])
+    allocated = result["room_allocated_capacity_wh_per_k"]
+    assert allocated["living"] == allocated["hall"]
+    assert result["linked_room_pairs"] == [["hall", "living"]]
+
+
+def test_internal_wall_mass_remains_available_when_conductivity_is_missing():
+    result = MODEL._build_internal_wall_network(
+        {"a": {}, "b": {}},
+        [{
+            "id": "partition", "room_a_id": "a", "room_b_id": "b",
+            "length_m": 3.0, "height_m": 2.5, "thickness_mm": 120.0,
+            "density_kg_m3": 740.0, "specific_heat_j_kgk": 840.0,
+        }],
+    )
+    assert "internal_wall:partition" in result["nodes"]
+    assert result["nodes"]["internal_wall:partition"]["thermal_capacity_wh_per_k"] > 0
+    assert result["connections"] == []
+    assert result["diagnostics"][0]["status"] == "mass_prior_available_conductance_missing"
+
+
+def test_multizone_model_includes_internal_wall_topology_from_envelope_inventory():
+    result = MODEL.build_multizone_observation_model(
+        {
+            "living": {"name": "Living", "temperature": 21.0, "volume_m3": 90.0},
+            "hall": {"name": "Hall", "temperature": 20.0, "volume_m3": 25.0},
+        },
+        envelope_audit={
+            "internal_walls": [{
+                "id": "living_hall", "room_a_id": "living", "room_b_id": "hall",
+                "length_m": 3.0, "height_m": 2.5, "thickness_mm": 120.0,
+                "density_kg_m3": 740.0, "specific_heat_j_kgk": 840.0,
+                "conductivity_w_mk": 0.3,
+            }]
+        },
+    )
+    assert "internal_wall:living_hall" in result["nodes"]
+    assert len(result["internal_wall_paths"]) == 2
+    assert result["internal_wall_network"]["status"] == "available"
+    pair = result["simulation_readiness"]["unidentified_interzone_pairs"][0]
+    assert pair["status"] == "configured_through_internal_wall_node"
+    assert result["simulation_readiness"]["blockers"].count("interzone_conductances_not_identified") == 0

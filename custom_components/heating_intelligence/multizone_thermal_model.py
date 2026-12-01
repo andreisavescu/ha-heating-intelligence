@@ -19,6 +19,97 @@ def _finite_number(value: Any, name: str) -> float:
     return number
 
 
+def _build_internal_wall_network(rooms: dict[str, dict[str, Any]], wall_records: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Build latent wall-mass nodes and half-resistance links from config."""
+    nodes, connections, diagnostics = {}, [], []
+    room_capacity_shares = {room_id: 0.0 for room_id in rooms}
+    linked_pairs = set()
+    for index, wall in enumerate(wall_records or []):
+        if not isinstance(wall, dict):
+            continue
+        wall_id = str(wall.get("id") or f"internal_wall_{index + 1}")
+        room_a, room_b = str(wall.get("room_a_id") or ""), str(wall.get("room_b_id") or "")
+        length, height = _finite_or_none(wall.get("length_m")), _finite_or_none(wall.get("height_m"))
+        thickness = _finite_or_none(wall.get("thickness_mm"))
+        density, cp = _finite_or_none(wall.get("density_kg_m3")), _finite_or_none(wall.get("specific_heat_j_kgk"))
+        opening = max(0.0, _finite_or_none(wall.get("opening_area_m2")) or 0.0)
+        valid = room_a in rooms and room_b in rooms and room_a != room_b and all(
+            v is not None and v > 0 for v in (length, height, thickness, density, cp)
+        )
+        gross = length * height if length is not None and height is not None else None
+        net = max(0.0, gross - opening) if gross is not None else None
+        brick_mass = net * thickness / 1000.0 * density if valid else None
+        brick_capacity = brick_mass * cp / 3600.0 if brick_mass is not None else None
+        plaster_mass = plaster_capacity = 0.0
+        plaster_density = _finite_or_none(wall.get("plaster_density_kg_m3"))
+        plaster_cp = _finite_or_none(wall.get("plaster_specific_heat_j_kgk"))
+        if valid and net is not None and plaster_density and plaster_cp:
+            for side in ("a", "b"):
+                plaster_mm = _finite_or_none(wall.get(f"plaster_{side}_thickness_mm"))
+                if plaster_mm and plaster_mm > 0:
+                    mass = net * plaster_mm / 1000.0 * plaster_density
+                    plaster_mass += mass
+                    plaster_capacity += mass * plaster_cp / 3600.0
+        mass = brick_mass + plaster_mass if brick_mass is not None else None
+        capacity = brick_capacity + plaster_capacity if brick_capacity is not None else None
+        node_id = f"internal_wall:{wall_id}"
+        if capacity is not None and capacity > 0:
+            nodes[node_id] = {
+                "kind": "internal_wall", "name": wall.get("name", wall_id), "wall_id": wall_id,
+                "room_a_id": room_a, "room_b_id": room_b, "temperature_c": None,
+                "temperature_status": "latent_wall_temperature_not_measured",
+                "thermal_capacity_wh_per_k": round(capacity, 3), "mass_kg": round(mass, 2),
+                "net_area_m2": round(net, 3), "thickness_mm": thickness,
+                "status": "configured_static_material_prior",
+            }
+            room_capacity_shares[room_a] += capacity * 0.5
+            room_capacity_shares[room_b] += capacity * 0.5
+        conductivity = _finite_or_none(wall.get("conductivity_w_mk"))
+        conductance = conductivity * net / (thickness / 1000.0) if (
+            valid and conductivity is not None and conductivity > 0 and net and thickness
+        ) else None
+        if conductance is not None and conductance > 0 and node_id in nodes:
+            for room_id, side in ((room_a, "a"), (room_b, "b")):
+                connections.append({
+                    "from": f"room:{room_id}", "to": node_id,
+                    "path": "internal_wall_half_resistance", "wall_id": wall_id, "side": side,
+                    "conductance_w_per_k": round(2.0 * conductance, 5),
+                    "source": "configured_wall_geometry_and_material_conductivity",
+                    "status": "static_material_prior_not_validated",
+                })
+            linked_pairs.add(frozenset((room_a, room_b)))
+        diagnostics.append({
+            "wall_id": wall_id, "name": wall.get("name", wall_id),
+            "room_a_id": room_a or None, "room_b_id": room_b or None,
+            "gross_area_m2": round(gross, 3) if gross is not None else None,
+            "opening_area_m2": round(opening, 3),
+            "net_opaque_area_m2": round(net, 3) if net is not None else None,
+            "thickness_mm": thickness, "mass_kg": round(mass, 2) if mass is not None else None,
+            "capacity_wh_per_k": round(capacity, 2) if capacity is not None else None,
+            "room_a_to_wall_conductance_w_k": round(2 * conductance, 5) if conductance else None,
+            "room_b_to_wall_conductance_w_k": round(2 * conductance, 5) if conductance else None,
+            "status": "mass_and_conductance_prior_available" if capacity and conductance
+                else "mass_prior_available_conductance_missing" if capacity
+                else "incomplete_or_invalid_geometry_or_material",
+        })
+    return {
+        "nodes": nodes, "connections": connections, "diagnostics": diagnostics,
+        "room_allocated_capacity_wh_per_k": {
+            rid: round(value, 3) if value > 0 else None for rid, value in room_capacity_shares.items()
+        },
+        "linked_room_pairs": [sorted(pair) for pair in linked_pairs],
+        "status": "available" if diagnostics else "no_internal_walls_configured",
+        "limitations": [
+            "Wall capacities are static material priors, not identified dynamic capacities.",
+            "Wall temperatures are latent and are not initialized from room-air temperatures.",
+            "Conductive links require configured conductivity and use a symmetric half-resistance approximation.",
+            "Door and other opening areas are excluded from opaque wall mass and conduction.",
+        ],
+    }
+
+
+
+
 def simulate_thermal_step(
     nodes: dict[str, dict[str, Any]],
     connections: list[dict[str, Any]],
@@ -452,6 +543,12 @@ def build_multizone_observation_model(
             "source": "explicit_house_assessment", "status": "configured",
         })
 
+    internal_wall_network = _build_internal_wall_network(
+        rooms, envelope_audit.get("internal_walls", []) or []
+    )
+    nodes.update(internal_wall_network["nodes"])
+    internal_wall_paths = internal_wall_network["connections"]
+
     room_envelope_paths = []
     ground_paths = []
     envelope_reconciliation = {}
@@ -554,6 +651,37 @@ def build_multizone_observation_model(
         "status": "context_only_missing_solar_transmittance_and_orientation_model" if solar_w_m2 is not None or configured_window_areas else "awaiting_solar_and_window_inputs",
         "note": "Solar and internal gains are retained as context. No gain in watts is inferred without calibrated glazing solar transmittance, shading and orientation-specific irradiance; occupancy categories are not converted into heat watts.",
     }
+
+    room_capacity_inventory = {}
+    stage5_rooms = ((plant.get("stage5_ufh_slab_model") or {}).get("rooms") or {})
+    wall_capacity_shares = internal_wall_network.get("room_allocated_capacity_wh_per_k", {})
+    for room_id, room in rooms.items():
+        volume = _finite_or_none(room.get("volume_m3"))
+        room_air = 1.2 * 1005.0 / 3600.0 * volume if volume is not None and volume > 0 else None
+        slab = stage5_rooms.get(room_id) or {}
+        screed = _finite_or_none((slab.get("screed") or {}).get("capacity_wh_per_k"))
+        finish = _finite_or_none((slab.get("floor_finish") or {}).get("capacity_wh_per_k"))
+        wall_capacity = _finite_or_none(wall_capacity_shares.get(room_id))
+        furniture = _finite_or_none(room.get("furniture_thermal_capacity_wh_per_k"))
+        components = {
+            "room_air_wh_per_k": room_air, "ufh_screed_wh_per_k": screed,
+            "floor_finish_wh_per_k": finish,
+            "allocated_internal_walls_wh_per_k": wall_capacity,
+            "furniture_wh_per_k": furniture,
+        }
+        known = [value for value in components.values() if value is not None and value >= 0]
+        room_capacity_inventory[room_id] = {
+            "components_wh_per_k": {key: round(value, 2) if value is not None else None for key, value in components.items()},
+            "known_component_total_wh_per_k": round(sum(known), 2) if known else None,
+            "known_component_count": len(known), "component_count": len(components),
+            "coverage_percent": round(100 * len(known) / len(components), 1),
+            "status": "partial_static_inventory" if known else "no_capacity_components_available",
+            "interpretation": (
+                "Static air/material capacity inventory only. Screed, finish, internal wall and furniture "
+                "remain separate stores; the sum is not an identified effective room capacity or a claim "
+                "that all components are instantaneously coupled."
+            ),
+        }
 
     observed_rooms = sum(1 for node in nodes.values() if node["kind"] == "room_air" and node["temperature_c"] is not None)
     room_count = len(rooms)
@@ -668,15 +796,23 @@ def build_multizone_observation_model(
         frozenset((item["from"], item["to"])): item["conductance_w_per_k"]
         for item in inter_room_paths
     }
+    wall_linked_pairs = {
+        frozenset(pair) for pair in internal_wall_network.get("linked_room_pairs", [])
+    }
     interzone_pairs = []
     for index, left in enumerate(room_node_ids):
         for right in room_node_ids[index + 1:]:
-            conductance = configured_interzone.get(frozenset((left, right)))
+            pair_key = frozenset((left, right))
+            conductance = configured_interzone.get(pair_key)
+            wall_linked = pair_key in wall_linked_pairs
             interzone_pairs.append({
                 "from": left,
                 "to": right,
                 "conductance_w_per_k": conductance,
-                "status": "configured" if conductance is not None else "conductance_not_identified",
+                "wall_thermal_path_available": wall_linked,
+                "status": "configured_direct_connection" if conductance is not None
+                    else "configured_through_internal_wall_node" if wall_linked
+                    else "conductance_not_identified",
             })
     missing_links = list(missing_envelope) + [
         f"{pair['from']}<->{pair['to']}"
@@ -716,7 +852,7 @@ def build_multizone_observation_model(
         simulation_blockers.append("effective_thermal_capacity_missing")
     if missing_envelope:
         simulation_blockers.append("room_envelope_conductances_not_identified")
-    if any(item["status"] != "configured" for item in interzone_pairs):
+    if any(item["status"] == "conductance_not_identified" for item in interzone_pairs):
         simulation_blockers.append("interzone_conductances_not_identified")
     if "attic:air" in nodes and upstairs_room_ids and missing_attic_rooms:
         simulation_blockers.append("attic_floor_room_conductances_incomplete")
@@ -739,8 +875,11 @@ def build_multizone_observation_model(
         "simulation_status": simulation_readiness["status"],
         "simulation_readiness": simulation_readiness,
         "nodes": nodes,
-        "configured_connections": connections + attic_floor_paths + inter_room_paths + room_envelope_paths + ground_paths,
+        "room_thermal_capacity_inventory": room_capacity_inventory,
+        "configured_connections": connections + attic_floor_paths + inter_room_paths + internal_wall_paths + room_envelope_paths + ground_paths,
         "inter_room_paths": inter_room_paths,
+        "internal_wall_network": internal_wall_network,
+        "internal_wall_paths": internal_wall_paths,
         "room_envelope_paths": room_envelope_paths,
         "ground_paths": ground_paths,
         "envelope_conductance_reconciliation": envelope_reconciliation,
@@ -751,7 +890,7 @@ def build_multizone_observation_model(
                 "envelope_w_per_k": _finite_or_none(((calculated_envelope_rooms.get(room_id, {}) or {}).get("conductance_by_boundary_w_per_k") or {}).get("outdoor")),
                 "attic_floor_w_per_k": valid_attic_shares.get(room_id),
                 "ventilation_w_per_k": next((item["conductance_w_per_k"] for item in ventilation_paths if item["from"] == "room:" + room_id), None),
-                "inter_room_links": sum(1 for item in inter_room_paths if item["from"] == "room:" + room_id or item["to"] == "room:" + room_id),
+                "inter_room_links": sum(1 for item in inter_room_paths if item["from"] == "room:" + room_id or item["to"] == "room:" + room_id) + sum(1 for item in internal_wall_paths if item["from"] == "room:" + room_id),
                 "status": "configured" if (_finite_or_none(((calculated_envelope_rooms.get(room_id, {}) or {}).get("conductance_by_boundary_w_per_k") or {}).get("outdoor")) or 0) > 0 else "outdoor_surface_inventory_missing",
             }
             for room_id, room in rooms.items()

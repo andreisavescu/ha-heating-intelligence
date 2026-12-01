@@ -130,7 +130,11 @@ def build_stage3_thermal_capacity(
         opaque_capacity = 0.0
         opaque_mass = 0.0
         configured_layers = (envelope_conductance or {}).get("layers") or []
-        surface_layers = (envelope_conductance or {}).get("material_layers") or []
+        raw_surface_layers = (envelope_conductance or {}).get("material_layers") or []
+        surface_layers = (
+            [layer for layer in raw_surface_layers if isinstance(layer, dict)]
+            if isinstance(raw_surface_layers, list) else []
+        )
         for surface in (envelope_conductance or {}).get("surfaces", []) or []:
             if str(surface.get("room_id")) != rid:
                 continue

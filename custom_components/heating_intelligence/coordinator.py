@@ -10,7 +10,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -1171,6 +1171,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._historical_validation_schedule_pending = True
         self.hass.add_job(self._schedule_historical_validation_on_loop, now)
 
+    @callback
     def _schedule_historical_validation_on_loop(self, now) -> None:
         """Start one background history pass; this callback always runs on-loop."""
         self._historical_validation_schedule_pending = False

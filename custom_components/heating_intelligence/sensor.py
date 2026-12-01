@@ -140,6 +140,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         if room.get("temperature_entity"):
             entities.append(RoomTemperatureSensor(coordinator, room["id"], room["name"]))
         entities.append(RoomModulationPowerSensor(coordinator, room["id"], room["name"]))
+        entities.append(RoomActiveUfhFlowSensor(coordinator, room["id"], room["name"]))
+        if room.get("presence_entity"):
+            entities.extend(
+                RoomOccupancyGainSensor(coordinator, room["id"], room["name"], metric)
+                for metric in ("power", "energy")
+            )
         entities.extend(
             RoomConductanceSensor(coordinator, room["id"], room["name"], metric)
             for metric in ("envelope_conductance_w_per_k", "attic_floor_conductance_w_per_k")
@@ -480,6 +486,97 @@ class GasReconciledRoomEnergySensor(RoomDeviceMixin, CoordinatorEntity, SensorEn
             "calculation_description": "Gas-reconciled useful boiler heat allocated to this room using its share of measured-period UFH flow exposure.",
             "calculation_formula": "Σ(interval gas-derived useful heat × room flow exposure ÷ total eligible room exposure)",
             "calculation_assumptions": "Heating gas only; DHW excluded. Configured active UFH circuit flow determines room shares. No instantaneous gas-derived room power is calculated.",
+        }
+
+
+class RoomActiveUfhFlowSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
+    """Configured active UFH flow allocated to one room."""
+
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = "L/min"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:pipe"
+
+    def __init__(self, coordinator, room_id: str, room_name: str) -> None:
+        super().__init__(coordinator)
+        self.room_id = room_id
+        self.room_name = room_name
+        self._attr_name = f"{room_name} Active UFH Flow"
+        self._attr_unique_id = f"{DOMAIN}_{room_id}_active_ufh_flow"
+
+    def _allocation(self):
+        circuits = (self.coordinator.data.get("ufh_hydraulics") or {}).get("circuits") or {}
+        total = 0.0
+        allocations = []
+        for circuit_id, circuit in circuits.items():
+            served = [rid for rid in (circuit.get("served_rooms") or []) if rid]
+            if self.room_id not in served or not circuit.get("flow_active"):
+                continue
+            flow = max(0.0, float(circuit.get("active_configured_flow_l_min") or 0.0))
+            if flow <= 0:
+                continue
+            share = flow / len(served)
+            total += share
+            allocations.append({
+                "circuit_id": circuit_id,
+                "circuit_name": circuit.get("name", circuit_id),
+                "active_circuit_flow_l_min": flow,
+                "served_rooms": served,
+                "room_share_l_min": round(share, 3),
+            })
+        return round(total, 3), allocations
+
+    @property
+    def native_value(self):
+        if not self.coordinator.data.get("ufh_hydraulics"):
+            return None
+        return self._allocation()[0]
+
+    @property
+    def extra_state_attributes(self):
+        _, allocations = self._allocation()
+        return {
+            "active_circuit_allocations": allocations,
+            "allocation_method": "equal_share_for_shared_circuits",
+            "flow_source": "configured_manual_circuit_flow",
+            "not_a_heat_output_measurement": True,
+        }
+
+
+class RoomOccupancyGainSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
+    """Presence-based sensible-gain estimate using a configured W assumption."""
+
+    _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    METRICS = {
+        "power": ("Occupancy Internal Gain", "W", "internal_gain_estimated_w"),
+        "energy": ("Occupancy Internal Gain Today", "Wh", "internal_gain_estimated_wh_today"),
+    }
+
+    def __init__(self, coordinator, room_id: str, room_name: str, metric: str) -> None:
+        super().__init__(coordinator)
+        self.room_id = room_id
+        self.room_name = room_name
+        self.metric = metric
+        label, unit, _ = self.METRICS[metric]
+        self._attr_name = f"{room_name} {label}"
+        self._attr_native_unit_of_measurement = unit
+        self._attr_unique_id = f"{DOMAIN}_{room_id}_occupancy_gain_{metric}"
+
+    @property
+    def native_value(self):
+        room = (self.coordinator.data.get("rooms") or {}).get(self.room_id, {})
+        return room.get(self.METRICS[self.metric][2])
+
+    @property
+    def extra_state_attributes(self):
+        room = (self.coordinator.data.get("rooms") or {}).get(self.room_id, {})
+        return {
+            key: room.get(key) for key in (
+                "presence_entity", "presence_state", "presence_state_known",
+                "internal_gain_status", "internal_gain_method",
+                "internal_gain_assumption_w", "presence_occupied_seconds_today",
+            )
         }
 
 

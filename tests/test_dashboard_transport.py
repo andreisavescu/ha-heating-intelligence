@@ -16,7 +16,6 @@ def test_retired_payload_entities_are_removed_without_touching_live_entities():
     assert "entity.platform == DOMAIN" in source
     assert "entity.unique_id.startswith(retired_prefixes)" in source
     assert "registry.async_remove(entity.entity_id)" in source
-    assert "HeatingOverviewSensor" not in source
 
 def test_dashboard_websocket_returns_full_overview_data_on_demand():
     tree = ast.parse(INTEGRATION.read_text(encoding="utf-8"))

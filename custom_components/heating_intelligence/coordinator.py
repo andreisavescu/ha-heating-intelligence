@@ -816,7 +816,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             room_analysis_fingerprint,
             weather_fingerprint,
             self._learning_answers_revision,
-            id(snapshot.get("stage6_gain_model")),
+            id(validation.get("stage6_gain_model")),
             learning_questions_bucket,
         )
         if recorder_learning_cache_key != self._recorder_learning_cache_key:

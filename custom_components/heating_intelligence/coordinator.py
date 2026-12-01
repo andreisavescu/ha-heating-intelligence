@@ -760,14 +760,18 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             }
             for room in configured_rooms
         ]
-        snapshot["stage5_ufh_slab_model"] = build_stage5_ufh_slab_model(
-            configured_rooms_with_finishes,
-            options.get("ufh_circuits", []),
-            snapshot.get("ufh_hydraulics", {}),
-            boiler_energy_experiment,
-            snapshot.get("water_temperature"),
-            validation.get("water_side_thermal_output", {}),
-        )
+        # The 10-second live coordinator already publishes a fresh Stage 5
+        # model. Reuse it here rather than rebuilding the same screed/finish
+        # material capacities and circuit allocation a second time.
+        if not isinstance(snapshot.get("stage5_ufh_slab_model"), dict):
+            snapshot["stage5_ufh_slab_model"] = build_stage5_ufh_slab_model(
+                configured_rooms_with_finishes,
+                options.get("ufh_circuits", []),
+                snapshot.get("ufh_hydraulics", {}),
+                boiler_energy_experiment,
+                snapshot.get("water_temperature"),
+                validation.get("water_side_thermal_output", {}),
+            )
         # Native Recorder event samples are intentionally held in memory only.
         # After a restart, the cached Recorder summary can still contain a valid
         # Stage 6 result while this private list is empty. Do not overwrite that

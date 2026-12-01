@@ -24,7 +24,7 @@ from .const import (
     CONF_HEATING_GAS_ENTITY, CONF_DHW_GAS_ENTITY,
 )
 from .coordinator import HeatingIntelligenceCoordinator
-from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin
+from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin, house_device_info, room_device_info
 from .insights import build_heating_insights
 _LOGGER = logging.getLogger(__name__)
 
@@ -1872,12 +1872,19 @@ class RoomVentilationHeatLossSensor(RoomDeviceMixin, CoordinatorEntity, SensorEn
     def __init__(self, coordinator, metric: str, room_id: str | None = None, room_name: str | None = None) -> None:
         super().__init__(coordinator)
         self.room_id = room_id
+        self.room_name = room_name
         self.metric = metric
         name, unit, icon, _ = self.METRICS[metric]
         self._attr_name = f"{room_name} {name}" if room_id else f"House {name}"
         self._attr_native_unit_of_measurement = unit
         self._attr_icon = icon
         self._attr_unique_id = f"{DOMAIN}_{room_id or 'house'}_ventilation_heat_loss_{metric}"
+
+    @property
+    def device_info(self):
+        if self.room_id:
+            return room_device_info(self.coordinator, self.room_id, self.room_name)
+        return house_device_info(self.coordinator)
 
     @property
     def native_value(self):

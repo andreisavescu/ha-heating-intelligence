@@ -901,12 +901,6 @@ class HeatingIntelligenceCard extends HTMLElement {
           </div>
           <div class="subtle">${this._esc(attrs.advanced_heating?.solar?.note || "At least 10 valid daily observations are required.")}</div>
         </div>
-        <div class="section"><div class="section-title">Forecast validation</div>
-          <div class="overview">
-            ${[1,3,6,12].map(h => { const v=attrs.advanced_heating?.forecast_validation?.[String(h)]||{}; return `<div class="metric"><span>${h}h forecast · samples ${v.sample_count ?? 0}</span><strong>${this._fmt(v.mae_c, "°C", 2)} MAE</strong></div>`; }).join("")}
-          </div>
-          <div class="subtle">Mean absolute error compares stored room-temperature forecasts with later measured temperatures near each forecast horizon. Accuracy becomes meaningful only after enough forecasts have matured.</div>
-        </div>
         <div class="section"><div class="section-title">Seasonal and monthly trends</div>
           <div class="pumps">
             ${Object.entries(attrs.advanced_heating?.seasonal?.months || {}).slice(-12).map(([month,v]) => `<div class="metric"><span>${this._esc(month)} · ${v.days} days</span><strong>Gas ${this._fmt(v.gas_kwh,"kWh",1)} · electricity ${this._fmt(v.electricity_kwh,"kWh",1)}</strong><div class="subtle">Heating degree days: ${this._fmt(v.hdd,"°C·d",1)}</div></div>`).join("") || '<p class="subtle">Monthly history is building up.</p>'}

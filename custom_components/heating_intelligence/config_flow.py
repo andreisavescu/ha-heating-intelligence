@@ -215,8 +215,54 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             "custom": {"label": "Custom material", "thickness": 100.0, "density": 1000.0, "specific_heat": 1000.0, "conductivity": 0.5},
         }
         if user_input is not None:
-            preset = presets[user_input["material"]]
-            name = str(user_input.get("name") or preset["label"]).strip()
+            # Treat config-flow input as untrusted persisted data: older
+            # frontend sessions and partially migrated entries can submit a
+            # missing/unknown option. Return a form error instead of raising
+            # during the options reload.
+            material = user_input.get("material")
+            preset = presets.get(material)
+            surface_id = user_input.get("surface_id")
+            if preset is None or surface_id not in {x.get("id") for x in surfaces}:
+                return self.async_show_form(
+                    step_id="envelope_layer_details",
+                    data_schema=vol.Schema({
+                        vol.Required("surface_id"): vol.In({x["id"]: x.get("name", x["id"]) for x in surfaces}),
+                        vol.Optional("name"): str,
+                        vol.Required("material"): vol.In({k: v["label"] for k, v in presets.items()}),
+                    }),
+                    errors={
+                        "material" if preset is None else "surface_id": "invalid_selection",
+                    },
+                )
+
+            def positive_input(key: str, fallback: float) -> float:
+                value = user_input.get(key)
+                try:
+                    number = float(value) if value not in (None, "") else fallback
+                except (TypeError, ValueError):
+                    raise ValueError(key) from None
+                if not math.isfinite(number) or number <= 0:
+                    raise ValueError(key)
+                return number
+
+            try:
+                thickness = positive_input("thickness_mm", preset["thickness"])
+                density = positive_input("density_kg_m3", preset["density"])
+                specific_heat = positive_input("specific_heat_j_kgk", preset["specific_heat"])
+                conductivity = positive_input("conductivity_w_mk", preset["conductivity"])
+            except ValueError as err:
+                key = str(err)
+                return self.async_show_form(
+                    step_id="envelope_layer_details",
+                    data_schema=vol.Schema({
+                        vol.Required("surface_id"): vol.In({x["id"]: x.get("name", x["id"]) for x in surfaces}),
+                        vol.Optional("name"): str,
+                        vol.Required("material"): vol.In({k: v["label"] for k, v in presets.items()}),
+                    }),
+                    errors={key: "invalid_value"},
+                )
+
+            name = str(user_input.get("name") or preset["label"]).strip() or preset["label"]
             slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "envelope_layer"
             layer_id = self._envelope_layer_edit_id or slug
             if not self._envelope_layer_edit_id:
@@ -226,17 +272,20 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                     layer_id = f"{base}_{suffix}"
                     suffix += 1
             record = {
-                "id": layer_id, "name": name, "surface_id": user_input["surface_id"],
-                "material": user_input["material"],
-                "thickness_mm": float(user_input.get("thickness_mm") or preset["thickness"]),
-                "density_kg_m3": float(user_input.get("density_kg_m3") or preset["density"]),
-                "specific_heat_j_kgk": float(user_input.get("specific_heat_j_kgk") or preset["specific_heat"]),
-                "conductivity_w_mk": float(user_input.get("conductivity_w_mk") or preset["conductivity"]),
+                **existing,
+                "id": layer_id, "name": name, "surface_id": surface_id,
+                "material": material,
+                "thickness_mm": thickness,
+                "density_kg_m3": density,
+                "specific_heat_j_kgk": specific_heat,
+                "conductivity_w_mk": conductivity,
             }
             data = dict(self.config_entry.options)
-            data["envelope_layers"] = [x for x in layers if x.get("id") != layer_id] + [record]
+            data["envelope_layers"] = [x for x in layers if isinstance(x, dict) and x.get("id") != layer_id] + [record]
             return self.async_create_entry(title="", data=data)
         material = existing.get("material", "custom")
+        if material not in presets:
+            material = "custom"
         preset = presets[material]
         fields = {
             vol.Required("surface_id", default=existing.get("surface_id", surfaces[0]["id"])): vol.In({x["id"]: x.get("name", x["id"]) for x in surfaces}),

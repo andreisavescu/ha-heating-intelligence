@@ -50,7 +50,7 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
         "weather_and_floor_analysis",
         "thermal_learning_and_house_assessment",
         "envelope_audits_and_energy_history",
-        "advanced_diagnostics_and_predictions",
+        "advanced_diagnostics",
         "boiler_energy_and_ufh_slab_model",
         
         "audits_and_energy_allocation",

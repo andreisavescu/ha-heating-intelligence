@@ -667,7 +667,7 @@ class HeatingIntelligenceCard extends HTMLElement {
         .hero h2{font-size:1.28rem;font-weight:750;letter-spacing:-.02em;margin:0 0 5px}
         .hero p{margin:0;color:var(--secondary-text-color);font-size:.82rem}
         .hero-line{display:flex;align-items:center;justify-content:space-between;gap:12px}
-        .live-pill{white-space:nowrap;border-radius:999px;padding:5px 10px;background:rgba(36,156,112,.15);color:var(--hi-green);font-size:.72rem;font-weight:700}
+        .live-pill{white-space:nowrap;border-radius:999px;padding:5px 10px;background:rgba(36,156,112,.15);color:var(--hi-green);font-size:.72rem;font-weight:700}.export-button{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;border:1px solid var(--primary-color);border-radius:8px;padding:6px 9px;background:var(--secondary-background-color);color:var(--primary-text-color);font:inherit;font-size:.72rem;font-weight:700;text-decoration:none}.export-button:hover{background:var(-- ha-card-background,var(--secondary-background-color))}.hero-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
         .simple-home{display:grid;gap:10px;margin:8px 0 4px}
         .simple-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
         .simple-stat{padding:9px 10px;border:1px solid var(--divider-color);border-radius:10px;background:var(--secondary-background-color)}
@@ -756,7 +756,7 @@ class HeatingIntelligenceCard extends HTMLElement {
         @media(min-width:560px){.overview,.detail-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pumps{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
       <ha-card>
-        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><span class="live-pill">● LIVE MONITORING</span></div></div>
+        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><div class="hero-actions"><a class="export-button" href="/api/heating_intelligence/export/${encodeURIComponent(attrs.entry_id || "")}" download="heating-intelligence-model-export.zip" ${attrs.entry_id ? "" : "aria-disabled=\"true\""}>Export model data</a><span class="live-pill">● LIVE MONITORING</span></div></div></div>
         <nav class="tabs" role="tablist" aria-label="Heating Intelligence views">
           <button type="button" class="tab" role="tab" data-view="home" aria-selected="true">Home</button>
           <button type="button" class="tab" role="tab" data-view="overview" aria-selected="false">Analysis</button>

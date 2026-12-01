@@ -5,6 +5,7 @@ import asyncio
 import copy
 import logging
 import math
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -1705,34 +1706,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         house_profile["house_effective_rc_calibration"] = (
             result["thermal_model"]["historical_validation"].get("house_effective_rc_calibration", {})
         )
-        result["thermal_model"]["multi_zone"] = await self.hass.async_add_executor_job(
-            build_multizone_observation_model,
-            result["rooms"],
-            result["weather"],
-            result["attic_thermal"],
-            house_profile,
-            {
-                "water_temperature": result.get("water_temperature"),
-                "water_return_temperature": result.get("water_return_temperature"),
-                "boiler_context": result.get("boiler_context", {}),
-                "pumps": result.get("pumps", {}),
-                "ground": result.get("ground_temperature_model", {}),
-                "ufh_slab_observability": (
-                    result["thermal_model"]["historical_validation"].get("ufh_slab_observability", {})
-                ),
-                # This 7-day measured-performance coefficient is the aggregate
-                # indoor/outdoor loss boundary, including ventilation.
-                "house_heat_loss_coefficient_w_k": (
-                    _as_float(result["efficiency"].get("heat_loss_u_value_7d"))
-                    * _as_float(result["efficiency"].get("thermal_model_envelope_area_m2"))
-                    if _as_float(result["efficiency"].get("heat_loss_u_value_7d")) is not None
-                    and _as_float(result["efficiency"].get("thermal_model_envelope_area_m2")) is not None
-                    else None
-                ),
-            },
-            self.entry.options.get("ufh_circuits", []),
-            self._get_envelope_inventory(),
-        )
+        # The final live network is built once, after Stage 5 is available below.
+        # Building it here would create an incomplete network and immediately
+        # discard it during the post-Stage-5 rebuild.
         result["thermal_model"]["ac_heating_filter"] = (
             "sensor_unavailable" if ac_power_entity and ac_power_value is None
             else "active" if ac_heating_active
@@ -1885,7 +1861,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         )
         live_heat_loss_u = _as_float(result["efficiency"].get("heat_loss_u_value_7d"))
         live_envelope_area = _as_float(result["efficiency"].get("thermal_model_envelope_area_m2"))
-        result["thermal_model"]["multi_zone"] = build_multizone_observation_model(
+        multizone_started = time.perf_counter()
+        result["thermal_model"]["multi_zone"] = await self.hass.async_add_executor_job(
+            build_multizone_observation_model,
             result["rooms"],
             result["weather"],
             result["attic_thermal"],
@@ -1908,6 +1886,21 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             self.entry.options.get("ufh_circuits", []),
             self._get_envelope_inventory(),
         )
+        multizone_duration = time.perf_counter() - multizone_started
+        if multizone_duration >= 1.0:
+            _LOGGER.warning(
+                "Live multi-zone model build took %.3fs (rooms=%d, UFH circuits=%d)",
+                multizone_duration,
+                len(result.get("rooms") or {}),
+                len(self.entry.options.get("ufh_circuits", [])),
+            )
+        else:
+            _LOGGER.debug(
+                "Live multi-zone model build took %.3fs (rooms=%d, UFH circuits=%d)",
+                multizone_duration,
+                len(result.get("rooms") or {}),
+                len(self.entry.options.get("ufh_circuits", [])),
+            )
         result["ufh_topology_audit"] = build_ufh_topology_audit(
             self.entry.options.get("ufh_circuits", []),
             result.get("rooms", {}),

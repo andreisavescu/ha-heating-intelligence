@@ -797,7 +797,8 @@ def build_multizone_observation_model(
         for item in inter_room_paths
     }
     wall_linked_pairs = {
-        frozenset(pair) for pair in internal_wall_network.get("linked_room_pairs", [])
+        frozenset(f"room:{room_id}" for room_id in pair)
+        for pair in internal_wall_network.get("linked_room_pairs", [])
     }
     interzone_pairs = []
     for index, left in enumerate(room_node_ids):
@@ -816,7 +817,7 @@ def build_multizone_observation_model(
             })
     missing_links = list(missing_envelope) + [
         f"{pair['from']}<->{pair['to']}"
-        for pair in interzone_pairs if pair["status"] != "configured"
+        for pair in interzone_pairs if pair["status"] == "conductance_not_identified"
     ]
     room_parameter_readiness = {}
     for node_id in room_node_ids:

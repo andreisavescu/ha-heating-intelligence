@@ -2070,6 +2070,7 @@ def _as_float(value):
         return None
     return number if math.isfinite(number) else None
 
+
 def _build_room_analytics(room_inputs: dict) -> dict:
     """Build read-only per-room analytics in one executor job."""
     results = {}

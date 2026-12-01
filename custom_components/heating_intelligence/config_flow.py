@@ -61,6 +61,8 @@ from .const import (
     CONF_WINDOW_ENTITY,
     CONF_HUMIDITY_ENTITY,
     CONF_CO2_ENTITY,
+    CONF_PRESENCE_ENTITY,
+    CONF_OCCUPANCY_GAIN_W,
     CONF_ENABLE_CO2,
     CONF_HOUSE_ASSESSMENT,
     CONF_WINDOWS,
@@ -994,6 +996,7 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                 "edit_room",
                 "edit_room_demand",
                 "room_air_quality",
+                "room_occupancy",
                 "room_area",
             ],
         )
@@ -1059,6 +1062,55 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
         data = dict(self.config_entry.options)
         data[CONF_ROOMS] = rooms
         return self.async_create_entry(title="", data=data)
+
+    async def async_step_room_occupancy(self, user_input=None):
+        """Configure an optional binary presence sensor and its sensible-gain assumption."""
+        rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
+        if not rooms:
+            return self.async_abort(reason="no_rooms")
+        if user_input is not None:
+            self._occupancy_room_id = user_input["room"]
+            return await self.async_step_room_occupancy_config()
+        return self.async_show_form(
+            step_id="room_occupancy",
+            data_schema=vol.Schema({
+                vol.Required("room"): vol.In({room["id"]: room[CONF_NAME] for room in rooms}),
+            }),
+        )
+
+    async def async_step_room_occupancy_config(self, user_input=None):
+        """Save presence sensor and configured per-room sensible gain."""
+        rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
+        room = next((item for item in rooms if item["id"] == self._occupancy_room_id), None)
+        if room is None:
+            return self.async_abort(reason="no_rooms")
+        if user_input is not None:
+            updated = []
+            for item in rooms:
+                if item["id"] == self._occupancy_room_id:
+                    item = dict(item)
+                    presence = user_input.get(CONF_PRESENCE_ENTITY)
+                    if presence:
+                        item[CONF_PRESENCE_ENTITY] = presence
+                        item[CONF_OCCUPANCY_GAIN_W] = float(user_input.get(CONF_OCCUPANCY_GAIN_W, 70.0))
+                    else:
+                        item.pop(CONF_PRESENCE_ENTITY, None)
+                        item.pop(CONF_OCCUPANCY_GAIN_W, None)
+                updated.append(item)
+            data = dict(self.config_entry.options)
+            data[CONF_ROOMS] = updated
+            return self.async_create_entry(title="", data=data)
+        fields = {
+            vol.Optional(CONF_PRESENCE_ENTITY, default=room.get(CONF_PRESENCE_ENTITY)):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor")),
+            vol.Optional(CONF_OCCUPANCY_GAIN_W, default=room.get(CONF_OCCUPANCY_GAIN_W, 70.0)):
+                selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=500, step=5, unit_of_measurement="W", mode=selector.NumberSelectorMode.BOX)),
+        }
+        return self.async_show_form(
+            step_id="room_occupancy_config",
+            data_schema=vol.Schema(fields),
+            description_placeholders={"room_name": room[CONF_NAME]},
+        )
 
     async def async_step_room_air_quality(self, user_input=None):
         """Configure humidity and optional CO2 for an existing room."""

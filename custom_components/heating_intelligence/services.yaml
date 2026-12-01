@@ -1,0 +1,32 @@
+answer_learning_question:
+  name: Answer learning question
+  description: Save an answer to a Heating Intelligence learning question.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: The ID of the Heating Intelligence config entry that owns the question.
+      required: true
+      example: "0123456789abcdef0123456789abcdef"
+      selector:
+        text:
+    event_id:
+      name: Learning question event ID
+      description: The event ID of the learning question to answer.
+      required: true
+      example: "window_opening_2026-12-01T08:30:00"
+      selector:
+        text:
+    answer:
+      name: Answer
+      description: The answer to save for the learning question.
+      required: true
+      example: "The room was occupied"
+      selector:
+        text:
+    notes:
+      name: Notes
+      description: Optional additional context for the answer.
+      required: false
+      example: "Window was open for about ten minutes."
+      selector:
+        text:

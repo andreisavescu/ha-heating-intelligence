@@ -60,27 +60,6 @@ async def async_setup_entry(hass, entry) -> bool:
     await coordinator.async_refresh()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
-    async def _answer_learning_question(call):
-        target = hass.data.get(DOMAIN, {}).get(call.data["entry_id"])
-        if target is None:
-            raise ValueError("Heating Intelligence config entry is not loaded")
-        await target.async_answer_learning_question(
-            call.data["event_id"], call.data["answer"], call.data.get("notes", "")
-        )
-
-    if not hass.services.has_service(DOMAIN, "answer_learning_question"):
-        import voluptuous as vol
-        hass.services.async_register(
-            DOMAIN,
-            "answer_learning_question",
-            _answer_learning_question,
-            schema=vol.Schema({
-                vol.Required("entry_id"): str,
-                vol.Required("event_id"): str,
-                vol.Required("answer"): str,
-                vol.Optional("notes", default=""): str,
-            }),
-        )
     registry = er.async_get(hass)
     for room in entry.options.get("rooms", []):
         room_id = room.get("id")
@@ -184,6 +163,4 @@ async def async_unload_entry(hass, entry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
-        if not hass.data.get(DOMAIN) and hass.services.has_service(DOMAIN, "answer_learning_question"):
-            hass.services.async_remove(DOMAIN, "answer_learning_question")
     return unload_ok

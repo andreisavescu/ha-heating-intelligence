@@ -10,7 +10,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -1171,8 +1171,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._historical_validation_schedule_pending = True
         self.hass.add_job(self._schedule_historical_validation_on_loop, now)
 
+    @callback
     def _schedule_historical_validation_on_loop(self, now) -> None:
-        """Start one background history pass; this callback always runs on-loop."""
+        """Start one background history pass on Home Assistant's event loop."""
         self._historical_validation_schedule_pending = False
         last_value = self._history.get("recorder_history_checked_at")
         last_check = dt_util.parse_datetime(last_value) if last_value else None
@@ -1194,6 +1195,14 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         """Return a snapshot and update pump cycle accounting on state transitions."""
         update_started = time.perf_counter()
+        stage_started = update_started
+        stage_timings = {}
+
+        def finish_stage(name):
+            nonlocal stage_started
+            stage_timings[name] = time.perf_counter() - stage_started
+            stage_started = time.perf_counter()
+
         now = dt_util.utcnow()
         local_date = dt_util.now().date().isoformat()
         last_update = self._history.get("last_update")
@@ -1505,6 +1514,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "daily_demand_seconds": round(demand_seconds),
                 "demand_history": [{"start": item.get("start"), "end": item.get("end"), "duration_seconds": item.get("duration_seconds")} for item in room_history.get("cycles", []) if item.get("start") and item.get("end")][-500:] + ([{"start": room_history.get("cycle_start"), "end": now_local.isoformat(), "duration_seconds": max(0, (now_local - dt_util.parse_datetime(room_history["cycle_start"])).total_seconds()), "active": True}] if room_history.get("last_demand") is True and room_history.get("cycle_start") else []),
             }
+        finish_stage("room_snapshots_and_room_models")
         result["ufh_hydraulics"] = build_ufh_hydraulic_snapshot(
             self.entry.options.get("ufh_circuits", []),
             result["rooms"],
@@ -1647,6 +1657,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             continuity_gap,
             float(self.entry.options.get(CONF_GAS_ENERGY_FACTOR, 10.55)),
         )
+        finish_stage("weather_and_floor_analysis")
         result["efficiency"] = efficiency_statistics(self._history, now_local)
         result["efficiency"]["weather"] = result["weather"]
         outdoor_temperature_value = result["weather"].get("outdoor_temperature") or readings.get("outdoor_temperature")
@@ -1699,6 +1710,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             else "active" if ac_heating_active
             else "inactive" if ac_power_entity else "not_configured"
         )
+        finish_stage("thermal_learning_and_house_assessment")
         result["house_assessment"] = build_house_assessment(
             self.entry.options.get("house_assessment", {}),
             result["efficiency"],
@@ -1770,6 +1782,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             key: value.get("entity_id") if value else None
             for key, value in readings["electricity_meters"].items()
         }
+        finish_stage("envelope_audits_and_energy_history")
         advanced = build_advanced_diagnostics(result["rooms"], result["efficiency"], self._history)
         for room_id, metrics in advanced["room_diagnostics"].items():
             result["rooms"][room_id].update(metrics)
@@ -1799,6 +1812,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             if burner_state and burner_state.state.lower() not in ("unknown", "unavailable")
             else None
         )
+        finish_stage("advanced_diagnostics_and_predictions")
         result["boiler_energy_experiment"] = update_boiler_energy_model(
             self._history,
             heating_gas_m3,
@@ -1840,6 +1854,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         )
         # Rebuild the observation network after Stage 5 is available so its
         # room-level slab nodes and finish priors reach the physical model.
+        finish_stage("boiler_energy_and_ufh_slab_model")
         live_house_profile = dict(self.entry.options.get("house_assessment", {}))
         live_house_profile["house_effective_rc_calibration"] = (
             result["thermal_model"]["historical_validation"].get("house_effective_rc_calibration", {})
@@ -1886,6 +1901,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 len(result.get("rooms") or {}),
                 len(self.entry.options.get("ufh_circuits", [])),
             )
+        finish_stage("multi_zone_model")
         result["ufh_topology_audit"] = build_ufh_topology_audit(
             self.entry.options.get("ufh_circuits", []),
             result.get("rooms", {}),
@@ -1985,17 +2001,23 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # the large room/diagnostic view on the Home Assistant event loop.
         from .sensor import _build_overview_attributes
 
+        finish_stage("audits_energy_allocation_and_dashboard_snapshot")
         dashboard_snapshot = dict(result)
         dashboard_snapshot.update(_build_overview_attributes(dashboard_snapshot))
         self._dashboard_data_cache = dashboard_snapshot
 
         update_duration = time.perf_counter() - update_started
         if update_duration >= 1.0:
+            slow_stages = sorted(
+                stage_timings.items(), key=lambda item: item[1], reverse=True
+            )
             _LOGGER.warning(
-                "Heating Intelligence coordinator update took %.3f s (rooms=%d, circuits=%d)",
+                "Heating Intelligence coordinator update took %.3f s "
+                "(rooms=%d, circuits=%d, stages=%s)",
                 update_duration,
                 len(result.get("rooms", {})),
                 len(self.entry.options.get("ufh_circuits", [])),
+                ", ".join(f"{name}={duration:.3f}s" for name, duration in slow_stages[:5]),
             )
         else:
             _LOGGER.debug("Heating Intelligence coordinator update took %.3f s", update_duration)

@@ -24,6 +24,7 @@ async def async_setup_entry(hass, entry) -> bool:
     from homeassistant.components.lovelace import LOVELACE_DATA, MODE_STORAGE
     from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
     from homeassistant.loader import async_get_loaded_integration
+    from homeassistant.components import websocket_api
 
     from .const import CARD_FILENAME, CARD_URL, DOMAIN, PLATFORMS
     from .floor_finish_defaults import default_floor_finish_zones
@@ -55,6 +56,8 @@ async def async_setup_entry(hass, entry) -> bool:
             migrated_options.get("rooms", [])
         )
         hass.config_entries.async_update_entry(entry, options=migrated_options)
+
+    _async_register_dashboard_websocket(hass, websocket_api)
 
     coordinator = HeatingIntelligenceCoordinator(hass, entry)
     await coordinator.async_load_history()
@@ -186,3 +189,40 @@ async def async_unload_entry(hass, entry) -> bool:
             await coordinator.async_shutdown()
         hass.data[DOMAIN].pop(entry.entry_id, None)
     return unload_ok
+
+
+
+def _async_register_dashboard_websocket(hass, websocket_api) -> None:
+    """Register an on-demand dashboard data endpoint (no Recorder entities)."""
+    from .const import DOMAIN
+
+    if hass.data.get(f"_{DOMAIN}_dashboard_ws_registered"):
+        return
+
+    @websocket_api.websocket_command(
+        {
+            "type": f"{DOMAIN}/get_dashboard_data",
+            "entity_id": str,
+        }
+    )
+    @websocket_api.async_response
+    async def websocket_get_dashboard_data(hass, connection, msg):
+        """Return the live coordinator snapshot for the configured overview entity."""
+        from homeassistant.helpers import entity_registry as er
+
+        entity = er.async_get(hass).async_get(msg["entity_id"])
+        if entity is None or entity.platform != DOMAIN or not entity.config_entry_id:
+            connection.send_error(msg["id"], "not_found", "Heating Intelligence overview entity not found")
+            return
+
+        coordinator = hass.data.get(DOMAIN, {}).get(entity.config_entry_id)
+        if coordinator is None or not coordinator.data:
+            connection.send_error(msg["id"], "not_ready", "Heating Intelligence data is not ready")
+            return
+
+        # The authenticated WebSocket response is on demand; this data is not
+        # written to entity state or Recorder. Return a detached top-level map.
+        connection.send_result(msg["id"], dict(coordinator.data))
+
+    websocket_api.async_register_command(hass, websocket_get_dashboard_data)
+    hass.data[f"_{DOMAIN}_dashboard_ws_registered"] = True

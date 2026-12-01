@@ -172,7 +172,7 @@ def _window_event_samples(post_close_lag_minutes=5):
     outdoor_ah = WINDOW_MODULE.absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
     before_rh = _relative_humidity_for_absolute_humidity(outdoor_ah + 4.0, indoor_temp)
     after_rh = _relative_humidity_for_absolute_humidity(outdoor_ah + 1.5, indoor_temp)
-    after_stamp = start + timedelta(minutes=35 + post_close_lag_minutes - 5)
+    after_stamp = start + timedelta(minutes=35 + post_close_lag_minutes)
     return [
         {
             "timestamp": start.isoformat(),

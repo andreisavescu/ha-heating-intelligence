@@ -21,9 +21,7 @@ from .thermal_analytics import record_temperature_sample, thermal_statistics
 from .efficiency_analytics import update_efficiency_history, efficiency_statistics
 from .advanced_diagnostics import build_advanced_diagnostics
 from .solar_gains import estimate_solar_gains
-from .prediction_engine import build_predictions
 from .floor_efficiency import build_floor_performance, weather_normalised_efficiency
-from .advanced_heating import update_advanced_history
 from .house_assessment import build_house_assessment
 from .building_audits import build_house_audit, build_thermal_readiness_audit, build_measurement_audit
 from .envelope_conductance import build_envelope_conductance, build_absolute_anchor_rooms
@@ -47,7 +45,7 @@ from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_
 from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
 from .retrospective_ventilation import build_retrospective_ventilation_learning
-from .thermal_experiments import build_physical_model_validation, build_predictive_forecast, build_what_if_simulator, build_simulation_audit, build_coupled_network_forecast, build_coupled_network_validation, select_predictive_forecast
+from .thermal_experiments import build_physical_model_validation, build_coupled_network_validation
 from .recorder_diagnostics import (
     RECORDER_HISTORY_ANALYSIS_VERSION,
     build_recorder_failure_summary,
@@ -917,30 +915,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             # withholds scores. Do not fall back to fixed-cadence RC validation.
             physical_validation = self._coupled_validation_cache
             snapshot["physical_model_validation"] = physical_validation
-        coupled_forecast = build_coupled_network_forecast(
-            current_room_snapshot, configured_rooms, absolute_parameters, outdoor,
-            multi_zone, room_heat_inputs_w,
-        )
-        # Retain the legacy forecast as a fallback only when the coupled
-        # network cannot yet run; the published method makes the distinction.
-        fallback_forecast = build_predictive_forecast(
-            current_room_snapshot, configured_rooms, absolute_parameters, outdoor,
-        )
-        snapshot["predictive_forecast"] = select_predictive_forecast(
-            coupled_forecast, fallback_forecast,
-        )
-        snapshot["what_if_simulator"] = build_what_if_simulator(
-            current_room_snapshot, configured_rooms, absolute_parameters, outdoor,
-        )
-        snapshot["physical_model_simulation_audit"] = build_simulation_audit(
-            absolute_anchor_rooms,
-            current_room_snapshot,
-            absolute_parameters,
-            physical_validation,
-            snapshot["predictive_forecast"],
-            validation.get("multizone_identification_dataset", {}),
-            validation.get("multizone_response_identification", {}),
-        )
         outdoor_humidity = (snapshot.get("weather") or {}).get("outdoor_humidity")
         if isinstance(outdoor_humidity, dict):
             outdoor_humidity = outdoor_humidity.get("value")
@@ -1754,16 +1728,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         for room_id, metrics in advanced["room_diagnostics"].items():
             result["rooms"][room_id].update(metrics)
         result["advanced_diagnostics"] = advanced
-        result["predictions"] = build_predictions(prediction_rooms, result["efficiency"], now_local, float(self.entry.options.get(CONF_COMFORT_TARGET_C, 21.0)))
-        result["advanced_heating"] = update_advanced_history(
-            self._history,
-            result.get("water_temperature"),
-            result.get("water_return_temperature"),
-            result["rooms"],
-            result["predictions"],
-            now_local,
-        )
-        result["predictions"]["validation"] = result["advanced_heating"]["forecast_validation"]
         burner_entity = self.entry.options.get(CONF_BOILER_BURNER_ENTITY)
         modulation_entity = self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)
         burner_state = self.hass.states.get(burner_entity) if burner_entity else None
@@ -1779,7 +1743,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             if burner_state and burner_state.state.lower() not in ("unknown", "unavailable")
             else None
         )
-        finish_stage("advanced_diagnostics_and_predictions")
+        finish_stage("advanced_diagnostics")
         result["boiler_energy_experiment"] = update_boiler_energy_model(
             self._history,
             heating_gas_m3,

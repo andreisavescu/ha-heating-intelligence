@@ -58,6 +58,122 @@ def _section_result(profile: dict[str, Any], fields: tuple[str, ...]) -> dict[st
     }
 
 
+
+def build_configured_construction_snapshot(options: dict | None) -> dict[str, Any]:
+    """Expose concise, user-entered building and construction configuration.
+
+    Entity IDs and runtime histories are deliberately excluded. This is a
+    read-only presentation snapshot of the physical configuration already
+    stored in the config entry.
+    """
+    options = options or {}
+    rooms = options.get("rooms", []) or []
+    room_names = {item.get("id"): item.get("name", item.get("id")) for item in rooms}
+    surfaces = options.get("envelope_surfaces", []) or []
+    surface_names = {item.get("id"): item.get("name", item.get("id")) for item in surfaces}
+
+    def room_name(room_id):
+        return room_names.get(room_id, room_id)
+
+    return {
+        "rooms": [
+            {
+                "name": item.get("name"),
+                "floor": item.get("floor"),
+                "area_m2": item.get("area_m2"),
+                "volume_m3": item.get("volume_m3"),
+                "air_changes_per_hour": item.get("air_changes_per_hour"),
+            }
+            for item in rooms
+        ],
+        "opaque_surfaces": [
+            {
+                "name": item.get("name"),
+                "room": room_name(item.get("room_id")),
+                "boundary": item.get("boundary"),
+                "allocation_scope": item.get("allocation_scope", "room"),
+                "area_m2": item.get("area_m2"),
+                "u_value_w_m2k": item.get("u_value_w_m2k"),
+                "thermal_mass_material": item.get("thermal_mass_material"),
+                "material_thickness_mm": item.get("material_thickness_mm"),
+                "material_density_kg_m3": item.get("material_density_kg_m3"),
+                "material_specific_heat_j_kgk": item.get("material_specific_heat_j_kgk"),
+            }
+            for item in surfaces
+        ],
+        "material_layers": [
+            {
+                "name": item.get("name"),
+                "surface": surface_names.get(item.get("surface_id"), item.get("surface_id")),
+                "material": item.get("material"),
+                "thickness_mm": item.get("thickness_mm"),
+                "density_kg_m3": item.get("density_kg_m3"),
+                "specific_heat_j_kgk": item.get("specific_heat_j_kgk"),
+                "conductivity_w_mk": item.get("conductivity_w_mk"),
+            }
+            for item in options.get("envelope_layers", []) or []
+        ],
+        "internal_walls": [
+            {
+                "name": item.get("name"),
+                "room_a": room_name(item.get("room_a_id")),
+                "room_b": room_name(item.get("room_b_id")),
+                "length_m": item.get("length_m"),
+                "height_m": item.get("height_m"),
+                "thickness_mm": item.get("thickness_mm"),
+                "opening_area_m2": item.get("opening_area_m2"),
+                "density_kg_m3": item.get("density_kg_m3"),
+                "specific_heat_j_kgk": item.get("specific_heat_j_kgk"),
+                "conductivity_w_mk": item.get("conductivity_w_mk"),
+                "plaster_a_thickness_mm": item.get("plaster_a_thickness_mm"),
+                "plaster_b_thickness_mm": item.get("plaster_b_thickness_mm"),
+                "plaster_density_kg_m3": item.get("plaster_density_kg_m3"),
+                "plaster_specific_heat_j_kgk": item.get("plaster_specific_heat_j_kgk"),
+            }
+            for item in options.get("internal_walls", []) or []
+        ],
+        "floor_finishes": [
+            {
+                "name": item.get("name"),
+                "room": room_name(item.get("room_id")),
+                "material": item.get("material"),
+                "area_m2": item.get("area_m2"),
+                "thickness_mm": item.get("thickness_mm"),
+                "conductivity_w_mk": item.get("conductivity_w_mk"),
+                "density_kg_m3": item.get("density_kg_m3"),
+                "specific_heat_j_kgk": item.get("specific_heat_j_kgk"),
+            }
+            for item in options.get("floor_finish_zones", []) or []
+        ],
+        "windows": [
+            {
+                "name": item.get("name"),
+                "room": room_name(item.get("room_id")),
+                "orientation": item.get("orientation"),
+                "glass_area_m2": item.get("glass_area_m2"),
+                "frame_area_m2": item.get("frame_area_m2"),
+                "whole_window_u_value_w_m2k": item.get("whole_window_u_value_w_m2k"),
+                "glazing": item.get("glazing"),
+                "frame_material": item.get("frame_material"),
+                "shading": item.get("shading"),
+                "shading_behaviour": item.get("shading_behaviour"),
+            }
+            for item in options.get("windows", []) or []
+        ],
+        "ufh_circuits": [
+            {
+                "name": item.get("name"),
+                "floor": item.get("floor"),
+                "pipe_length_m": item.get("pipe_length_m"),
+                "demand_scope": item.get("demand_scope"),
+                "demand_rooms": ", ".join(room_name(room_id) for room_id in item.get("demand_rooms", []) or []),
+                "served_rooms": ", ".join(room_name(room_id) for room_id in item.get("served_rooms", []) or []),
+            }
+            for item in options.get("ufh_circuits", []) or []
+        ],
+    }
+
+
 def build_house_assessment(
     profile: dict[str, Any] | None,
     efficiency: dict[str, Any] | None,
@@ -185,6 +301,10 @@ def build_house_assessment(
         "sections": sections,
         "observations": observations,
         "building_characteristics": {
+            "wall_construction": profile.get("wall_construction"),
+            "roof_type": profile.get("roof_type"),
+            "floor_construction": profile.get("floor_construction"),
+            "construction_year": _number(profile.get("construction_year")),
             "wall_insulation_cm": wall,
             "wall_insulation_material": profile.get("wall_insulation_material"),
             "roof_insulation_material": profile.get("roof_insulation_material"),
@@ -199,6 +319,7 @@ def build_house_assessment(
             "attic_floor_u_value_w_m2k": _number(profile.get("attic_floor_u_value")),
             "floor_insulation_cm": floor,
             "window_glazing": profile.get("window_glazing"),
+            "window_frame": profile.get("window_frame"),
             "main_orientation": profile.get("main_orientation"),
             "shading": profile.get("shading"),
             "ventilation_type": profile.get("ventilation_type"),

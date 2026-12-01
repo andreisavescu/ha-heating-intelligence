@@ -391,3 +391,27 @@ def test_stage3_withholds_internal_wall_when_room_reference_is_invalid():
     wall = result["rooms"]["a"]["internal_wall_thermal_mass"]["walls"][0]
     assert wall["status"] == "incomplete_or_invalid_wall_record"
     assert result["rooms"]["a"]["internal_wall_thermal_mass"]["total_allocated_capacity_wh_per_k"] is None
+
+
+def test_stage3_ignores_malformed_persisted_envelope_layer_records():
+    result = MODULE.build_stage3_thermal_capacity(
+        {},
+        [{"id": "living", "area_m2": 30.0}],
+        {
+            "surfaces": [{
+                "id": "external_wall", "room_id": "living",
+                "boundary": "outdoor", "area_m2": 10.0,
+            }],
+            "material_layers": [
+                None,
+                "invalid",
+                {"id": "brick", "surface_id": "external_wall",
+                 "thickness_mm": 240, "density_kg_m3": 740,
+                 "specific_heat_j_kgk": 840, "conductivity_w_mk": 0.30},
+            ],
+        },
+    )
+    mass = result["rooms"]["living"]["opaque_envelope_thermal_mass"]
+    assert mass["total_mass_kg"] == 1776.0
+    assert mass["total_capacity_wh_per_k"] == 414.4
+    assert len(mass["layers"]) == 1

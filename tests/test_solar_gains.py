@@ -19,13 +19,22 @@ def test_solar_gain_is_allocated_to_configured_room_and_window():
     assert result["rooms"]["living"]["solar_gain_w"] == result["solar_gain_w"]
 
 
-def test_unsupported_irradiance_unit_is_withheld():
+def test_lux_reading_is_converted_to_approximate_irradiance():
     result = estimate_solar_gains(
         [{"room_id": "living", "orientation": "south", "glass_area_m2": 4}],
-        500, "lux", 45.0, 25.0, datetime(2026, 6, 21, 10, tzinfo=timezone.utc),
+        60000, "lux", 45.0, 25.0, datetime(2026, 6, 21, 10, tzinfo=timezone.utc),
     )
-    assert result["status"] == "missing_or_unsupported_irradiance"
-    assert result["solar_gain_w"] is None
+    assert result["status"] == "estimated"
+    assert result["solar_gain_w"] > 0
+
+
+def test_missing_unit_uses_explicit_w_per_m2_assumption():
+    result = estimate_solar_gains(
+        [{"room_id": "living", "orientation": "south", "glass_area_m2": 4}],
+        500, None, 45.0, 25.0, datetime(2026, 6, 21, 10, tzinfo=timezone.utc),
+    )
+    assert result["status"] == "estimated"
+    assert result["solar_gain_w"] > 0
 
 
 def test_solar_gain_is_zero_at_night():

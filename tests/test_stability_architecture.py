@@ -81,6 +81,34 @@ def test_physical_model_pipeline_is_offloaded_and_serialized():
         method = _class_method(tree, "HeatingIntelligenceCoordinator", method_name)
         assert _calls(method, "_async_apply_physical_model_experiments")
 
+    worker = _class_method(
+        tree, "HeatingIntelligenceCoordinator", "_apply_physical_model_experiments"
+    )
+    forbidden = {"hass", "entry", "_history", "learning_answers", "_identification_dataset_samples"}
+    assert not any(
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+        and node.attr in forbidden
+        for node in ast.walk(worker)
+    ), "The worker must consume captured options/state rather than Coordinator/HA objects"
+    assert not any(
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "dt_util"
+        for node in ast.walk(worker)
+    ), "The worker must use a timestamp captured on the event loop"
+    assert "now=now_utc" in ast.unparse(worker)
+
+    live_update = _class_method(
+        tree, "HeatingIntelligenceCoordinator", "_async_update_data"
+    )
+    assert any(
+        call.args and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "build_multizone_observation_model"
+        for call in _calls(live_update, "async_add_executor_job")
+    )
+
 
 def test_coupled_validation_is_cached_until_its_inputs_change():
     tree = _tree(COORDINATOR)

@@ -247,7 +247,7 @@ def test_live_multizone_identification_is_offloaded_from_home_assistant():
     )
     assert not _calls(live_update, "build_multizone_observation_model")
     source = ast.unparse(live_update)
-    assert '"offline_identification_required"' in source
+    assert "offline_identification_required" in source
 
 
 def test_dashboard_uses_on_demand_websocket_instead_of_recorder_payload_entities():

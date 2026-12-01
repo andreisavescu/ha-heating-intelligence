@@ -10,7 +10,32 @@ class HeatingIntelligenceCard extends HTMLElement {
     }
     this._render();
   }
-  set hass(hass) { this._hass = hass; if (this.shadowRoot?.activeElement?.matches("select, .info-button")) { this._pendingRender = true; return; } this._render(); }
+  set hass(hass) {
+    this._hass = hass;
+    this._requestDashboardData();
+    if (this.shadowRoot?.activeElement?.matches("select, .info-button")) { this._pendingRender = true; return; }
+    this._render();
+  }
+  _requestDashboardData() {
+    if (!this._hass?.callWS || !this._config?.entity || this._dashboardRequestPending) return;
+    const now = Date.now();
+    if (this._dashboardData && now - (this._dashboardLastRequestAt || 0) < 5000) return;
+    this._dashboardRequestPending = true;
+    this._dashboardLastRequestAt = now;
+    this._hass.callWS({
+      type: "heating_intelligence/get_dashboard_data",
+      entity_id: this._config.entity
+    }).then(data => {
+      this._dashboardData = data;
+      this._dashboardDataError = null;
+      this._render();
+    }).catch(error => {
+      this._dashboardDataError = error;
+      console.warn("Heating Intelligence could not load live dashboard data", error);
+    }).finally(() => {
+      this._dashboardRequestPending = false;
+    });
+  }
   getCardSize() { return 7; }
   _fmt(value, unit = "°C", digits = 1) {
     return value === null || value === undefined || value === "" ? "—" : `${Number(value).toFixed(digits)} ${unit}`;
@@ -464,6 +489,9 @@ class HeatingIntelligenceCard extends HTMLElement {
     this._pwmTicker = setInterval(() => this._updatePwmCountdownDisplay(), 1000);
   }
   _overviewAttributes(state) {
+    // Prefer the authenticated, on-demand WebSocket snapshot. It carries the
+    // complete live room and analysis data without creating Recorder entities.
+    if (this._dashboardData && typeof this._dashboardData === "object") return this._dashboardData;
     const fallback = state?.attributes || {};
     const expected = Number(fallback.overview_payload_part_count || 0);
     // Overview payload entities are attached to the dedicated Audits device,

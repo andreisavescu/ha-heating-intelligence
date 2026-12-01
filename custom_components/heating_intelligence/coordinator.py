@@ -35,6 +35,7 @@ from .multizone_historical_replay import build_multizone_historical_replay
 from .validated_learning import build_validated_learning_state, validated_learning_diagnostics
 from .thermal_storage import build_thermal_storage_response_analysis
 from .ufh_hydraulics import build_ufh_hydraulic_snapshot
+from .occupancy_gains import update_presence_gain
 from .ufh_calibration import build_ufh_topology_audit, build_heat_delivery_calibration
 from .boiler_energy_model import daily_room_energy_for_day, update_boiler_energy_model
 from .system_history import record_system_sample
@@ -1345,31 +1346,16 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             )
             # Presence-based internal gain is an explicit configured assumption.
             # Accumulate only intervals bounded by consecutive observations.
-            gain_history = room_history.setdefault("occupancy_gain", {
-                "date": local_date, "occupied_seconds_today": 0.0, "last_state": None,
-            })
-            if gain_history.get("date") != local_date:
-                gain_history["date"] = local_date
-                gain_history["occupied_seconds_today"] = 0.0
-                gain_history["last_state"] = None
-            previous_presence = gain_history.get("last_state")
-            if presence_known:
-                if previous_presence is True:
-                    gain_history["occupied_seconds_today"] = float(
-                        gain_history.get("occupied_seconds_today", 0.0)
-                    ) + min(max(0.0, elapsed), 300.0)
-                gain_history["last_state"] = presence_active
-            else:
-                gain_history["last_state"] = None
-            assumed_gain_w = max(0.0, min(500.0, float(room.get(CONF_OCCUPANCY_GAIN_W, 70.0))))
-            internal_gain_w = (
-                assumed_gain_w if presence_active is True
-                else 0.0 if presence_active is False else None
+            gain_result = update_presence_gain(
+                room_history.setdefault("occupancy_gain", {}),
+                presence_active,
+                elapsed,
+                room.get(CONF_OCCUPANCY_GAIN_W, 70.0),
+                local_date,
             )
-            internal_gain_wh_today = (
-                assumed_gain_w * float(gain_history.get("occupied_seconds_today", 0.0)) / 3600.0
-                if presence_known else None
-            )
+            assumed_gain_w = gain_result["assumption_w"]
+            internal_gain_w = gain_result["power_w"]
+            internal_gain_wh_today = gain_result["energy_wh_today"]
             window_open = bool(window and window.state == "on")
             window_state_known = bool(window_id and window and window.state not in ("unknown", "unavailable"))
             if room_history.get("window_open_demand_date") != local_date:
@@ -1444,7 +1430,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 ),
                 "internal_gain_method": "presence_sensor_times_configured_sensible_wattage",
                 "internal_gain_assumption_w": assumed_gain_w,
-                "presence_occupied_seconds_today": round(float(gain_history.get("occupied_seconds_today", 0.0))),
+                "presence_occupied_seconds_today": round(float(gain_result["occupied_seconds_today"])),
                 "co2_ppm": co2_value,
                 "co2_status": co2_status,
                 "window_entity": window_id,

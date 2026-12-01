@@ -11,7 +11,6 @@ MIN_INTERVAL_MINUTES = 5
 MAX_INTERVAL_MINUTES = 45
 MIN_INTERVALS = 6
 MIN_SPAN_HOURS = 2.0
-HORIZONS_HOURS = (1, 3, 6, 12)
 
 
 def _learn_mode(
@@ -98,7 +97,7 @@ def build_room_thermal_model(
     window_state_known: bool = True, window_contact_configured: bool = False,
     demand_state_known: bool = True,
 ) -> dict[str, Any]:
-    """Learn heating/coasting rates from persisted room observations and forecast."""
+    """Learn measured heating/coasting rates from persisted room observations."""
     samples = room_history.get("temperature_samples", [])
     heating = _learn_mode(samples, now, True, ac_power_sensor_configured)
     coasting = _learn_mode(samples, now, False, ac_power_sensor_configured)
@@ -114,58 +113,38 @@ def build_room_thermal_model(
         "confidence": selected["confidence"] if current_temperature is not None and not external_heating_active else 0,
         "trend_c_per_hour": selected["rate_c_per_hour"] if current_temperature is not None and not external_heating_active else None,
         "generated_at": now.isoformat(),
-        "forecasts": {},
     }
-    for hours in HORIZONS_HOURS:
-        result["forecasts"][f"{hours}h"] = None
     if external_heating_active:
-        result["note"] = "AC electrical input is above the active-use threshold, or its configured power sensor is unavailable; forecast withheld to avoid mixing heating systems."
-        return result
-    if not demand_state_known:
-        result["note"] = "The room demand entity is unavailable; forecast withheld because heating/coasting mode cannot be verified."
-        return result
-    if not window_contact_configured:
+        result["note"] = "AC electrical input is above the active-use threshold, or its configured power sensor is unavailable; samples are excluded to avoid mixing heating systems."
+    elif not demand_state_known:
+        result["note"] = "The room demand entity is unavailable; the current heating/coasting mode cannot be verified."
+    elif not window_contact_configured:
         result["note"] = "Configure a window contact in Options > Configure room areas, ACH and window contacts; the model requires verified closed-window periods."
-        return result
-    if not window_state_known:
-        result["note"] = "The configured window contact is unavailable; forecast withheld because the closed-window condition cannot be verified."
-        return result
-    if window_open:
-        result["note"] = "The room window is currently open; forecast withheld because the learned model assumes closed windows."
-        return result
-    if current_temperature is None:
+    elif not window_state_known:
+        result["note"] = "The configured window contact is unavailable; closed-window periods cannot be verified."
+    elif window_open:
+        result["note"] = "The room window is currently open; samples from open-window periods are excluded."
+    elif current_temperature is None:
         result["note"] = "Current room temperature is unavailable."
-        return result
-    if selected["status"] != "available":
+    elif selected["status"] != "available":
         result["note"] = selected.get("note", "The current demand mode is still learning.")
-        return result
-    rate = selected["rate_c_per_hour"]
-    noise = selected["noise_c_per_hour"]
-    for hours in HORIZONS_HOURS:
-        estimate = current_temperature + rate * hours
-        margin = .15 + noise * hours * .65 + hours * .03
-        result["forecasts"][f"{hours}h"] = {
-            "temperature_c": round(estimate, 2),
-            "low_c": round(estimate - margin, 2),
-            "high_c": round(estimate + margin, 2),
-        }
-    result["note"] = (
-        "Forecast assumes the current heating-demand mode and closed windows continue. "
-        "Confidence reflects the number, duration and consistency of learned observations."
-    )
+    else:
+        result["note"] = (
+            "Measured temperature-change rate for the current demand mode. "
+            "It describes observed response, not a future temperature estimate."
+        )
     return result
 
 
 def build_house_thermal_model(
     room_models: dict[str, dict[str, Any]], efficiency: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Summarise room learning alongside the existing measured house heat-loss model."""
+    """Summarise measured room response alongside the house heat-loss model."""
     learned = [
         model for model in room_models.values()
         if model.get("heating", {}).get("status") == "available"
         or model.get("coasting", {}).get("status") == "available"
     ]
-    forecastable = [model for model in room_models.values() if model.get("status") == "available"]
     confidence_values = [
         max(model.get("heating", {}).get("confidence", 0), model.get("coasting", {}).get("confidence", 0))
         for model in learned
@@ -185,7 +164,6 @@ def build_house_thermal_model(
     return {
         "status": "available" if learned else "learning",
         "rooms_modelled": len(learned),
-        "rooms_forecastable": len(forecastable),
         "rooms_learning": len(room_models) - len(learned),
         "average_confidence": round(sum(confidence_values) / len(confidence_values)) if confidence_values else None,
         "room_models": room_models,

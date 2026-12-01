@@ -75,3 +75,16 @@ def test_envelope_surface_form_uses_dedicated_material_layer_flow():
     assert '"material_specific_heat_j_kgk"' not in surface_method
     assert "Envelope Layers flow" in surface_method
     assert "**existing" in surface_method
+
+
+
+def test_room_occupancy_flow_configures_only_binary_presence_and_sensible_gain():
+    source = CONFIG_FLOW.read_text(encoding="utf-8")
+    assert '"room_occupancy"' in source
+    assert "async_step_room_occupancy_config" in source
+    occupancy_method = source.split(
+        "async def async_step_room_occupancy_config", 1
+    )[1].split("async def async_step_room_air_quality", 1)[0]
+    assert 'domain="binary_sensor"' in occupancy_method
+    assert "CONF_OCCUPANCY_GAIN_W" in occupancy_method
+    assert 'domain="light"' not in occupancy_method

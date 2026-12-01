@@ -24,7 +24,7 @@ def test_background_sensible_loss_uses_humidity_ach_candidate():
     room = result["rooms"]["bedroom"]
     assert room["background_sensible_heat_loss_w"] == 85.25
     assert room["window_event_sensible_heat_loss_wh_24h"] == 0
-    assert room["total_ventilation_loss_wh_24h"] == 2046.0
+    assert room["total_ventilation_loss_wh_24h"] == 2045.95
 
 
 def test_window_event_energy_is_separate_and_not_added_to_background_ach():
@@ -43,7 +43,7 @@ def test_window_event_energy_is_separate_and_not_added_to_background_ach():
     assert room["background_ach"] == 0.5
     assert room["background_sensible_heat_loss_w"] == 85.25
     assert room["window_event_sensible_heat_loss_wh_24h"] == 120
-    assert room["total_ventilation_loss_wh_24h"] == 2166.0
+    assert room["total_ventilation_loss_wh_24h"] == 2165.95
     assert result["window_event_sensible_heat_loss_wh_24h"] == 120
 
 

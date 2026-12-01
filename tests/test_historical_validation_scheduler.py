@@ -56,7 +56,9 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
         "advanced_diagnostics_and_predictions",
         "boiler_energy_and_ufh_slab_model",
         "multi_zone_model",
-        "audits_energy_allocation_and_dashboard_snapshot",
+        "audits_and_energy_allocation",
+        "physical_model_experiments",
+        "dashboard_snapshot_materialization",
     }
     assert expected_stages <= set(
         node.value
@@ -66,3 +68,60 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
     )
     assert "slow_stages[:5]" in source
     assert "stages=%s" in source
+
+
+def test_room_analytics_and_dashboard_materialization_run_in_executor():
+    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
+    live_update = _method(tree, "_async_update_data")
+    dispatches = [
+        call for call in ast.walk(live_update)
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func).endswith("async_add_executor_job")
+    ]
+    assert any(
+        call.args and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "_build_room_analytics"
+        for call in dispatches
+    )
+    assert any(
+        call.args and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "_build_overview_attributes"
+        for call in dispatches
+    )
+    for function_name in (
+        "room_statistics", "thermal_statistics", "build_room_thermal_model",
+        "_build_overview_attributes",
+    ):
+        assert not any(
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func).endswith(function_name)
+            for node in ast.walk(live_update)
+        ), f"{function_name} must not run synchronously in the coordinator"
+
+    worker = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_build_room_analytics"
+    )
+    for function_name in ("room_statistics", "thermal_statistics", "build_room_thermal_model"):
+        assert any(
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func).endswith(function_name)
+            for node in ast.walk(worker)
+        )
+
+
+def test_physical_model_experiments_copy_config_entry_options_safely():
+    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
+    coordinator = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and node.name == "HeatingIntelligenceCoordinator"
+    )
+    method = next(
+        node for node in coordinator.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_async_apply_physical_model_experiments"
+    )
+    source = ast.unparse(method)
+    assert "options = dict(self.entry.options)" in source
+    assert "copy.deepcopy(self.entry.options)" not in source

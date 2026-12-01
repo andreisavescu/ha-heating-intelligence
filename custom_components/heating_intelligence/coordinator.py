@@ -46,6 +46,7 @@ from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
 from .humidity_ach import build_humidity_ach_estimates
 from .window_ventilation import build_window_ventilation_estimates
+from .ventilation_heat_loss import build_ventilation_heat_loss
 from .retrospective_ventilation import build_retrospective_ventilation_learning
 from .thermal_experiments import build_physical_model_validation, build_coupled_network_validation
 from .recorder_diagnostics import (
@@ -1664,6 +1665,23 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             self.entry.options.get(CONF_ROOMS, []),
         )
         result["window_ventilation"] = window_ventilation
+        current_room_temperatures = {
+            room_id: room_data.get("temperature")
+            for room_id, room_data in result.get("rooms", {}).items()
+        }
+        latest_humidity_sample = self._humidity_ach_samples[-1] if self._humidity_ach_samples else {}
+        ventilation_heat_loss = build_ventilation_heat_loss(
+            self.entry.options.get(CONF_ROOMS, []),
+            humidity_ach,
+            window_ventilation,
+            current_room_temperatures,
+            latest_humidity_sample.get("outdoor_temperature_c"),
+            now=now,
+        )
+        result["ventilation_heat_loss"] = ventilation_heat_loss
+        for room_id, estimate in ventilation_heat_loss.get("rooms", {}).items():
+            if room_id in result["rooms"]:
+                result["rooms"][room_id]["ventilation_heat_loss"] = estimate
         for room_id, estimate in window_ventilation.get("rooms", {}).items():
             if room_id in result["rooms"]:
                 result["rooms"][room_id]["window_ventilation"] = estimate

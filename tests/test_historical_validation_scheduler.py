@@ -25,24 +25,21 @@ def _method(tree, method_name):
     )
 
 
-def test_historical_validation_scheduler_is_home_assistant_callback():
-    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
-    method = _method(tree, "_schedule_historical_validation_on_loop")
-    assert any(
-        isinstance(decorator, ast.Name) and decorator.id == "callback"
-        for decorator in method.decorator_list
-    )
-
-
-def test_historical_validation_scheduler_starts_task_only_after_cache_check():
-    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
-    method = _method(tree, "_schedule_historical_validation_on_loop")
+def test_recorder_history_is_not_scheduled_by_live_coordinator():
+    tree = ast.parse(COORDINATOR.read_text(encoding='utf-8'))
+    method = _method(tree, '_async_update_data')
     source = ast.unparse(method)
-    assert "self.hass.async_create_task" in source
-    assert "self._historical_validation_armed" in source
-    assert "not fresh" in source
-    assert "self._historical_validation_task is None" in source
+    assert '_schedule_historical_validation' not in source
+    assert '_async_refresh_historical_validation' not in source
 
+def test_recorder_refresh_remains_manual_offline_work_only():
+    tree = ast.parse(COORDINATOR.read_text(encoding='utf-8'))
+    method = _method(tree, '_async_update_data')
+    assert not any(
+        isinstance(node, ast.Call)
+        and ast.unparse(node.func).endswith('get_significant_states')
+        for node in ast.walk(method)
+    )
 
 def test_coordinator_logs_named_stage_durations_for_slow_updates():
     tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
@@ -55,9 +52,9 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
         "envelope_audits_and_energy_history",
         "advanced_diagnostics_and_predictions",
         "boiler_energy_and_ufh_slab_model",
-        "multi_zone_model",
+        
         "audits_and_energy_allocation",
-        "physical_model_experiments",
+        "physical_model_experiments_offloaded",
         "dashboard_snapshot_materialization",
     }
     assert expected_stages <= set(

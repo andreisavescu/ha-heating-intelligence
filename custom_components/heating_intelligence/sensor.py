@@ -24,13 +24,7 @@ from .const import (
 from .coordinator import HeatingIntelligenceCoordinator
 from .devices import AuditDeviceMixin, HouseDeviceMixin, RoomDeviceMixin, PumpDeviceMixin
 from .insights import build_heating_insights
-from .recorder_payloads import (
-    DIAGNOSTIC_PAYLOAD_PARTS,
-    OVERVIEW_ATTRIBUTE_MAX_BYTES,
-    OVERVIEW_PAYLOAD_PARTS,
-    limit_recorder_attributes,
-    serialize_payload_chunks,
-)
+from .recorder_payloads import OVERVIEW_ATTRIBUTE_MAX_BYTES, limit_recorder_attributes
 
 
 # Human-readable calculation metadata surfaced in Home Assistant entity details.
@@ -95,14 +89,9 @@ def _calculation_attributes(metric: str) -> dict:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities) -> None:
     coordinator: HeatingIntelligenceCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [HeatingOverviewSensor(coordinator), UFHHydraulicAuditSensor(coordinator), HouseAuditSensor(coordinator), ThermalReadinessAuditSensor(coordinator), MeasurementAuditSensor(coordinator), PhysicalModelExperimentsSensor(coordinator), PhysicalModelExperimentsMultizoneSensor(coordinator), PhysicalModelExperimentsMultizonePart2Sensor(coordinator), PhysicalModelExperimentsDiagnosticsSensor(coordinator), PhysicalModelExperimentsDatasetSensor(coordinator), PhysicalModelExperimentsExclusionsSensor(coordinator), PhysicalModelSimulationAuditSensor(coordinator), EnvelopeConductanceSensor(coordinator), Stage3ThermalCapacitySensor(coordinator), Stage5UfhSlabModelSensor(coordinator), Stage6GainModelSensor(coordinator)]
-    # Keep detailed physical-model data available without oversized Recorder attributes.
-    entities.extend(
-        DiagnosticPayloadPartSensor(coordinator, source, part)
-        for source in DIAGNOSTIC_PAYLOAD_SOURCES
-        for part in range(
-            OVERVIEW_PAYLOAD_PARTS if source == "overview" else DIAGNOSTIC_PAYLOAD_PARTS
-        )
-    )
+    # Large JSON payload chunk entities are intentionally not registered.
+    # Their hundreds of state writes and Recorder attributes created excessive
+    # startup, update, and database overhead. Compact audit entities remain.
     if entry.options.get(CONF_HEATING_GAS_ENTITY):
         entities.extend(BoilerExperimentSensor(coordinator, metric) for metric in (
             "heating_input_energy_kwh", "dhw_input_energy_kwh",

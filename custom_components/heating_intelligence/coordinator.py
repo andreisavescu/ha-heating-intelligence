@@ -45,6 +45,8 @@ from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_
 from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
 from .humidity_ach import build_humidity_ach_estimates
+from .window_ventilation import build_window_ventilation_estimates
+from .ventilation_heat_loss import build_ventilation_heat_loss
 from .retrospective_ventilation import build_retrospective_ventilation_learning
 from .thermal_experiments import build_physical_model_validation, build_coupled_network_validation
 from .recorder_diagnostics import (
@@ -1608,10 +1610,14 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     outdoor_rh = None
                     if not outdoor_t_entity:
                         outdoor_t = None
+            outdoor_t_state = self.hass.states.get(outdoor_t_entity) if outdoor_t_entity else weather_state
+            outdoor_rh_state = self.hass.states.get(outdoor_rh_entity) if outdoor_rh_entity else weather_state
             humidity_sample = {
                 "timestamp": now.isoformat(),
                 "outdoor_temperature_c": outdoor_t,
                 "outdoor_humidity_percent": outdoor_rh,
+                "outdoor_temperature_timestamp": outdoor_t_state.last_updated.isoformat() if outdoor_t_state else now.isoformat(),
+                "outdoor_humidity_timestamp": outdoor_rh_state.last_updated.isoformat() if outdoor_rh_state else now.isoformat(),
                 "rooms": {},
             }
             for configured_room in self.entry.options.get(CONF_ROOMS, []):
@@ -1624,22 +1630,28 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 co2_value = _fresh_sensor_value(configured_room.get(CONF_CO2_ENTITY))
                 window_entity = configured_room.get(CONF_WINDOW_ENTITY)
                 window_known = bool(window_entity and room_data.get("window_state_known"))
+                temp_state = self.hass.states.get(temp_entity) if temp_entity else None
+                humidity_state = self.hass.states.get(humidity_entity) if humidity_entity else None
+                window_state = self.hass.states.get(window_entity) if window_entity else None
                 humidity_sample["rooms"][room_id] = {
                     "temperature_c": temp_value,
+                    "temperature_timestamp": temp_state.last_updated.isoformat() if temp_state else None,
                     "humidity_percent": humidity_value,
+                    "humidity_timestamp": humidity_state.last_updated.isoformat() if humidity_state else None,
                     "co2_ppm": co2_value,
                     "window_open": (
                         False if window_known and not room_data.get("window_open")
                         else True if window_known and room_data.get("window_open")
                         else None
                     ),
+                    "window_timestamp": window_state.last_changed.isoformat() if window_state else None,
                 }
             self._humidity_ach_samples.append(humidity_sample)
-            cutoff = now - timedelta(hours=8, minutes=30)
+            cutoff = now - timedelta(hours=24)
             self._humidity_ach_samples = [
                 sample for sample in self._humidity_ach_samples
                 if dt_util.parse_datetime(sample["timestamp"]) >= cutoff
-            ][-120:]
+            ][-300:]
             self._humidity_ach_last_sample_at = now
 
         humidity_ach = build_humidity_ach_estimates(
@@ -1648,6 +1660,31 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             now=now,
         )
         result["humidity_ach"] = humidity_ach
+        window_ventilation = build_window_ventilation_estimates(
+            self._humidity_ach_samples,
+            self.entry.options.get(CONF_ROOMS, []),
+        )
+        result["window_ventilation"] = window_ventilation
+        current_room_temperatures = {
+            room_id: room_data.get("temperature")
+            for room_id, room_data in result.get("rooms", {}).items()
+        }
+        latest_humidity_sample = self._humidity_ach_samples[-1] if self._humidity_ach_samples else {}
+        ventilation_heat_loss = build_ventilation_heat_loss(
+            self.entry.options.get(CONF_ROOMS, []),
+            humidity_ach,
+            window_ventilation,
+            current_room_temperatures,
+            latest_humidity_sample.get("outdoor_temperature_c"),
+            now=now,
+        )
+        result["ventilation_heat_loss"] = ventilation_heat_loss
+        for room_id, estimate in ventilation_heat_loss.get("rooms", {}).items():
+            if room_id in result["rooms"]:
+                result["rooms"][room_id]["ventilation_heat_loss"] = estimate
+        for room_id, estimate in window_ventilation.get("rooms", {}).items():
+            if room_id in result["rooms"]:
+                result["rooms"][room_id]["window_ventilation"] = estimate
         for room_id, estimate in humidity_ach.get("rooms", {}).items():
             if room_id in result["rooms"]:
                 result["rooms"][room_id]["humidity_ach"] = estimate.get("ach")

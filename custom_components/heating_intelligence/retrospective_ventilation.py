@@ -133,7 +133,6 @@ def build_retrospective_ventilation_learning(
     for room in rooms:
         rid = str(room.get("id", "unknown"))
         volume = _number(room.get("volume_m3"))
-        rows = []
         window_transitions = []
         previous_state = None
         co2_points: list[tuple[datetime, float]] = []
@@ -144,7 +143,6 @@ def build_retrospective_ventilation_learning(
         for sample_stamp, sample in parsed_samples:
             data = (sample.get("rooms") or {}).get(rid) or {}
             channels = sample.get("channels") or {}
-            rows.append((sample_stamp, data, channels))
 
             state = _window(data.get("window"))
             source_stamp = _stamp(data.get("window_timestamp")) or sample_stamp

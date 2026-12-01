@@ -150,26 +150,17 @@ class HeatingIntelligenceCard extends HTMLElement {
     const card=(name,v,unit)=>`<div class="metric"><span>${name}</span><strong>${v.delta==null?"Need 14 days":`${v.a.toFixed(1)} vs ${v.b.toFixed(1)} ${unit} · ${v.delta>0?"+":""}${v.delta.toFixed(1)}%`}</strong><small class="subtle">Latest 7 days vs preceding 7 days</small></div>`;
     return `<div class="overview">${card("Gas consumption",gas,"kWh")}${card("Pump electricity",electric,"kWh")}${normal.a&&normal.b?card("Weather-normalised gas",normal,"kWh"):'<div class="metric"><span>Weather-normalised gas</span><strong>Collecting model data</strong><small class="subtle">Available after the weather model has enough complete days.</small></div>'}</div>`;
   }
-  _temperatureChart(room, prediction, comfortTarget) {
+  _temperatureChart(room, comfortTarget) {
     const samples = (room.temperature_history || []).filter((item) =>
       item && Number.isFinite(Number(item.temperature)) && Number.isFinite(Date.parse(item.time))
     ).slice(-145);
     if (samples.length < 2) return '<div class="chart-empty">Temperature history is building up. At least two readings are needed.</div>';
     const now = Date.now();
     const start = now - 24 * 3600000;
-    const end = now + 12 * 3600000;
+    const end = now;
     const actual = samples.filter((p) => Date.parse(p.time) >= start).map((p) => ({x: Date.parse(p.time), y: Number(p.temperature)}));
     if (actual.length < 2) return '<div class="chart-empty">Not enough readings from the last 24 hours yet.</div>';
-    const future = [];
-    if (prediction?.status === "available") {
-      const latest = actual[actual.length - 1];
-      future.push(latest);
-      for (const hours of [1, 3, 6, 12]) {
-        const value = prediction[`temperature_${hours}h`];
-        if (Number.isFinite(Number(value))) future.push({x: now + hours * 3600000, y: Number(value)});
-      }
-    }
-    const all = [...actual, ...future];
+    const all = actual;
     const minY = Math.min(...all.map(p => p.y), Number(comfortTarget) - 0.8) - 0.35;
     const maxY = Math.max(...all.map(p => p.y), Number(comfortTarget) + 0.8) + 0.35;
     const x = t => 36 + (t - start) / (end - start) * 344;
@@ -178,16 +169,15 @@ class HeatingIntelligenceCard extends HTMLElement {
     const targetY = y(Number(comfortTarget));
     const demandBands = actual.map((point, index) => { const sample = samples.find(item => Date.parse(item.time) === point.x); if (!sample?.demand) return ""; const next = actual[index + 1]?.x ?? Math.min(now, point.x + 600000); const left = Math.max(start, point.x), right = Math.min(now, next); return right > left ? `<rect x="${x(left).toFixed(1)}" y="22" width="${Math.max(1, x(right)-x(left)).toFixed(1)}" height="94" class="demand-band"/>` : ""; }).join("");
     const actualLine = line(actual);
-    const forecastLine = future.length > 1 ? line(future) : "";
-    return `<div class="chart-wrap"><div class="chart-heading"><strong>Room temperature · 24h history + 12h forecast</strong><span>°C</span></div>
+
+    return `<div class="chart-wrap"><div class="chart-heading"><strong>Room temperature · 24h history</strong><span>°C</span></div>
       <svg viewBox="0 0 400 146" role="img" aria-label="Room temperature history and forecast">
         <line x1="36" y1="22" x2="380" y2="22" class="chart-grid"/><line x1="36" y1="69" x2="380" y2="69" class="chart-grid"/><line x1="36" y1="116" x2="380" y2="116" class="chart-grid"/>
         ${demandBands}<line x1="36" y1="${targetY.toFixed(1)}" x2="380" y2="${targetY.toFixed(1)}" class="chart-target"/>
         <polyline points="${actualLine}" class="chart-actual"/>
-        ${forecastLine ? `<polyline points="${forecastLine}" class="chart-forecast"/>` : ""}
         <text x="3" y="25" class="chart-label">${maxY.toFixed(1)}</text><text x="3" y="72" class="chart-label">${((maxY+minY)/2).toFixed(1)}</text><text x="3" y="119" class="chart-label">${minY.toFixed(1)}</text>
-        <text x="36" y="138" class="chart-label">−24h</text><text x="208" y="138" text-anchor="middle" class="chart-label">Now</text><text x="380" y="138" text-anchor="end" class="chart-label">+12h</text>
-      </svg><div class="chart-legend"><span><i class="legend-actual"></i>Measured</span><span><i class="legend-forecast"></i>Forecast</span><span><i class="legend-target"></i>Target ${Number(comfortTarget).toFixed(1)}°C</span><span><i class="legend-demand"></i>Heat demand</span></div></div>`;
+        <text x="36" y="138" class="chart-label">−24h</text><text x="208" y="138" text-anchor="middle" class="chart-label">Now</text><text x="380" y="138" text-anchor="end" class="chart-label">Now</text>
+      </svg><div class="chart-legend"><span><i class="legend-actual"></i>Measured</span><span><i class="legend-target"></i>Target ${Number(comfortTarget).toFixed(1)}°C</span><span><i class="legend-demand"></i>Heat demand</span></div></div>`;
   }
   _ufhCircuitFlow(hydraulics) {
     const circuits = Object.entries(hydraulics?.circuits || {}).map(([id, circuit]) => ({id, ...circuit}));
@@ -612,7 +602,7 @@ class HeatingIntelligenceCard extends HTMLElement {
         <div class="metric"><span>Observed heat-loss indicator ${this._info("Observed heat-loss indicator", this._metricHelp("Observed heat-loss indicator"))}</span><strong>${this._fmt(selected.observed_heat_loss_c_per_hour, "°C/h", 2)}</strong></div>
         <div class="metric"><span>Temperature samples</span><strong>${selected.temperature_samples ?? selected.temperature_sample_count ?? 0}</strong></div>
         <div class="metric"><span>Window open during demand today</span>${this._entityValue(selected.name + " Window Open During Demand Today", this._fmt((selected.window_open_demand_seconds_today ?? 0) / 3600, "h", 2))}</div>
-      </div>${this._temperatureChart(selected, attrs.predictions?.rooms?.[selected.id], attrs.predictions?.comfort_target_c ?? 21)}<div class="subtle">Demand source: ${this._esc(selected.demand_state ?? "Unavailable")}. Any available state counts as demand; unavailable means no demand.</div>` :
+      </div>${this._temperatureChart(selected, 21)}<div class="subtle">Demand source: ${this._esc(selected.demand_state ?? "Unavailable")}. Any available state counts as demand; unavailable means no demand.</div>` :
       `<p class="subtle">No rooms configured yet.</p>`;
     const openSections = new Set(
       [...this.shadowRoot.querySelectorAll("details[open] > summary")]
@@ -723,7 +713,6 @@ class HeatingIntelligenceCard extends HTMLElement {
           <button type="button" class="tab" role="tab" data-view="home" aria-selected="true">Home</button>
           <button type="button" class="tab" role="tab" data-view="overview" aria-selected="false">Analysis</button>
           <button type="button" class="tab" role="tab" data-view="system" aria-selected="false">System</button>
-          <button type="button" class="tab" role="tab" data-view="predict" aria-selected="false">Predictions</button>
         </nav>
         <div class="simple-home">
           <div class="simple-summary">
@@ -787,17 +776,15 @@ class HeatingIntelligenceCard extends HTMLElement {
           <div class="overview">
             <div class="metric"><span>Model status</span><strong>${this._esc(attrs.thermal_model?.status || "Learning")}</strong></div>
             <div class="metric"><span>Rooms modelled</span><strong>${attrs.thermal_model?.rooms_modelled ?? 0} / ${entries.length}</strong></div>
-            <div class="metric"><span>Rooms forecastable now</span><strong>${attrs.thermal_model?.rooms_forecastable ?? 0} / ${entries.length}</strong></div>
-            <div class="metric"><span>Average confidence</span><strong>${this._fmt(attrs.thermal_model?.average_confidence, "%", 0)}</strong></div>
-            <div class="metric"><span>AC heating filter</span><strong>${this._esc(attrs.thermal_model?.ac_heating_filter || "Not configured")}</strong><div class="subtle">Intervals above 50 W, or unavailable configured power, are excluded.</div></div>
+              <div class="metric"><span>AC heating filter</span><strong>${this._esc(attrs.thermal_model?.ac_heating_filter || "Not configured")}</strong><div class="subtle">Intervals above 50 W, or unavailable configured power, are excluded.</div></div>
             <div class="metric"><span>Whole-house heat-loss coefficient</span><strong>${this._fmt(attrs.thermal_model?.whole_house_observed_performance?.heat_loss_coefficient_w_k, "W/K", 1)}</strong><div class="subtle">Measured energy/temperature estimate</div></div>
             <div class="metric"><span>30-day heat-loss estimate</span><strong>${this._fmt(attrs.thermal_model?.whole_house_observed_performance?.heat_loss_u_value_30d, "W/m²K", 3)}</strong><div class="subtle">Weather model: ${this._esc(attrs.thermal_model?.whole_house_observed_performance?.weather_normalised_status || "collecting data")}</div></div>
           </div>
           <div class="pumps">
             ${Object.entries(attrs.thermal_model?.room_models || {}).map(([id,model]) => {
               const room = rooms[id] || {};
-              return `<div class="metric"><span>${this._esc(room.name || id)} · ${this._esc(model.mode || "—")} · ${this._esc(({available:"Available",learning:"Learning",window_open:"Window open",window_contact_not_configured:"Window contact not configured",window_state_unknown:"Window contact unavailable",external_heat_filter_active:"AC active or unverified",demand_state_unknown:"Demand state unavailable",waiting_for_temperature:"Waiting for temperature"})[model.status] || model.status || "Learning")}</span><strong>${this._fmt(model.trend_c_per_hour, "°C/h", 3)} · ${model.confidence ?? 0}% confidence</strong><div class="subtle">Heating: ${this._fmt(model.heating?.rate_c_per_hour, "°C/h", 3)} (${model.heating?.valid_intervals ?? 0} intervals) · coasting: ${this._fmt(model.coasting?.rate_c_per_hour, "°C/h", 3)} (${model.coasting?.valid_intervals ?? 0} intervals)</div><div class="subtle">Learned forecast · 1h ${this._fmt(model.forecasts?.["1h"]?.temperature_c)} · 3h ${this._fmt(model.forecasts?.["3h"]?.temperature_c)} · 6h ${this._fmt(model.forecasts?.["6h"]?.temperature_c)} · 12h ${this._fmt(model.forecasts?.["12h"]?.temperature_c)}</div><div class="subtle">${this._esc(model.note || "")}</div></div>`;
-            }).join("") || '<p class="subtle">The model starts learning from retained room-temperature history.</p>'}
+              return `<div class="metric"><span>${this._esc(room.name || id)} · ${this._esc(model.mode || "—")} · ${this._esc(({available:"Available",learning:"Learning",window_open:"Window open",window_contact_not_configured:"Window contact not configured",window_state_unknown:"Window contact unavailable",external_heat_filter_active:"AC active or unverified",demand_state_unknown:"Demand state unavailable",waiting_for_temperature:"Waiting for temperature"})[model.status] || model.status || "Learning")}</span><strong>${this._fmt(model.trend_c_per_hour, "°C/h", 3)}</strong><div class="subtle">Heating: ${this._fmt(model.heating?.rate_c_per_hour, "°C/h", 3)} (${model.heating?.valid_intervals ?? 0} intervals) · coasting: ${this._fmt(model.coasting?.rate_c_per_hour, "°C/h", 3)} (${model.coasting?.valid_intervals ?? 0} intervals)</div><div class="subtle">${this._esc(model.note || "")}</div></div>`;
+            }).join("") || '<p class="subtle">Waiting for observed room response history.</p>'}
           </div>
           <div class="subtle">${this._esc(attrs.thermal_model?.interpretation || "")}</div>
           <div class="subsection-title">Multi-zone physical model</div>
@@ -816,21 +803,8 @@ class HeatingIntelligenceCard extends HTMLElement {
           <div class="subtle">Room envelope/inter-zone links awaiting calibration: ${(attrs.thermal_model?.multi_zone?.missing_parameters?.room_envelope_and_interzone_conductances || []).map(id => this._esc(id)).join(", ") || "None"}.</div>
           <div class="subtle">${this._esc(attrs.thermal_model?.multi_zone?.plant?.note || "Plant telemetry is observational; heat output is not inferred from pump electricity.")}</div>
           <div class="subtle">Solar / internal gains: ${this._esc(attrs.thermal_model?.multi_zone?.gain_context?.status || "Not assessed")} · radiation ${this._fmt(attrs.thermal_model?.multi_zone?.gain_context?.solar_radiation_w_m2, "W/m²", 0)} · ${this._esc(attrs.thermal_model?.multi_zone?.gain_context?.note || "")}</div>
-          <div class="subsection-title">Exploratory room + UFH slab model</div>
-          <div class="subtle">Forecasts are withheld when only air's sensible heat capacity is available; that lower bound causes unrealistically rapid cooling and is not an effective room capacity.</div>
-          <div class="pumps">${Object.entries(attrs.predictive_forecast?.rooms || {}).map(([id, item]) => {
-            const room = rooms[id] || {}; const slab = item.ufh_slab || {};
-            const air = item.forecast || []; const floor = slab.forecast || [];
-            const live = item.initial_temperature_c;
-            const airSummary = air.length
-              ? `Now ${this._fmt(live)} → 1h ${this._fmt(air.find(x => x.hours === 1)?.temperature_c)}`
-              : `Live air ${this._fmt(live)} · forecast withheld`;
-            const detail = air.length
-              ? `3h air ${this._fmt(air.find(x => x.hours === 3)?.temperature_c)} · slab ${this._fmt(floor.find(x => x.hours === 3)?.temperature_c)} · input ${this._fmt(item.heat_input_w, "W", 0)}`
-              : this._esc(item.status || "Waiting for identified room capacity");
-            return `<div class="metric"><span>${this._esc(room.name || id)} · ${this._esc(item.status || "waiting")}</span><strong>${airSummary} · slab ${this._fmt(floor.find(x => x.hours === 1)?.temperature_c)}</strong><div class="subtle">${detail}</div><div class="subtle">${this._esc(item.capacity_basis || "effective room capacity not identified")} · ${this._esc(slab.capacity_basis || "slab prior unavailable")}</div></div>`;
-          }).join("") || '<p class="subtle">Waiting for the coupled room/slab forecast payload.</p>'}</div>
           <div class="subsection-title">Window ventilation and heat loss</div>
+
           <div class="overview"><div class="metric"><span>Ventilation analysis</span><strong>${this._esc(attrs.ventilation_learning?.status || "Waiting for Recorder events")}</strong></div><div class="metric"><span>Rooms with ACH candidates</span><strong>${attrs.ventilation_learning?.rooms_with_ach_candidates ?? 0} / ${attrs.ventilation_learning?.rooms_configured ?? 0}</strong></div></div>
           <div class="overview"><div class="metric"><span>Retrospective window events</span><strong>${attrs.ventilation_learning?.window_events_detected ?? 0}</strong></div><div class="metric"><span>Rooms with CO₂ ACH fits</span><strong>${attrs.ventilation_learning?.rooms_with_ach_estimates ?? 0} / ${attrs.ventilation_learning?.rooms_configured ?? 0}</strong></div></div>
           <div class="pumps">${Object.entries(attrs.ventilation_learning?.rooms || {}).map(([id, item]) => {
@@ -1011,23 +985,8 @@ class HeatingIntelligenceCard extends HTMLElement {
         <div class="section"><div class="section-title">Seasonal energy - modulation</div><div class="section-content">${this._modulationPeriodSankey(attrs.boiler_energy_experiment,rooms,"season")}</div></div>
         <div class="section"><div class="section-title">Seasonal energy - gas reconciled</div><div class="section-content">${this._gasReconciledPeriodSankey(attrs.boiler_energy_experiment,rooms,"season")}</div></div>
         <div class="section"><div class="section-title">System trends</div><div class="section-content"><div class="system-ranges"><button data-system-range="24" aria-pressed="${(this._systemRange||24)===24}">24h</button><button data-system-range="168" aria-pressed="${(this._systemRange||24)===168}">7d</button><button data-system-range="720" aria-pressed="${(this._systemRange||24)===720}">30d</button></div>${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"modulation_output_kw",label:"Modulation output"},{key:"boiler_power_w",label:"Boiler electrical"}],"Boiler power and modulation","kW / W")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"water_supply_c",label:"Supply"},{key:"water_return_c",label:"Return"},{key:"indoor_average_c",label:"Indoor"},{key:"outdoor_c",label:"Outdoor"}],"Temperature behaviour","°C")}${this._systemTrendChart(attrs.system_history,this._systemRange||24,[{key:"active_flow_l_min",label:"Active configured flow"}],"Hydraulic flow","L/min")}${this._energyChart(attrs.energy_history,this._systemRange||720)}</div></div>
-        <div class="section"><div class="section-title">Forecasts</div>
-          <div class="subtle">Explainable short-term projections · confidence reflects sample coverage and trend consistency.</div>
-          <div class="overview">
-            <div class="metric"><span>Rooms with forecasts</span><strong>${attrs.predictions?.rooms_with_forecasts ?? 0} / ${entries.length}</strong></div>
-            <div class="metric"><span>Average confidence ${this._info("Average confidence", this._metricHelp("Average confidence"))}</span><strong>${this._fmt(attrs.predictions?.average_confidence, "%", 0)}</strong></div>
-            <div class="metric"><span>Projected gas today</span><strong>${this._fmt(attrs.predictions?.energy?.gas_kwh, "kWh", 1)}</strong></div>
-            <div class="metric"><span>Projected electricity today</span><strong>${this._fmt(attrs.predictions?.energy?.electricity_kwh, "kWh", 1)}</strong></div>
-          </div>
-          <div class="pumps">
-            ${entries.map((r) => {
-              const p = attrs.predictions?.rooms?.[r.id] || {};
-              return `<div class="metric"><span>${this._esc(r.name)} · ${p.status === "available" ? `confidence ${p.confidence}%` : "collecting data"}</span><strong>${p.status === "available" ? `1h ${this._fmt(p.temperature_1h)} · 3h ${this._fmt(p.temperature_3h)} · 6h ${this._fmt(p.temperature_6h)} · 12h ${this._fmt(p.temperature_12h)}` : "Forecast unavailable"}</strong><div class="subtle">${p.time_to_comfort_minutes != null ? `Time to comfort: ${this._duration(p.time_to_comfort_minutes * 60)} · ` : ""}${p.time_below_comfort_minutes != null ? `Below comfort in: ${this._duration(p.time_below_comfort_minutes * 60)} · ` : ""}${this._esc(p.note || "")}</div></div>`;
-            }).join("")}
-          </div>
-          <div class="subtle">${this._esc(attrs.predictions?.energy?.note || "Energy forecast unavailable.")}</div>
-        </div>
         <div class="section"><div class="section-title">Room details</div>
+
           ${entries.length ? `<select aria-label="Select room">${roomOptions}</select>${roomDetail}` : roomDetail}
         </div>
         <div class="section"><div class="section-title">Room heat-retention comparison</div>
@@ -1068,7 +1027,7 @@ class HeatingIntelligenceCard extends HTMLElement {
       });
       disclosure.append(summary, content);
       section.replaceWith(disclosure);
-      if (openSections.has(summary.textContent) || summary.textContent === "Forecasts" || summary.textContent === "Room details") disclosure.open = true;
+      if (openSections.has(summary.textContent) || summary.textContent === "Room details") disclosure.open = true;
     });
     const openEntity = (element) => {
       const entityId = element.dataset.entityId;
@@ -1088,7 +1047,7 @@ class HeatingIntelligenceCard extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll(".info-button").forEach(button=>button.addEventListener("click",()=>{const existing=button.nextElementSibling;if(existing?.classList.contains("info-popover")){existing.remove();button.setAttribute("aria-expanded","false");this._openInfoKey=null;return;}this.shadowRoot.querySelectorAll(".info-popover").forEach(p=>p.remove());this.shadowRoot.querySelectorAll(".info-button").forEach(b=>b.setAttribute("aria-expanded","false"));const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");this._openInfoKey=button.dataset.infoKey;}));
     if(this._openInfoKey){const button=[...this.shadowRoot.querySelectorAll(".info-button")].find(b=>b.dataset.infoKey===this._openInfoKey);if(button){const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");}}
-    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="Estimated solar gains"||h==="System trends")?"system":["Self-learning thermal model","Forecasts","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"predict":"overview";s.hidden=tab!==view;});};
+    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="Estimated solar gains"||h==="System trends")?"system":["Self-learning thermal model","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"overview":"overview";s.hidden=tab!==view;});};
     this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>applyView(b.dataset.view)));applyView(this._activeView||"home");
     this.shadowRoot.querySelectorAll("[data-system-range]").forEach(b=>b.addEventListener("click",()=>{this._systemRange=Number(b.dataset.systemRange);this._render();}));
     const select = this.shadowRoot.querySelector("select");

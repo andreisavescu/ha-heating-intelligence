@@ -195,6 +195,14 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._historical_validation_armed = True
         self._schedule_historical_validation(dt_util.utcnow())
 
+    def _schedule_window_state_save(self) -> None:
+        """Persist event timestamps and the bounded humidity context needed to estimate them."""
+        payload = {
+            "events": self._window_events[-100:],
+            "humidity_samples": self._humidity_ach_samples[-300:],
+        }
+        self.hass.async_create_task(self._window_event_store.async_save(payload))
+
     def async_start_window_tracking(self) -> None:
         """Capture configured window contact transitions and persist them immediately."""
         if self._window_unsubscribe is not None:
@@ -206,10 +214,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         }
         if not entity_rooms:
             return
-
-        def _save_window_events() -> None:
-            payload = {"events": self._window_events[-100:]}
-            self.hass.async_create_task(self._window_event_store.async_save(payload))
 
         @callback
         def _handle_window_change(event) -> None:
@@ -241,7 +245,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     return
                 active["closed_at"] = stamp
             self._window_events = self._window_events[-100:]
-            _save_window_events()
+            self._schedule_window_state_save()
 
         self._window_unsubscribe = async_track_state_change_event(
             self.hass, list(entity_rooms), _handle_window_change
@@ -323,6 +327,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         window_stored = await self._window_event_store.async_load()
         if isinstance(window_stored, dict):
             self._window_events = list(window_stored.get("events", []))[-100:]
+            self._humidity_ach_samples = list(window_stored.get("humidity_samples", []))[-300:]
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self._history.update(stored)
@@ -1760,6 +1765,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 if dt_util.parse_datetime(sample["timestamp"]) >= cutoff
             ][-300:]
             self._humidity_ach_last_sample_at = now
+            self._schedule_window_state_save()
 
         humidity_ach = build_humidity_ach_estimates(
             self._humidity_ach_samples,

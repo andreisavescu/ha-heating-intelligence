@@ -203,6 +203,19 @@ def update_boiler_energy_model(
     burner_seconds = state.setdefault("burner_seconds_by_date", {})
     room_energy = state.setdefault("room_energy_kwh", {})
     daily_rooms = state.setdefault("daily_room_energy_kwh", {})
+    # Migrate the legacy flat current-day room map before date-based retention
+    # runs below. Its numeric values are the current day's allocations; wrapping
+    # them under today's date preserves them and restores the canonical ledger.
+    if isinstance(daily_rooms, dict) and daily_rooms and all(
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and float(value) >= 0
+        for value in daily_rooms.values()
+    ):
+        legacy_today_rooms = dict(daily_rooms)
+        daily_rooms.clear()
+        daily_rooms[today] = legacy_today_rooms
 
     # A factor calculated from a completed day is staged for the following
     # calendar day, never applied retroactively to the day being measured.

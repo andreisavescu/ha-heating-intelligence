@@ -128,3 +128,31 @@ def build_ufh_hydraulic_snapshot(
             "without inferring thermal output from configured flow."
         ),
     }
+
+
+def allocate_room_active_flow(
+    circuits: dict[str, dict[str, Any]], room_id: str
+) -> tuple[float, list[dict[str, Any]]]:
+    """Allocate active configured circuit flow equally across served rooms."""
+    total = 0.0
+    allocations = []
+    for circuit_id, circuit in circuits.items():
+        served = [rid for rid in (circuit.get("served_rooms") or []) if rid]
+        if room_id not in served or not circuit.get("flow_active"):
+            continue
+        try:
+            flow = max(0.0, float(circuit.get("active_configured_flow_l_min") or 0.0))
+        except (TypeError, ValueError):
+            continue
+        if flow <= 0:
+            continue
+        share = flow / len(served)
+        total += share
+        allocations.append({
+            "circuit_id": circuit_id,
+            "circuit_name": circuit.get("name", circuit_id),
+            "active_circuit_flow_l_min": flow,
+            "served_rooms": served,
+            "room_share_l_min": round(share, 3),
+        })
+    return round(total, 3), allocations

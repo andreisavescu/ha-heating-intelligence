@@ -268,7 +268,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     "closed_at": None,
                     "source": "startup_seed_from_current_state",
                 })
-        _save_window_events()
+        self._schedule_window_state_save()
 
     async def async_shutdown(self) -> None:
         """Cancel coordinator-owned historical work before the entry unloads."""

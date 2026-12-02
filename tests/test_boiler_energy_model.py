@@ -502,7 +502,17 @@ def test_legacy_flat_daily_room_ledger_is_exposed_as_today_gas_reconciled_energy
         history, None, None, False, None, {}, {}, 0,
         now=datetime(2026, 12, 2, 12, 1, tzinfo=timezone.utc),
     )
-    assert result["boiler_gas_reconciled_daily_room_energy_kwh"] == state["daily_room_energy_kwh"]
+    assert state["daily_room_energy_kwh"]["2026-12-02"] == {
+        "living": 3.2611469478612167,
+        "dorm_eve": 5.128740239640573,
+        "dorm_matr": 7.139969243499706,
+        "baie_cada": 1.2003955616306086,
+        "dorm_eliza": 4.458436075456997,
+        "baie_parter": 2.3588591220537576,
+        "baie_matr": 3.1845971967550044,
+        "birou": 3.2769058923730383,
+    }
+    assert result["boiler_gas_reconciled_daily_room_energy_kwh"] == state["daily_room_energy_kwh"]["2026-12-02"]
     assert abs(sum(result["boiler_gas_reconciled_daily_room_energy_kwh"].values()) - 29.4345) < 1e-4
 
 

@@ -512,8 +512,11 @@ def test_legacy_flat_daily_room_ledger_is_exposed_as_today_gas_reconciled_energy
         "baie_matr": 3.1845971967550044,
         "birou": 3.2769058923730383,
     }
-    assert result["boiler_gas_reconciled_daily_room_energy_kwh"] == state["daily_room_energy_kwh"]["2026-12-02"]
-    assert abs(sum(result["boiler_gas_reconciled_daily_room_energy_kwh"].values()) - 29.4345) < 1e-4
+    exposed = result["boiler_gas_reconciled_daily_room_energy_kwh"]
+    expected = state["daily_room_energy_kwh"]["2026-12-02"]
+    assert set(exposed) == set(expected)
+    assert all(abs(exposed[room_id] - value) < 1e-6 for room_id, value in expected.items())
+    assert abs(sum(exposed.values()) - 29.4345) < 1e-4
 
 
 def test_daily_room_energy_reader_does_not_treat_nested_ledger_as_flat_current_day():

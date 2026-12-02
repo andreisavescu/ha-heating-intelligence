@@ -35,6 +35,7 @@ from .multizone_historical_replay import build_multizone_historical_replay
 from .validated_learning import build_validated_learning_state, validated_learning_diagnostics
 from .thermal_storage import build_thermal_storage_response_analysis
 from .ufh_hydraulics import build_ufh_hydraulic_snapshot
+from .occupancy_gains import update_presence_gain
 from .ufh_calibration import build_ufh_topology_audit, build_heat_delivery_calibration
 from .boiler_energy_model import daily_room_energy_for_day, update_boiler_energy_model
 from .system_history import record_system_sample
@@ -104,6 +105,8 @@ from .const import (
     CONF_WINDOW_ENTITY,
     CONF_HUMIDITY_ENTITY,
     CONF_CO2_ENTITY,
+    CONF_PRESENCE_ENTITY,
+    CONF_OCCUPANCY_GAIN_W,
     CONF_WINDOWS,
     DOMAIN,
 )
@@ -1315,6 +1318,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             humidity_state = self.hass.states.get(humidity_id) if humidity_id else None
             co2_id = room.get(CONF_CO2_ENTITY)
             co2_state = self.hass.states.get(co2_id) if co2_id else None
+            presence_id = room.get(CONF_PRESENCE_ENTITY)
+            presence_state = self.hass.states.get(presence_id) if presence_id else None
+            presence_known = bool(presence_state and presence_state.state not in ("unknown", "unavailable"))
+            presence_active = presence_state.state == "on" if presence_known else None
             humidity_value = _as_float(humidity_state.state) if humidity_state else None
             co2_value = _as_float(co2_state.state) if co2_state else None
             if humidity_value is not None and not 0 <= humidity_value <= 100:
@@ -1335,6 +1342,15 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 now_local,
                 continuity_gap,
             )
+            # Presence-based internal gain is an explicit configured assumption.
+            # Accumulate only intervals bounded by consecutive observations.
+            gain_result = update_presence_gain(
+                room_history.setdefault("occupancy_gain", {}), presence_active, elapsed,
+                room.get(CONF_OCCUPANCY_GAIN_W, 70.0), local_date,
+            )
+            assumed_gain_w = gain_result["assumption_w"]
+            internal_gain_w = gain_result["power_w"]
+            internal_gain_wh_today = gain_result["energy_wh_today"]
             window_open = bool(window and window.state == "on")
             window_state_known = bool(window_id and window and window.state not in ("unknown", "unavailable"))
             if room_history.get("window_open_demand_date") != local_date:
@@ -1389,7 +1405,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "temperature_history": [
                     {"time": sample.get("time"), "temperature": sample.get("temperature"),
                      "demand": sample.get("demand", False), "window_open": sample.get("window_open", False)}
-                    for sample in room_history.get("temperature_samples", [])[-145:]
+                    for sample in room_history.get("temperature_samples", [])[-96:]
                 ],
                 "temperature_entity": temperature_entity,
                 "temperature": temperature_value,
@@ -1397,6 +1413,16 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "humidity": humidity_value,
                 "humidity_status": humidity_status,
                 "co2_entity": co2_id,
+                "presence_entity": presence_id,
+                "presence_state": presence_state.state if presence_state else None,
+                "presence_state_known": presence_known,
+                "presence_active": presence_active,
+                "internal_gain_estimated_w": internal_gain_w,
+                "internal_gain_estimated_wh_today": round(internal_gain_wh_today, 2) if internal_gain_wh_today is not None else None,
+                "internal_gain_status": "estimated_from_presence_and_configured_wattage" if presence_known else "presence_unavailable_or_not_configured",
+                "internal_gain_method": "presence_sensor_times_configured_sensible_wattage",
+                "internal_gain_assumption_w": assumed_gain_w,
+                "presence_occupied_seconds_today": round(float(gain_result["occupied_seconds_today"])),
                 "co2_ppm": co2_value,
                 "co2_status": co2_status,
                 "window_entity": window_id,
@@ -1405,7 +1431,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "window_state_known": window_state_known,
                 "demand_state_known": demand_state_known,
                 "daily_demand_seconds": 0,
-                "demand_history": [{"start": item.get("start"), "end": item.get("end"), "duration_seconds": item.get("duration_seconds")} for item in room_history.get("cycles", []) if item.get("start") and item.get("end")][-500:] + ([{"start": room_history.get("cycle_start"), "end": now_local.isoformat(), "duration_seconds": max(0, (now_local - dt_util.parse_datetime(room_history["cycle_start"])).total_seconds()), "active": True}] if room_history.get("last_demand") is True and room_history.get("cycle_start") else []),
+                "demand_history": [{"start": item.get("start"), "end": item.get("end"), "duration_seconds": item.get("duration_seconds")} for item in room_history.get("cycles", []) if item.get("start") and item.get("end")][-150:] + ([{"start": room_history.get("cycle_start"), "end": now_local.isoformat(), "duration_seconds": max(0, (now_local - dt_util.parse_datetime(room_history["cycle_start"])).total_seconds()), "active": True}] if room_history.get("last_demand") is True and room_history.get("cycle_start") else []),
             }
         room_analytics_started = time.perf_counter()
         room_analytics = await self.hass.async_add_executor_job(

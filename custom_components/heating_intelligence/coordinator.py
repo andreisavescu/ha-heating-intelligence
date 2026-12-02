@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -135,6 +136,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
         self._store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_pump_history")
+        self._window_event_store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_window_events")
+        self._window_events: list[dict] = []
+        self._window_unsubscribe = None
         self._history: dict = {"pumps": {}, "sync_mismatch_count": 0, "last_sync_result": "unknown"}
         self._calibration_dataset_samples: list[dict] = []
         self._identification_dataset_samples: list[dict] = []
@@ -191,8 +195,86 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._historical_validation_armed = True
         self._schedule_historical_validation(dt_util.utcnow())
 
+    def _schedule_window_state_save(self) -> None:
+        """Persist event timestamps and the bounded humidity context needed to estimate them."""
+        payload = {
+            "events": self._window_events[-100:],
+            "humidity_samples": self._humidity_ach_samples[-300:],
+        }
+        self.hass.async_create_task(self._window_event_store.async_save(payload))
+
+    def async_start_window_tracking(self) -> None:
+        """Capture configured window contact transitions and persist them immediately."""
+        if self._window_unsubscribe is not None:
+            return
+        entity_rooms = {
+            str(room.get(CONF_WINDOW_ENTITY)): str(room.get("id", "unknown"))
+            for room in self.entry.options.get(CONF_ROOMS, [])
+            if room.get(CONF_WINDOW_ENTITY) and room.get("id")
+        }
+        if not entity_rooms:
+            return
+
+        @callback
+        def _handle_window_change(event) -> None:
+            entity_id = event.data.get("entity_id")
+            room_id = entity_rooms.get(entity_id)
+            if room_id is None:
+                return
+            old_state = event.data.get("old_state")
+            new_state = event.data.get("new_state")
+            if new_state is None or new_state.state in ("unknown", "unavailable"):
+                return
+            old_value = old_state.state if old_state is not None else None
+            new_value = new_state.state
+            if new_value not in ("on", "off") or old_value == new_value:
+                return
+            stamp = event.time_fired.isoformat()
+            if new_value == "on":
+                # Avoid duplicate opens if HA emits a repeated state transition.
+                if any(item.get("room_id") == room_id and not item.get("closed_at") for item in self._window_events):
+                    return
+                self._window_events.append({
+                    "room_id": room_id, "opened_at": stamp, "closed_at": None,
+                    "source": "home_assistant_state_changed_event",
+                })
+            else:
+                active = next((item for item in reversed(self._window_events)
+                               if item.get("room_id") == room_id and not item.get("closed_at")), None)
+                if active is None:
+                    return
+                active["closed_at"] = stamp
+            self._window_events = self._window_events[-100:]
+            self._schedule_window_state_save()
+
+        self._window_unsubscribe = async_track_state_change_event(
+            self.hass, list(entity_rooms), _handle_window_change
+        )
+
+        # Reconcile a persisted open interval with the current HA state after restart.
+        for entity_id, room_id in entity_rooms.items():
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state not in ("on", "off"):
+                continue
+            active = next((item for item in reversed(self._window_events)
+                           if item.get("room_id") == room_id and not item.get("closed_at")), None)
+            if active is not None and state.state == "off":
+                active["closed_at"] = state.last_changed.isoformat()
+                active["source"] = "restart_reconciled_from_current_state"
+            elif active is None and state.state == "on":
+                self._window_events.append({
+                    "room_id": room_id,
+                    "opened_at": state.last_changed.isoformat(),
+                    "closed_at": None,
+                    "source": "startup_seed_from_current_state",
+                })
+        _save_window_events()
+
     async def async_shutdown(self) -> None:
         """Cancel coordinator-owned historical work before the entry unloads."""
+        if self._window_unsubscribe is not None:
+            self._window_unsubscribe()
+            self._window_unsubscribe = None
         task = self._historical_validation_task
         if task is not None and not task.done():
             task.cancel()
@@ -241,7 +323,11 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self.ufh_flow_rates[circuit_id] = round(max(0.0, min(6.0, float(value))), 2)
 
     async def async_load_history(self) -> None:
-        """Restore pump cycle counters and active-cycle timestamps."""
+        """Restore pump history and durable window-open event state."""
+        window_stored = await self._window_event_store.async_load()
+        if isinstance(window_stored, dict):
+            self._window_events = list(window_stored.get("events", []))[-100:]
+            self._humidity_ach_samples = list(window_stored.get("humidity_samples", []))[-300:]
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self._history.update(stored)
@@ -1679,6 +1765,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 if dt_util.parse_datetime(sample["timestamp"]) >= cutoff
             ][-300:]
             self._humidity_ach_last_sample_at = now
+            self._schedule_window_state_save()
 
         humidity_ach = build_humidity_ach_estimates(
             self._humidity_ach_samples,
@@ -1689,6 +1776,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         window_ventilation = build_window_ventilation_estimates(
             self._humidity_ach_samples,
             self.entry.options.get(CONF_ROOMS, []),
+            tracked_events=self._window_events,
         )
         result["window_ventilation"] = window_ventilation
         current_room_temperatures = {

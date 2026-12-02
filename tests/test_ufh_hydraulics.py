@@ -155,3 +155,29 @@ def test_selected_demand_sources_use_or_across_up_to_four_rooms():
     assert result["demand_logic"] == "or"
     assert result["demand_rooms"] == ["office", "living", "bathroom", "kitchen"]
     assert result["demand_room_names"] == ["Office", "Living", "Bathroom", "Kitchen"]
+
+
+
+def test_room_active_flow_allocates_shared_circuit_equally_and_ignores_inactive():
+    circuits = {
+        "shared": {
+            "name": "Shared landing",
+            "flow_active": True,
+            "active_configured_flow_l_min": 1.2,
+            "served_rooms": ["bedroom", "office"],
+        },
+        "bedroom_only": {
+            "flow_active": True,
+            "active_configured_flow_l_min": 0.8,
+            "served_rooms": ["bedroom"],
+        },
+        "inactive": {
+            "flow_active": False,
+            "active_configured_flow_l_min": 2.0,
+            "served_rooms": ["bedroom"],
+        },
+    }
+    total, allocations = UFH.allocate_room_active_flow(circuits, "bedroom")
+    assert total == 1.4
+    assert [item["circuit_id"] for item in allocations] == ["shared", "bedroom_only"]
+    assert allocations[0]["room_share_l_min"] == 0.6

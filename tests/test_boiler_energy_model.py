@@ -474,3 +474,39 @@ def test_daily_room_energy_reader_filters_invalid_values_without_changing_valid_
         }
     }
     assert MODEL.daily_room_energy_for_day(ledger, day) == {"living": 1.25}
+
+
+
+def test_legacy_flat_daily_room_ledger_is_exposed_as_today_gas_reconciled_energy():
+    from datetime import datetime, timezone
+
+    history = {}
+    MODEL.update_boiler_energy_model(
+        history, None, None, False, None, {}, {}, 0,
+        now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+    )
+    state = history["boiler_energy_experiment"]
+    # This is the legacy shape present in the affected user's persisted data.
+    state["daily_room_energy_kwh"] = {
+        "living": 3.2611469478612167,
+        "dorm_eve": 5.128740239640573,
+        "dorm_matr": 7.139969243499706,
+        "baie_cada": 1.2003955616306086,
+        "dorm_eliza": 4.458436075456997,
+        "baie_parter": 2.3588591220537576,
+        "baie_matr": 3.1845971967550044,
+        "birou": 3.2769058923730383,
+    }
+
+    result = MODEL.update_boiler_energy_model(
+        history, None, None, False, None, {}, {}, 0,
+        now=datetime(2026, 12, 2, 12, 1, tzinfo=timezone.utc),
+    )
+    assert result["boiler_gas_reconciled_daily_room_energy_kwh"] == state["daily_room_energy_kwh"]
+    assert abs(sum(result["boiler_gas_reconciled_daily_room_energy_kwh"].values()) - 29.4345) < 1e-4
+
+
+def test_daily_room_energy_reader_does_not_treat_nested_ledger_as_flat_current_day():
+    day = "2026-12-02"
+    ledger = { "2026-12-01": {"living": 1.0}, "2026-12-02": {"bedroom": 2.0} }
+    assert MODEL.daily_room_energy_for_day(ledger, day) == {"bedroom": 2.0}

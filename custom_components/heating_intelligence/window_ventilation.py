@@ -53,7 +53,7 @@ def _nearest(points: list[tuple[datetime, float]], target: datetime, before: boo
     )
 
 
-def estimate_window_events(samples: list[dict], room: dict) -> dict:
+def estimate_window_events(samples: list[dict], room: dict, tracked_events: list[dict] | None = None) -> dict:
     """Estimate event air exchange using humidity observations around each event."""
     room_id = str(room.get("id", "unknown"))
     volume = _number(room.get("volume_m3"))
@@ -89,6 +89,20 @@ def estimate_window_events(samples: list[dict], room: dict) -> dict:
             humidity_points.append((indoor_stamp, indoor_ah))
         if outdoor_ah is not None:
             outdoor_points.append((outdoor_stamp, outdoor_ah))
+
+    # Prefer exact state-change events captured by Home Assistant's event bus.
+    # The sampled-transition path remains as a compatibility fallback for callers
+    # without a tracker (and for historical unit-test fixtures).
+    if tracked_events is not None:
+        transitions = []
+        for tracked in tracked_events:
+            opened = _stamp(tracked.get("opened_at"))
+            closed = _stamp(tracked.get("closed_at"))
+            if opened is not None:
+                transitions.append((opened, True))
+            if closed is not None:
+                transitions.append((closed, False))
+        transitions.sort(key=lambda item: item[0])
 
     events, opened_at = [], None
     for stamp, is_open in transitions:
@@ -172,9 +186,13 @@ def estimate_window_events(samples: list[dict], room: dict) -> dict:
     }
 
 
-def build_window_ventilation_estimates(samples: list[dict], rooms: list[dict]) -> dict:
+def build_window_ventilation_estimates(samples: list[dict], rooms: list[dict], tracked_events: list[dict] | None = None) -> dict:
     results = {
-        str(room.get("id", "unknown")): estimate_window_events(samples, room)
+        str(room.get("id", "unknown")): estimate_window_events(
+            samples, room,
+            [event for event in (tracked_events or []) if event.get("room_id") == str(room.get("id", "unknown"))]
+            if tracked_events is not None else None,
+        )
         for room in rooms if room.get("window_entity")
     }
     return {

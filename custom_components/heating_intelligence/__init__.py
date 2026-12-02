@@ -61,6 +61,7 @@ async def async_setup_entry(hass, entry) -> bool:
 
     coordinator = HeatingIntelligenceCoordinator(hass, entry)
     await coordinator.async_load_history()
+    coordinator.async_start_window_tracking()
     await coordinator.async_refresh()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 

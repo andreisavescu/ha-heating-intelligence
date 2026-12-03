@@ -273,9 +273,16 @@ def _async_register_model_export_view(hass) -> None:
                 from .model_export import async_create_model_export
 
                 archive = await async_create_model_export(hass, coordinator)
-            except Exception:
-                _LOGGER.exception("Unable to create Heating Intelligence model export")
-                return web.Response(status=500, text="Unable to create model export; check the Home Assistant log")
+            except Exception as err:
+                _LOGGER.exception(
+                    "Unable to create Heating Intelligence model export (entry=%s, type=%s)",
+                    entry_id,
+                    type(err).__name__,
+                )
+                return web.Response(
+                    status=500,
+                    text=f"Unable to create model export ({type(err).__name__}); check the Home Assistant log",
+                )
 
             filename = f"heating-intelligence-{entry_id}-model-export.zip"
             return web.Response(

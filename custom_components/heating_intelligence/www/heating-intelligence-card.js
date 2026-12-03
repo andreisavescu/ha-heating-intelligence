@@ -41,6 +41,54 @@ class HeatingIntelligenceCard extends HTMLElement {
       this._dashboardRequestPending = false;
     });
   }
+  async _downloadModelExport(button) {
+    const entryId = button?.dataset?.entryId;
+    if (!entryId || !this._hass?.auth?.data?.access_token) {
+      console.error("Heating Intelligence model export: missing entry ID or Home Assistant access token");
+      return;
+    }
+    const configuredExternalUrl = this._hass.config?.external_url;
+    const baseUrl = configuredExternalUrl?.startsWith("https://")
+      ? configuredExternalUrl
+      : window.location.origin;
+    const url = new URL(`/api/heating_intelligence/export/${encodeURIComponent(entryId)}`, baseUrl);
+    if (window.isSecureContext && url.protocol !== "https:") {
+      console.error("Heating Intelligence model export requires an HTTPS Home Assistant URL in this secure dashboard. Configure Home Assistant external_url with HTTPS or open the dashboard through its HTTPS address.");
+      return;
+    }
+    button.disabled = true;
+    const originalText = button.textContent;
+    button.textContent = "Preparing export…";
+    try {
+      const response = await fetch(url.toString(), {
+        method: "GET",
+        headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` },
+        cache: "no-store"
+      });
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(`HTTP ${response.status}: ${detail.slice(0, 300)}`);
+      }
+      const blob = await response.blob();
+      if (!blob.size || (blob.type && blob.type !== "application/zip" && blob.type !== "application/octet-stream")) {
+        throw new Error(`Unexpected export response (${blob.type || "unknown content type"}, ${blob.size} bytes)`);
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = "heating-intelligence-model-export.zip";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    } catch (error) {
+      console.error("Heating Intelligence model export download failed", error);
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+  }
   getCardSize() { return 7; }
   _fmt(value, unit = "°C", digits = 1) {
     return value === null || value === undefined || value === "" ? "—" : `${Number(value).toFixed(digits)} ${unit}`;
@@ -708,7 +756,7 @@ class HeatingIntelligenceCard extends HTMLElement {
         @media(min-width:560px){.overview,.detail-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pumps{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
       <ha-card>
-        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><div class="hero-actions"><a class="export-button" href="/api/heating_intelligence/export/${encodeURIComponent(attrs.entry_id || "")}" download="heating-intelligence-model-export.zip" ${attrs.entry_id ? "" : "aria-disabled=\"true\""}>Export model data</a><span class="live-pill">● LIVE MONITORING</span></div></div></div>
+        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><div class="hero-actions"><button type="button" class="export-button" data-model-export data-entry-id="${this._esc(attrs.entry_id || "")}" ${attrs.entry_id ? "" : "disabled"}>Export model data</button><span class="live-pill">● LIVE MONITORING</span></div></div></div>
         <nav class="tabs" role="tablist" aria-label="Heating Intelligence views">
           <button type="button" class="tab" role="tab" data-view="home" aria-selected="true">Home</button>
           <button type="button" class="tab" role="tab" data-view="overview" aria-selected="false">Analysis</button>
@@ -950,6 +998,7 @@ class HeatingIntelligenceCard extends HTMLElement {
       section.replaceWith(disclosure);
       if (openSections.has(summary.textContent) || summary.textContent === "Room details") disclosure.open = true;
     });
+    this.shadowRoot.querySelector("[data-model-export]")?.addEventListener("click", event => this._downloadModelExport(event.currentTarget));
     const openEntity = (element) => {
       const entityId = element.dataset.entityId;
       if (!entityId || !this._hass?.states?.[entityId]) return;

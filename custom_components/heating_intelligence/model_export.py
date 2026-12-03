@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import zipfile
 from datetime import timedelta
 from collections.abc import Mapping
@@ -44,8 +45,10 @@ def _json_safe(value, *, depth: int = 0):
     """Convert Home Assistant snapshots/history into bounded JSON-safe data."""
     if depth > 40:
         return "[maximum serialization depth reached]"
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if value is None or isinstance(value, (str, int, bool)):
         return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     if isinstance(value, (bytes, bytearray, memoryview)):
         return f"[binary data omitted: {len(value)} bytes]"
     if isinstance(value, Mapping):

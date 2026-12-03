@@ -242,7 +242,11 @@ def _async_register_dashboard_websocket(hass, websocket_api) -> None:
         if not snapshot:
             connection.send_error(msg["id"], "not_ready", "Heating Intelligence dashboard data is not ready")
             return
-        connection.send_result(msg["id"], dict(snapshot))
+        # The card uses this ID to build its authenticated model-export URL.
+        # It belongs to the config entry, not the cached coordinator payload.
+        response = dict(snapshot)
+        response["entry_id"] = entity.config_entry_id
+        connection.send_result(msg["id"], response)
 
     websocket_api.async_register_command(hass, websocket_get_dashboard_data)
     hass.data[f"_{DOMAIN}_dashboard_ws_registered"] = True

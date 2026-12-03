@@ -18,7 +18,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .room_analytics import demand_is_active, room_statistics, update_room_history
-from .thermal_analytics import record_temperature_sample, thermal_statistics
+from .thermal_analytics import record_temperature_sample, room_thermal_cache_key, thermal_statistics
 from .efficiency_analytics import update_efficiency_history, efficiency_statistics
 from .advanced_diagnostics import build_advanced_diagnostics
 from .solar_gains import estimate_solar_gains
@@ -164,6 +164,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._coupled_validation_cache = None
         self._last_history_save_at = None
         self._dashboard_data_cache: dict = {}
+        self._room_thermal_cache: dict = {}
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -1520,15 +1521,17 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "demand_history": [{"start": item.get("start"), "end": item.get("end"), "duration_seconds": item.get("duration_seconds")} for item in room_history.get("cycles", []) if item.get("start") and item.get("end")][-150:] + ([{"start": room_history.get("cycle_start"), "end": now_local.isoformat(), "duration_seconds": max(0, (now_local - dt_util.parse_datetime(room_history["cycle_start"])).total_seconds()), "active": True}] if room_history.get("last_demand") is True and room_history.get("cycle_start") else []),
             }
         room_analytics_started = time.perf_counter()
-        room_analytics = await self.hass.async_add_executor_job(
-            _build_room_analytics, room_analytics_inputs
+        room_analytics, self._room_thermal_cache = await self.hass.async_add_executor_job(
+            _build_room_analytics, room_analytics_inputs, dict(self._room_thermal_cache)
         )
         room_analytics_duration = time.perf_counter() - room_analytics_started
         if room_analytics_duration >= 1.0:
             _LOGGER.warning(
-                "Room analytics executor build took %.3fs (rooms=%d)",
+                "Room analytics executor build took %.3fs (rooms=%d, thermal_cache=%d hits/%d misses)",
                 room_analytics_duration,
                 len(room_analytics),
+                sum(1 for value in room_analytics.values() if value.get("thermal_cache_hit")),
+                sum(1 for value in room_analytics.values() if not value.get("thermal_cache_hit")),
             )
         for room_id, analysis in room_analytics.items():
             room_snapshot = result["rooms"][room_id]
@@ -2180,27 +2183,43 @@ def _as_float(value):
     return number if math.isfinite(number) else None
 
 
-def _build_room_analytics(room_inputs: dict) -> dict:
-    """Build read-only per-room analytics in one executor job."""
+def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) -> tuple[dict, dict]:
+    """Build room analytics, reusing expensive sample-derived thermal results."""
     results = {}
+    next_cache = {}
+    thermal_cache = thermal_cache or {}
     for room_id, inputs in room_inputs.items():
         room_history = inputs["history"]
         now = inputs["now"]
+        key = room_thermal_cache_key(
+            room_history, now,
+            temperature=inputs["temperature"],
+            demand=inputs["demand"],
+            ac_power_sensor_configured=inputs["ac_power_sensor_configured"],
+            external_heating_active=inputs["external_heating_active"],
+            window_open=inputs["window_open"],
+            window_state_known=inputs["window_state_known"],
+            window_contact_configured=inputs["window_contact_configured"],
+            demand_state_known=inputs["demand_state_known"],
+        )
+        cached = thermal_cache.get(room_id)
+        cache_hit = bool(cached and cached[0] == key)
+        if cache_hit:
+            thermal, thermal_model = cached[1], cached[2]
+        else:
+            thermal = thermal_statistics(room_history, now)
+            thermal_model = build_room_thermal_model(
+                room_history, now, inputs["temperature"], inputs["demand"],
+                inputs["ac_power_sensor_configured"], inputs["external_heating_active"],
+                inputs["window_open"], inputs["window_state_known"],
+                inputs["window_contact_configured"], inputs["demand_state_known"],
+            )
+        next_cache[room_id] = (key, thermal, thermal_model)
         results[room_id] = {
             "statistics": room_statistics(room_history, now),
-            "thermal": thermal_statistics(room_history, now),
-            "thermal_model": build_room_thermal_model(
-                room_history,
-                now,
-                inputs["temperature"],
-                inputs["demand"],
-                inputs["ac_power_sensor_configured"],
-                inputs["external_heating_active"],
-                inputs["window_open"],
-                inputs["window_state_known"],
-                inputs["window_contact_configured"],
-                inputs["demand_state_known"],
-            ),
+            "thermal": thermal,
+            "thermal_model": thermal_model,
+            "thermal_cache_hit": cache_hit,
         }
-    return results
+    return results, next_cache
 

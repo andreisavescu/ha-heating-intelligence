@@ -42,32 +42,44 @@ class HeatingIntelligenceCard extends HTMLElement {
     });
   }
   async _downloadModelExport(button) {
-    const entryId = button?.dataset?.entryId;
-    if (!entryId || !this._hass?.auth?.data?.access_token) {
-      console.error("Heating Intelligence model export: missing entry ID or Home Assistant access token");
+    const status = this.shadowRoot?.querySelector("[data-export-status]");
+    const report = (message, isError = false) => {
+      if (status) {
+        status.textContent = message;
+        status.dataset.state = isError ? "error" : "info";
+      }
+    };
+    const entryId = button?.dataset?.entryId || this._dashboardData?.entry_id;
+    const token = this._hass?.auth?.data?.access_token;
+    if (!entryId) {
+      report("Dashboard data is still loading. Wait a moment and try again.", true);
       return;
     }
-    const configuredExternalUrl = this._hass.config?.external_url;
-    const baseUrl = configuredExternalUrl?.startsWith("https://")
-      ? configuredExternalUrl
-      : window.location.origin;
-    const url = new URL(`/api/heating_intelligence/export/${encodeURIComponent(entryId)}`, baseUrl);
-    if (window.isSecureContext && url.protocol !== "https:") {
-      console.error("Heating Intelligence model export requires an HTTPS Home Assistant URL in this secure dashboard. Configure Home Assistant external_url with HTTPS or open the dashboard through its HTTPS address.");
+    if (!token) {
+      report("Home Assistant authentication is not ready. Refresh the dashboard and try again.", true);
       return;
     }
+
+    // Always use the dashboard origin. external_url may point at a different
+    // hostname, which turns this authenticated request into a CORS preflight.
+    const url = `/api/heating_intelligence/export/${encodeURIComponent(entryId)}`;
     button.disabled = true;
     const originalText = button.textContent;
     button.textContent = "Preparing export…";
+    report("Preparing model export…");
     try {
-      const response = await fetch(url.toString(), {
+      const response = await fetch(url, {
         method: "GET",
-        headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` },
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: "same-origin",
         cache: "no-store"
       });
       if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(`HTTP ${response.status}: ${detail.slice(0, 300)}`);
+        const detail = (await response.text()).trim().slice(0, 240);
+        if (response.status === 401 || response.status === 403) {
+          throw new Error("Home Assistant rejected the session. Refresh the dashboard, sign in again if asked, and retry.");
+        }
+        throw new Error(`Server returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
       }
       const blob = await response.blob();
       if (!blob.size || (blob.type && blob.type !== "application/zip" && blob.type !== "application/octet-stream")) {
@@ -81,9 +93,12 @@ class HeatingIntelligenceCard extends HTMLElement {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+      // Keep the object URL alive long enough for mobile browsers/webviews.
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 120000);
+      report(`Export ready (${(blob.size / 1024 / 1024).toFixed(1)} MB). If it did not save automatically, check your browser downloads.`);
     } catch (error) {
       console.error("Heating Intelligence model export download failed", error);
+      report(`Export failed: ${error?.message || String(error)}`, true);
     } finally {
       button.disabled = false;
       button.textContent = originalText;
@@ -752,11 +767,12 @@ class HeatingIntelligenceCard extends HTMLElement {
         .subhead{color:var(--secondary-text-color);font-size:.75rem;margin:-4px 0 9px}
         .tab-label{display:inline-flex;align-items:center;gap:6px}
         .learning-answers{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}.learning-answer{border:1px solid var(--divider-color);border-radius:8px;padding:6px 9px;background:var(--secondary-background-color);color:var(--primary-text-color);cursor:pointer;font-size:.8rem}.learning-answer:hover{border-color:var(--primary-color)}
+        .export-status{display:block;flex-basis:100%;font-size:.78rem;line-height:1.35;color:var(--secondary-text-color);white-space:normal}.export-status[data-state="error"]{color:var(--error-color,#c62828)}.export-status[data-state="info"]{color:var(--secondary-text-color)}
         .tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#c62828;color:#fff;font-size:.7rem;font-weight:800;line-height:18px}
         @media(min-width:560px){.overview,.detail-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pumps{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
       <ha-card>
-        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><div class="hero-actions"><button type="button" class="export-button" data-model-export data-entry-id="${this._esc(attrs.entry_id || "")}" ${attrs.entry_id ? "" : "disabled"}>Export model data</button><span class="live-pill">● LIVE MONITORING</span></div></div></div>
+        <div class="hero"><div class="hero-line"><div><h2>${this._esc(this._config.title)}</h2><p>Whole-home heating performance at a glance</p></div><div class="hero-actions"><button type="button" class="export-button" data-model-export data-entry-id="${this._esc(attrs.entry_id || "")}" ${attrs.entry_id ? "" : "disabled"}>Export model data</button><span class="export-status" data-export-status role="status" aria-live="polite"></span><span class="live-pill">● LIVE MONITORING</span></div></div></div>
         <nav class="tabs" role="tablist" aria-label="Heating Intelligence views">
           <button type="button" class="tab" role="tab" data-view="home" aria-selected="true">Home</button>
           <button type="button" class="tab" role="tab" data-view="overview" aria-selected="false">Analysis</button>

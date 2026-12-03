@@ -1895,6 +1895,7 @@ class HumidityAchSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity):
     def __init__(self, coordinator, room_id: str, room_name: str) -> None:
         super().__init__(coordinator)
         self.room_id = room_id
+        self.room_name = room_name
         self._attr_name = f"{room_name} Humidity-based ACH"
         self._attr_unique_id = f"{DOMAIN}_{room_id}_humidity_ach"
 

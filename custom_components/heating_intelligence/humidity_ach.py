@@ -107,11 +107,17 @@ def estimate_room_humidity_ach(
         outdoor_ah = absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
         if indoor_ah is None or outdoor_ah is None:
             continue
-        if abs(indoor_ah_stamp := max(indoor_temp_stamp, indoor_rh_stamp) - max(outdoor_temp_stamp, outdoor_rh_stamp)) > max_pair_skew:
+        indoor_ah_stamp = max(indoor_temp_stamp, indoor_rh_stamp)
+        outdoor_ah_stamp = max(outdoor_temp_stamp, outdoor_rh_stamp)
+        if abs(indoor_ah_stamp - outdoor_ah_stamp) > max_pair_skew:
             continue
         # Midpoint keeps the paired indoor/outdoor moisture excess temporally
         # centered without relabelling either sensor's native last_updated.
-        observation_stamp = min(indoor_ah_stamp + max(outdoor_temp_stamp, outdoor_rh_stamp), cutoff_now)
+        observation_stamp = min(
+            min(indoor_ah_stamp, outdoor_ah_stamp)
+            + abs(indoor_ah_stamp - outdoor_ah_stamp) / 2,
+            cutoff_now,
+        )
         if observation_stamp < cutoff or observation_stamp > cutoff_now:
             continue
         excess = indoor_ah - outdoor_ah

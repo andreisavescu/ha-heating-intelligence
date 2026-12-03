@@ -86,10 +86,26 @@ async def async_create_model_export(hass, coordinator) -> bytes:
             for entity_id, states in raw_history.items()
         }
 
+    # Capture the current computed assessment alongside the raw Recorder input.
+    live_snapshot = dict(coordinator.data or {})
+    persisted_history = dict(getattr(coordinator, "_history", {}) or {})
+    assessment_model = {
+        "format": "heating_intelligence_assessment_model",
+        "format_version": 1,
+        "generated_at": end.isoformat(),
+        "model_status": (live_snapshot.get("thermal_model") or {}).get("status"),
+        "configured_room_count": len(options.get(CONF_ROOMS, []) or []),
+        "snapshot": live_snapshot,
+        "persisted_learning_history": persisted_history,
+    }
+
     manifest = {
         "format": "heating_intelligence_model_export",
-        "format_version": 1,
+        "format_version": 2,
         "created_at": end.isoformat(),
+        "assessment_model_file": "assessment_model.json",
+        "assessment_model_sections": sorted(live_snapshot),
+        "persisted_learning_history_sections": sorted(persisted_history),
         "history_start": start.isoformat(),
         "history_end": end.isoformat(),
         "history_days": history_days,
@@ -137,14 +153,15 @@ async def async_create_model_export(hass, coordinator) -> bytes:
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest, indent=2, default=str))
         archive.writestr("configuration.json", json.dumps(config, indent=2, default=str))
+        archive.writestr("assessment_model.json", json.dumps(assessment_model, indent=2, default=str))
         archive.writestr("recorder_history.json", json.dumps(history, default=str))
         archive.writestr(
             "README.txt",
-            "Heating Intelligence offline model-builder export\n"
+            "Heating Intelligence assessment-model export\n"
             "===================================================\n\n"
             "This archive contains the selected Heating Intelligence configuration "
-            "and Recorder history for its configured entities. It is intended for "
-            "offline identification, calibration and validation.\n\n"
+            "the current computed assessment, persisted learning history, and Recorder history for configured entities. It is intended for "
+            "independent review, identification, calibration and validation.\n\n"
             "No model parameters have been changed by creating this export. "
             "Keep this archive private: it may contain detailed occupancy, "
             "temperature and home-automation history.\n",

@@ -45,7 +45,22 @@ def daily_room_energy_for_day(daily_ledger: Any, day_key: str) -> dict[str, floa
     """
     if not isinstance(daily_ledger, dict):
         return {}
-    room_values = daily_ledger.get(day_key, {})
+    room_values = daily_ledger.get(day_key)
+    if room_values is None:
+        # Older persisted snapshots can contain only the current day's flat
+        # {room_id: kWh} mapping instead of the expected {date: {room_id: kWh}}
+        # ledger. Accept that shape only when every entry is a valid numeric
+        # allocation; never reinterpret a nested/date-indexed ledger as rooms.
+        if daily_ledger and all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            and float(value) >= 0
+            for value in daily_ledger.values()
+        ):
+            room_values = daily_ledger
+        else:
+            return {}
     if not isinstance(room_values, dict):
         return {}
     nested_day_values = room_values.get(day_key)
@@ -188,6 +203,19 @@ def update_boiler_energy_model(
     burner_seconds = state.setdefault("burner_seconds_by_date", {})
     room_energy = state.setdefault("room_energy_kwh", {})
     daily_rooms = state.setdefault("daily_room_energy_kwh", {})
+    # Migrate the legacy flat current-day room map before date-based retention
+    # runs below. Its numeric values are the current day's allocations; wrapping
+    # them under today's date preserves them and restores the canonical ledger.
+    if isinstance(daily_rooms, dict) and daily_rooms and all(
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and float(value) >= 0
+        for value in daily_rooms.values()
+    ):
+        legacy_today_rooms = dict(daily_rooms)
+        daily_rooms.clear()
+        daily_rooms[today] = legacy_today_rooms
 
     # A factor calculated from a completed day is staged for the following
     # calendar day, never applied retroactively to the day being measured.
@@ -517,7 +545,9 @@ def update_boiler_energy_model(
         "boiler_room_interval_average_power_w": {k: round(v, 2) for k, v in avg_power.items()},
         "boiler_room_energy_kwh": {k: round(float(v), 6) for k, v in room_energy.items()},
         "boiler_daily_room_energy_kwh": daily_rooms,
-        "boiler_gas_reconciled_daily_room_energy_kwh": {k: round(float(v), 6) for k, v in daily_rooms.get(today, {}).items() if isinstance(v, (int, float))},
+        "boiler_gas_reconciled_daily_room_energy_kwh": {
+            k: round(v, 6) for k, v in daily_room_energy_for_day(daily_rooms, today).items()
+        },
         "boiler_gas_reconciled_weekly_room_energy_kwh": {k: round(v, 6) for k, v in weekly_gas_rooms.items()},
         "boiler_gas_reconciled_monthly_room_energy_kwh": {k: round(v, 6) for k, v in monthly_gas_rooms.items()},
         "boiler_gas_reconciled_heating_season_room_energy_kwh": {k: round(float(v), 6) for k, v in season_room_totals.items()},

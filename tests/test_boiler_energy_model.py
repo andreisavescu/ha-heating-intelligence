@@ -474,3 +474,51 @@ def test_daily_room_energy_reader_filters_invalid_values_without_changing_valid_
         }
     }
     assert MODEL.daily_room_energy_for_day(ledger, day) == {"living": 1.25}
+
+
+
+def test_legacy_flat_daily_room_ledger_is_exposed_as_today_gas_reconciled_energy():
+    from datetime import datetime, timezone
+
+    history = {}
+    MODEL.update_boiler_energy_model(
+        history, None, None, False, None, {}, {}, 0,
+        now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc),
+    )
+    state = history["boiler_energy_experiment"]
+    # This is the legacy shape present in the affected user's persisted data.
+    state["daily_room_energy_kwh"] = {
+        "living": 3.2611469478612167,
+        "dorm_eve": 5.128740239640573,
+        "dorm_matr": 7.139969243499706,
+        "baie_cada": 1.2003955616306086,
+        "dorm_eliza": 4.458436075456997,
+        "baie_parter": 2.3588591220537576,
+        "baie_matr": 3.1845971967550044,
+        "birou": 3.2769058923730383,
+    }
+
+    result = MODEL.update_boiler_energy_model(
+        history, None, None, False, None, {}, {}, 0,
+        now=datetime(2026, 12, 2, 12, 1, tzinfo=timezone.utc),
+    )
+    assert state["daily_room_energy_kwh"]["2026-12-02"] == {
+        "living": 3.2611469478612167,
+        "dorm_eve": 5.128740239640573,
+        "dorm_matr": 7.139969243499706,
+        "baie_cada": 1.2003955616306086,
+        "dorm_eliza": 4.458436075456997,
+        "baie_parter": 2.3588591220537576,
+        "baie_matr": 3.1845971967550044,
+        "birou": 3.2769058923730383,
+    }
+    exposed = result["boiler_gas_reconciled_daily_room_energy_kwh"]
+    expected = state["daily_room_energy_kwh"]["2026-12-02"]
+    assert set(exposed) == set(expected)
+    assert all(abs(exposed[room_id] - value) < 1e-6 for room_id, value in expected.items())
+    # The legacy room allocations are preserved verbatim. Their 30.00905 kWh\n    # sum differs from the separately recorded 29.4345 kWh gas total; this\n    # migration must expose that historical discrepancy, not invent a second\n    # correction factor or rewrite persisted room allocations.\n    assert abs(sum(exposed.values()) - 30.0090502792709) < 1e-6\n
+
+def test_daily_room_energy_reader_does_not_treat_nested_ledger_as_flat_current_day():
+    day = "2026-12-02"
+    ledger = { "2026-12-01": {"living": 1.0}, "2026-12-02": {"bedroom": 2.0} }
+    assert MODEL.daily_room_energy_for_day(ledger, day) == {"bedroom": 2.0}

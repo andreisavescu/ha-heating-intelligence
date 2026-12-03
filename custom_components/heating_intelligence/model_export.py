@@ -6,6 +6,7 @@ import json
 import logging
 import zipfile
 from datetime import timedelta
+from collections.abc import Mapping
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import get_significant_states
@@ -37,6 +38,36 @@ def _state_to_dict(state):
     if isinstance(state, dict):
         return state
     return {"state": str(state)}
+
+
+def _json_safe(value, *, depth: int = 0):
+    """Convert Home Assistant snapshots/history into bounded JSON-safe data."""
+    if depth > 40:
+        return "[maximum serialization depth reached]"
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return f"[binary data omitted: {len(value)} bytes]"
+    if isinstance(value, Mapping):
+        return {
+            str(key): _json_safe(child, depth=depth + 1)
+            for key, child in value.items()
+        }
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe(child, depth=depth + 1) for child in value]
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except (TypeError, ValueError):
+            pass
+    if hasattr(value, "as_dict"):
+        try:
+            return _json_safe(value.as_dict(), depth=depth + 1)
+        except Exception:
+            pass
+    # Home Assistant snapshots may retain small domain objects. Keep the
+    # exported representation explicit rather than failing the entire ZIP.
+    return str(value)
 
 
 async def async_create_model_export(hass, coordinator) -> bytes:
@@ -82,13 +113,13 @@ async def async_create_model_export(hass, coordinator) -> bytes:
             True,
         )
         history = {
-            entity_id: [_state_to_dict(state) for state in states]
+            entity_id: [_json_safe(_state_to_dict(state)) for state in states]
             for entity_id, states in raw_history.items()
         }
 
     # Capture the current computed assessment alongside the raw Recorder input.
-    live_snapshot = dict(coordinator.data or {})
-    persisted_history = dict(getattr(coordinator, "_history", {}) or {})
+    live_snapshot = _json_safe(coordinator.data or {})
+    persisted_history = _json_safe(getattr(coordinator, "_history", {}) or {})
     assessment_model = {
         "format": "heating_intelligence_assessment_model",
         "format_version": 1,
@@ -151,10 +182,10 @@ async def async_create_model_export(hass, coordinator) -> bytes:
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("manifest.json", json.dumps(manifest, indent=2, default=str))
-        archive.writestr("configuration.json", json.dumps(config, indent=2, default=str))
-        archive.writestr("assessment_model.json", json.dumps(assessment_model, indent=2, default=str))
-        archive.writestr("recorder_history.json", json.dumps(history, default=str))
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False))
+        archive.writestr("configuration.json", json.dumps(_json_safe(config), indent=2, ensure_ascii=False, allow_nan=False))
+        archive.writestr("assessment_model.json", json.dumps(assessment_model, indent=2, ensure_ascii=False, allow_nan=False))
+        archive.writestr("recorder_history.json", json.dumps(history, ensure_ascii=False, allow_nan=False))
         archive.writestr(
             "README.txt",
             "Heating Intelligence assessment-model export\n"

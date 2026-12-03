@@ -516,8 +516,7 @@ def test_legacy_flat_daily_room_ledger_is_exposed_as_today_gas_reconciled_energy
     expected = state["daily_room_energy_kwh"]["2026-12-02"]
     assert set(exposed) == set(expected)
     assert all(abs(exposed[room_id] - value) < 1e-6 for room_id, value in expected.items())
-    assert abs(sum(exposed.values()) - 29.4345) < 1e-4
-
+    # The legacy room allocations are preserved verbatim. Their 30.00905 kWh\n    # sum differs from the separately recorded 29.4345 kWh gas total; this\n    # migration must expose that historical discrepancy, not invent a second\n    # correction factor or rewrite persisted room allocations.\n    assert abs(sum(exposed.values()) - 30.0090502792709) < 1e-6\n
 
 def test_daily_room_energy_reader_does_not_treat_nested_ledger_as_flat_current_day():
     day = "2026-12-02"

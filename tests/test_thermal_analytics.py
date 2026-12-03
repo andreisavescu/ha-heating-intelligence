@@ -41,3 +41,25 @@ def test_temperature_samples_are_sparse_and_retained():
     MODULE.record_temperature_sample(room, start, 20.0, False, False)
     MODULE.record_temperature_sample(room, start + timedelta(minutes=1), 20.05, False, False)
     assert len(room["temperature_samples"]) == 1
+
+
+def test_room_thermal_cache_key_is_stable_within_minute():
+    room = {"temperature_samples": [
+        {"time": "2026-11-12T07:00:00+00:00", "temperature": 20.0},
+        {"time": "2026-11-12T07:10:00+00:00", "temperature": 20.2},
+    ]}
+    now = datetime(2026, 11, 12, 7, 10, 5, tzinfo=timezone.utc)
+    kwargs = dict(
+        temperature=20.2, demand=False,
+        ac_power_sensor_configured=False, external_heating_active=False,
+        window_open=False, window_state_known=True,
+        window_contact_configured=True, demand_state_known=True,
+    )
+    first = MODULE.room_thermal_cache_key(room, now, **kwargs)
+    assert MODULE.room_thermal_cache_key(room, now.replace(second=45), **kwargs) == first
+    assert MODULE.room_thermal_cache_key(room, now + timedelta(minutes=1), **kwargs) != first
+    assert MODULE.room_thermal_cache_key(room, now, **{**kwargs, "window_open": True}) != first
+    room["temperature_samples"].append(
+        {"time": "2026-11-12T07:11:00+00:00", "temperature": 20.4}
+    )
+    assert MODULE.room_thermal_cache_key(room, now, **kwargs) != first

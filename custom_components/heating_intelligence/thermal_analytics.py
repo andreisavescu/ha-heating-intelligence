@@ -119,3 +119,43 @@ def thermal_statistics(room: dict[str, Any], now: datetime) -> dict[str, Any]:
         "temperature_sample_count": len(samples),
         "temperature_last_sample": latest["time"] if latest else None,
     }
+
+
+def room_thermal_cache_key(
+    room: dict[str, Any],
+    now: datetime,
+    *,
+    temperature: float | None,
+    demand: bool,
+    ac_power_sensor_configured: bool,
+    external_heating_active: bool,
+    window_open: bool,
+    window_state_known: bool,
+    window_contact_configured: bool,
+    demand_state_known: bool,
+) -> tuple[Any, ...]:
+    """Return a stable key for expensive sample-derived room thermal analytics.
+
+    Temperature samples are append-only between retention pruning. The sample
+    count and boundary timestamps detect additions/pruning without serializing
+    up to 60,000 observations on every coordinator refresh. A minute bucket
+    preserves rolling-window semantics while avoiding a rebuild every 10 s.
+    """
+    samples = room.get("temperature_samples", [])
+    first = samples[0] if samples else {}
+    last = samples[-1] if samples else {}
+    return (
+        now.replace(second=0, microsecond=0).isoformat(),
+        len(samples),
+        first.get("time"),
+        last.get("time"),
+        last.get("temperature"),
+        temperature,
+        bool(demand),
+        bool(ac_power_sensor_configured),
+        bool(external_heating_active),
+        bool(window_open),
+        bool(window_state_known),
+        bool(window_contact_configured),
+        bool(demand_state_known),
+    )

@@ -69,6 +69,8 @@ def estimate_window_events(samples: list[dict], room: dict, tracked_events: list
     previous = None
     humidity_points = []
     outdoor_points = []
+    indoor_temperature_points = []
+    outdoor_temperature_points = []
     for sample_stamp, sample in parsed:
         data = (sample.get("rooms") or {}).get(room_id) or {}
         state = data.get("window_open")
@@ -83,12 +85,23 @@ def estimate_window_events(samples: list[dict], room: dict, tracked_events: list
         outdoor_temp = _number(sample.get("outdoor_temperature_c"))
         outdoor_rh = _number(sample.get("outdoor_humidity_percent"))
         outdoor_stamp = _stamp(sample.get("outdoor_humidity_timestamp")) or _stamp(sample.get("outdoor_temperature_timestamp")) or sample_stamp
-        indoor_ah = absolute_humidity_g_m3(indoor_temp, indoor_rh)
-        outdoor_ah = absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
-        if indoor_ah is not None:
-            humidity_points.append((indoor_stamp, indoor_ah))
-        if outdoor_ah is not None:
-            outdoor_points.append((outdoor_stamp, outdoor_ah))
+        indoor_temp_stamp = _stamp(data.get("temperature_timestamp")) or sample_stamp
+        outdoor_temp_stamp = _stamp(sample.get("outdoor_temperature_timestamp")) or sample_stamp
+        if indoor_temp is not None:
+            indoor_temperature_points.append((indoor_temp_stamp, indoor_temp))
+        if outdoor_temp is not None:
+            outdoor_temperature_points.append((outdoor_temp_stamp, outdoor_temp))
+        # Temperature and RH entities update independently. Build absolute
+        # humidity only when their native observations are reasonably close;
+        # never require their timestamps to be exactly equal.
+        if indoor_temp is not None and indoor_rh is not None and abs((indoor_temp_stamp - indoor_stamp).total_seconds()) <= lag.total_seconds():
+            indoor_ah = absolute_humidity_g_m3(indoor_temp, indoor_rh)
+            if indoor_ah is not None:
+                humidity_points.append((max(indoor_temp_stamp, indoor_stamp), indoor_ah))
+        if outdoor_temp is not None and outdoor_rh is not None and abs((outdoor_temp_stamp - outdoor_stamp).total_seconds()) <= lag.total_seconds():
+            outdoor_ah = absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
+            if outdoor_ah is not None:
+                outdoor_points.append((max(outdoor_temp_stamp, outdoor_stamp), outdoor_ah))
 
     # Prefer exact state-change events captured by Home Assistant's event bus.
     # The sampled-transition path remains as a compatibility fallback for callers
@@ -132,25 +145,17 @@ def estimate_window_events(samples: list[dict], room: dict, tracked_events: list
                             duration_hours = duration / 60
                             equivalent_ach = -math.log(max(1e-6, 1.0 - fraction)) / duration_hours
                             delta_t = None
-                            # Sensible event loss is only estimated when the outdoor
-                            # temperature observation is available and the room is warmer.
-                            # Indoor temperature is deliberately not substituted from RH data.
+                            # Temperature channels update independently from RH.
+                            # Pair each temperature to the corresponding humidity
+                            # observation within the same bounded sensor-lag window.
                             if equivalent_ach <= MAX_EQUIVALENT_ACH and volume and volume > 0:
-                                outdoor_t = _number(
-                                    next((s.get("outdoor_temperature_c") for ts, s in reversed(parsed)
-                                          if ts == outside_before[0]), None)
-                                )
-                                # Use the indoor temperature channel from the matching
-                                # pre-event sample when present.
-                                indoor_t = None
-                                for ts, s in reversed(parsed):
-                                    rd = (s.get("rooms") or {}).get(room_id) or {}
-                                    tstamp = _stamp(rd.get("temperature_timestamp")) or ts
-                                    if tstamp == before[0]:
-                                        indoor_t = _number(rd.get("temperature_c"))
-                                        break
-                                if indoor_t is not None and outdoor_t is not None:
-                                    delta_t = indoor_t - outdoor_t
+                                indoor_temp_point = _nearest(indoor_temperature_points, before[0], True)
+                                outdoor_temp_point = _nearest(outdoor_temperature_points, outside_before[0], True)
+                                if indoor_temp_point and outdoor_temp_point:
+                                    indoor_temp_lag = abs((before[0] - indoor_temp_point[0]).total_seconds())
+                                    outdoor_temp_lag = abs((outside_before[0] - outdoor_temp_point[0]).total_seconds())
+                                    if indoor_temp_lag <= lag.total_seconds() and outdoor_temp_lag <= lag.total_seconds():
+                                        delta_t = indoor_temp_point[1] - outdoor_temp_point[1]
                             event.update({
                                 "status": "humidity_exchange_candidate",
                                 "air_exchange_fraction": round(fraction, 3),
@@ -161,6 +166,7 @@ def estimate_window_events(samples: list[dict], room: dict, tracked_events: list
                                 "post_close_sensor_lag_minutes": round(after_lag, 1),
                                 "estimated_replacement_air_volume_m3": round(volume * fraction, 2) if volume else None,
                                 "estimated_sensible_heat_loss_wh": round(0.333 * volume * fraction * delta_t, 2) if volume and delta_t is not None and delta_t > 0 else None,
+                                "temperature_pairing_status": "paired_within_45_min" if delta_t is not None else "temperature_observation_missing_or_stale",
                                 "confidence": "low",
                             })
                         else:

@@ -75,25 +75,60 @@ def estimate_room_humidity_ach(
         return {"status": "awaiting_humidity_history", "ach": None, "confidence": "none"}
 
     cutoff = cutoff_now - timedelta(hours=HISTORY_HOURS)
-    selected = []
+    selected_by_observation = {}
+    max_pair_skew = timedelta(minutes=MAX_SAMPLE_GAP_MINUTES)
     for sample in samples:
-        stamp = _stamp(sample.get("timestamp"))
+        sample_stamp = _stamp(sample.get("timestamp"))
         room_data = (sample.get("rooms") or {}).get(room_id) or {}
-        if stamp is None or stamp < cutoff or stamp > cutoff_now:
+        if sample_stamp is None:
             continue
-        if room.get("window_entity"):
-            if room_data.get("window_open") is not False:
-                continue
-        indoor_ah = absolute_humidity_g_m3(room_data.get("temperature_c"), room_data.get("humidity_percent"))
-        outdoor_ah = absolute_humidity_g_m3(sample.get("outdoor_temperature_c"), sample.get("outdoor_humidity_percent"))
+        if room.get("window_entity") and room_data.get("window_open") is not False:
+            continue
+
+        indoor_temp = _number(room_data.get("temperature_c"))
+        indoor_rh = _number(room_data.get("humidity_percent"))
+        outdoor_temp = _number(sample.get("outdoor_temperature_c"))
+        outdoor_rh = _number(sample.get("outdoor_humidity_percent"))
+        indoor_temp_stamp = _stamp(room_data.get("temperature_timestamp")) or sample_stamp
+        indoor_rh_stamp = _stamp(room_data.get("humidity_timestamp")) or sample_stamp
+        outdoor_temp_stamp = _stamp(sample.get("outdoor_temperature_timestamp")) or sample_stamp
+        outdoor_rh_stamp = _stamp(sample.get("outdoor_humidity_timestamp")) or sample_stamp
+
+        # Each absolute-humidity value combines two independently updating
+        # sensors. Reject stale/misaligned pairs instead of treating a repeated
+        # old temperature or RH value as a fresh observation.
+        if None in (indoor_temp, indoor_rh, outdoor_temp, outdoor_rh):
+            continue
+        if abs(indoor_temp_stamp - indoor_rh_stamp) > max_pair_skew:
+            continue
+        if abs(outdoor_temp_stamp - outdoor_rh_stamp) > max_pair_skew:
+            continue
+        indoor_ah = absolute_humidity_g_m3(indoor_temp, indoor_rh)
+        outdoor_ah = absolute_humidity_g_m3(outdoor_temp, outdoor_rh)
         if indoor_ah is None or outdoor_ah is None:
+            continue
+        indoor_ah_stamp = max(indoor_temp_stamp, indoor_rh_stamp)
+        outdoor_ah_stamp = max(outdoor_temp_stamp, outdoor_rh_stamp)
+        if abs(indoor_ah_stamp - outdoor_ah_stamp) > max_pair_skew:
+            continue
+        # Midpoint keeps the paired indoor/outdoor moisture excess temporally
+        # centered without relabelling either sensor's native last_updated.
+        observation_stamp = min(
+            min(indoor_ah_stamp, outdoor_ah_stamp)
+            + abs(indoor_ah_stamp - outdoor_ah_stamp) / 2,
+            cutoff_now,
+        )
+        if observation_stamp < cutoff or observation_stamp > cutoff_now:
             continue
         excess = indoor_ah - outdoor_ah
         if excess <= 0:
             continue
-        selected.append((stamp, excess, _number(room_data.get("co2_ppm"))))
+        key = (indoor_temp_stamp, indoor_rh_stamp, outdoor_temp_stamp, outdoor_rh_stamp)
+        selected_by_observation[key] = (
+            observation_stamp, excess, _number(room_data.get("co2_ppm"))
+        )
 
-    selected.sort(key=lambda item: item[0])
+    selected = sorted(selected_by_observation.values(), key=lambda item: item[0])
     if len(selected) < MIN_SAMPLES:
         return {
             "status": "awaiting_sufficient_closed_window_humidity_samples",

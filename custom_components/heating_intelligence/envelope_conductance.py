@@ -54,25 +54,14 @@ def build_envelope_conductance(options: dict) -> dict:
                 incomplete_by_room[rid] += 1
             continue
         room_area = room_areas.get(rid)
-        # This legacy record was explicitly confirmed by the user as the full
-        # hallway + staircase attic ceiling intentionally allocated to Baie Cada.
-        # Preserve that allocation for existing installations that predate the
-        # allocation_scope option; do not broaden this exception to other surfaces.
+        # The hallway ceiling intentionally includes the staircase void,
+        # which has no room/floor-area record of its own. The user confirmed
+        # the full 10.30 m² allocation to hol_etaj. Baie Cada has its own
+        # separate 4.80 m² attic ceiling and must not inherit the hallway area.
         legacy_building_level = (
-            (
-                item.get("id") == "tavan_baie_cada_cs"
-                and rid == "baie_cada"
-                and boundary == "attic"
-            )
-            or (
-                # The upstairs hallway ceiling intentionally includes the
-                # staircase void, which has no room/floor-area record of its
-                # own. The user confirmed the full 10.30 m² allocation to
-                # hol_etaj; do not reject it against the hallway's floor area.
-                item.get("id") == "tavan_hol_cs"
-                and rid == "hol_etaj"
-                and boundary == "attic"
-            )
+            item.get("id") == "tavan_hol_cs"
+            and rid == "hol_etaj"
+            and boundary == "attic"
         )
         # A user-confirmed legacy allocation is authoritative even when an
         # older saved config contains the default/previous "room" value.

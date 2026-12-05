@@ -202,3 +202,48 @@ def test_legacy_hol_etaj_override_takes_precedence_over_saved_room_scope_and_rea
     )
     assert heat_flow["rooms"]["hol_etaj"]["attic"]["conductance_w_per_k"] == 1.8849
     assert heat_flow["rooms"]["hol_etaj"]["attic"]["heat_flow_w"] == 13.19
+
+
+
+def test_baie_cada_and_hol_etaj_have_separate_attic_ceiling_allocations():
+    """The hallway/staircase ceiling must not be double-counted in Baie Cada."""
+    result = build_envelope_conductance({
+        "rooms": [
+            {"id": "baie_cada", "area_m2": 8.97},
+            {"id": "hol_etaj", "area_m2": 4.17},
+        ],
+        "envelope_surfaces": [
+            {
+                "id": "tavan_baie_cada_cs", "name": "Baie Cada attic ceiling",
+                "room_id": "baie_cada", "boundary": "attic",
+                "area_m2": 4.80, "u_value_w_m2k": 0.183,
+                # Existing installations may still persist the old default.
+                "allocation_scope": "room",
+            },
+            {
+                "id": "tavan_hol_cs", "name": "Upstairs hall + staircase attic ceiling",
+                "room_id": "hol_etaj", "boundary": "attic",
+                "area_m2": 10.30, "u_value_w_m2k": 0.183,
+                "allocation_scope": "room",
+            },
+        ],
+    })
+
+    baie_cada = result["rooms"]["baie_cada"]
+    hol_etaj = result["rooms"]["hol_etaj"]
+    assert baie_cada["conductance_by_boundary_w_per_k"]["attic"] == 0.8784
+    assert hol_etaj["conductance_by_boundary_w_per_k"]["attic"] == 1.8849
+    assert baie_cada["boundary_surface_counts"]["attic"] == 1
+    assert hol_etaj["boundary_surface_counts"]["attic"] == 1
+    assert {surface["id"]: surface["room_id"] for surface in result["surfaces"]} == {
+        "tavan_baie_cada_cs": "baie_cada",
+        "tavan_hol_cs": "hol_etaj",
+    }
+    assert result["suspect_records"] == []
+    assert [
+        (surface["id"], surface["area_m2"], surface["allocation_scope_source"])
+        for surface in result["surfaces"]
+    ] == [
+        ("tavan_baie_cada_cs", 4.80, "configured"),
+        ("tavan_hol_cs", 10.30, "user_confirmed_legacy_override"),
+    ]

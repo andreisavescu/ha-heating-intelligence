@@ -51,6 +51,8 @@ def test_builder_creates_versioned_artifact_from_export(tmp_path):
     )
     assert result["format"] == "heating_intelligence_calibrated_model"
     assert result["format_version"] == 1
+    assert result["model_version"] == "0.1.0"
+    assert result["builder_version"] == "0.1.0"
     assert result["identification"]["multizone_response"]["status"] in {
         "insufficient_zones", "insufficient_history", "insufficient_data",
         "insufficient_clean_cooling_history", "insufficient_excitation",

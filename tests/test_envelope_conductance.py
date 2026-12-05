@@ -247,3 +247,48 @@ def test_baie_cada_and_hol_etaj_have_separate_attic_ceiling_allocations():
         ("tavan_baie_cada_cs", 4.80, "configured"),
         ("tavan_hol_cs", 10.30, "user_confirmed_legacy_override"),
     ]
+
+
+
+def test_complete_material_layers_derive_surface_u_value_and_override_manual_value():
+    result = build_envelope_conductance({
+        "rooms": [{"id": "bedroom", "area_m2": 12}],
+        "envelope_surfaces": [{
+            "id": "external_wall", "name": "External wall", "room_id": "bedroom",
+            "boundary": "outdoor", "area_m2": 10, "u_value_w_m2k": 0.196,
+        }],
+        "envelope_layers": [
+            {"id": "brick", "surface_id": "external_wall", "material": "cemacon_evoceramic_24_lm",
+             "thickness_mm": 250, "conductivity_w_mk": 0.30,
+             "density_kg_m3": 740, "specific_heat_j_kgk": 840},
+            {"id": "eps", "surface_id": "external_wall", "material": "eps_80",
+             "thickness_mm": 150, "conductivity_w_mk": 0.038,
+             "density_kg_m3": 20, "specific_heat_j_kgk": 1450},
+        ],
+    })
+    surface = result["surfaces"][0]
+    expected_u = round(1 / (0.13 + 0.04 + 0.25 / 0.30 + 0.15 / 0.038), 5)
+    assert surface["u_value_w_m2k"] == expected_u
+    assert surface["manual_u_value_w_m2k"] == 0.196
+    assert surface["u_value_source"] == "material_layer_assembly"
+    assert surface["conductance_w_per_k"] == round(10 * expected_u, 4)
+    assert result["rooms"]["bedroom"]["conductance_by_boundary_w_per_k"]["outdoor"] == round(10 * expected_u, 4)
+
+
+def test_incomplete_material_stack_falls_back_to_explicit_manual_u_value():
+    result = build_envelope_conductance({
+        "rooms": [{"id": "room"}],
+        "envelope_surfaces": [{
+            "id": "wall", "room_id": "room", "boundary": "outdoor",
+            "area_m2": 10, "u_value_w_m2k": 0.196,
+        }],
+        "envelope_layers": [{
+            "id": "eps", "surface_id": "wall",
+            "thickness_mm": 150, "density_kg_m3": 20,
+            "specific_heat_j_kgk": 1450,
+        }],
+    })
+    surface = result["surfaces"][0]
+    assert surface["u_value_w_m2k"] == 0.196
+    assert surface["calculated_u_value_w_m2k"] is None
+    assert surface["u_value_source"] == "manual_surface_value"

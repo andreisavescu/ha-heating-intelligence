@@ -239,7 +239,7 @@
       },
       "envelope_surfaces": {
         "title": "Envelope surfaces",
-        "description": "Add, edit or remove measured opaque surfaces. Select the room, physical boundary, measured area and whole-assembly U-value. No U-values or dimensions are inferred.",
+        "description": "Add, edit or remove measured opaque surfaces. Select the room, physical boundary and measured area. A complete attached material-layer stack calculates the assembly U-value; the entered U-value is retained as a fallback when no complete stack is attached.",
         "data": {
           "action": "Action",
           "surface": "Surface"
@@ -247,18 +247,18 @@
       },
       "envelope_surface_details": {
         "title": "Envelope surface details",
-        "description": "Enter an explicit measured area and whole-assembly U-value. Use adjacent heated space for a shared boundary with a heated neighbouring dwelling; it is kept separate from outdoor losses.",
+        "description": "Enter the measured area and a fallback whole-assembly U-value. When complete material layers are attached to this surface, their calculated assembly U-value takes precedence. Use adjacent heated space for a shared boundary with a heated neighbouring dwelling; it is kept separate from outdoor losses.",
         "data": {
           "name": "Surface name",
           "room_id": "Room",
           "boundary": "Boundary",
           "area_m2": "Measured surface area (m²)",
-          "u_value_w_m2k": "Whole-assembly U-value (W/m²K)"
+          "u_value_w_m2k": "Fallback whole-assembly U-value (W/m²K)"
         }
       },
       "envelope_layers": {
         "title": "Envelope construction layers",
-        "description": "Add one or more material layers to each opaque envelope surface. The surface U-value remains the whole-assembly value; layer properties are used for static thermal mass.",
+        "description": "Add one or more material layers to each opaque envelope surface. A complete stack calculates U-value from layer thickness and conductivity plus standard surface resistances. Density and specific heat also contribute to the static thermal-mass inventory. Incomplete stacks leave the surface fallback U-value in use.",
         "data": {
           "surface_id": "Opaque envelope surface",
           "name": "Layer name",

@@ -22,11 +22,40 @@ def _nonnegative(value: Any) -> float | None:
     return number if number >= 0 and number < float("inf") else None
 
 
+def _layer_assembly_u_value(layers: list[dict], boundary: str) -> float | None:
+    """Calculate assembly U from a complete series layer stack and surface films.
+
+    ISO 6946 default surface resistances (m²·K/W): vertical wall 0.13/0.04,
+    heat flow upward to an attic 0.10/0.04, downward to ground 0.17/0.04.
+    For an adjacent heated space, use 0.13 on both sides.
+    """
+    if not layers:
+        return None
+    resistance_by_boundary = {
+        "outdoor": (0.13, 0.04),
+        "attic": (0.10, 0.04),
+        "ground": (0.17, 0.04),
+        "adjacent_heated": (0.13, 0.13),
+    }
+    rsi, rse = resistance_by_boundary.get(boundary, (0.13, 0.04))
+    total_resistance = rsi + rse
+    for layer in layers:
+        if not isinstance(layer, dict):
+            return None
+        thickness = _positive(layer.get("thickness_mm"))
+        conductivity = _positive(layer.get("conductivity_w_mk"))
+        if thickness is None or conductivity is None:
+            return None
+        total_resistance += (thickness / 1000.0) / conductivity
+    return round(1.0 / total_resistance, 5) if total_resistance > 0 else None
+
+
 def build_envelope_conductance(options: dict) -> dict:
-    """Calculate UA by room and boundary; unknown geometry stays unknown."""
+    """Calculate room UA from complete material stacks or explicit manual U-values."""
     rooms = options.get("rooms", []) or []
     surfaces = options.get("envelope_surfaces", []) or []
     windows = options.get("windows", []) or []
+    material_layers = [x for x in (options.get("envelope_layers", options.get("material_layers", [])) or []) if isinstance(x, dict)]
     room_ids = {room.get("id") for room in rooms}
     totals = {rid: {boundary: 0.0 for boundary in BOUNDARIES} for rid in room_ids}
     counts = {rid: {boundary: 0 for boundary in BOUNDARIES} for rid in room_ids}
@@ -42,7 +71,14 @@ def build_envelope_conductance(options: dict) -> dict:
     room_areas = {room.get("id"): _positive(room.get("area_m2")) for room in rooms}
     for item in surfaces:
         rid, boundary = item.get("room_id"), item.get("boundary")
-        area, u_value = _positive(item.get("area_m2")), _positive(item.get("u_value_w_m2k"))
+        area = _positive(item.get("area_m2"))
+        manual_u_value = _positive(item.get("u_value_w_m2k"))
+        attached_layers = [
+            layer for layer in material_layers
+            if str(layer.get("surface_id")) == str(item.get("id"))
+        ]
+        calculated_u_value = _layer_assembly_u_value(attached_layers, boundary)
+        u_value = calculated_u_value or manual_u_value
         if rid not in room_ids or boundary not in BOUNDARIES:
             invalid.append(item.get("name", item.get("id")))
             if rid in room_ids and boundary == "outdoor":
@@ -90,6 +126,10 @@ def build_envelope_conductance(options: dict) -> dict:
         records.append({"id": item.get("id"), "name": item.get("name"), "room_id": rid,
                         "boundary": boundary, "allocation_scope": allocation_scope,
                         "area_m2": area, "u_value_w_m2k": u_value,
+                        "manual_u_value_w_m2k": manual_u_value,
+                        "calculated_u_value_w_m2k": calculated_u_value,
+                        "u_value_source": "material_layer_assembly" if calculated_u_value is not None else "manual_surface_value",
+                        "material_layers": attached_layers,
                         "thermal_mass_material": item.get("thermal_mass_material", "not_configured"),
                         "material_thickness_mm": _positive(item.get("material_thickness_mm")) if item.get("thermal_mass_material") not in (None, "", "not_configured") else None,
                         "material_density_kg_m3": _positive(item.get("material_density_kg_m3")) if item.get("thermal_mass_material") not in (None, "", "not_configured") else None,
@@ -151,7 +191,8 @@ def build_envelope_conductance(options: dict) -> dict:
             for item in records if item.get("allocation_scope_source") == "user_confirmed_legacy_override"
         ],
         "known_surface_count": len(records) + len(window_records),
-        "method": "UA = measured gross area × explicitly supplied whole-assembly U-value; boundary conductances remain separate. Missing U-values or areas are not inferred.",
+        "method": "UA = measured gross area × U-value. A complete attached material-layer stack derives U from layer thermal resistances plus standard surface resistances; otherwise the explicitly entered whole-assembly U-value is used. Boundary conductances remain separate.",
+
         "limitations": ["Window contribution requires gross glass-plus-frame area and whole-window Uw; center-of-glass Ug is not accepted as Uw.",
                        "Adjacent-heated boundaries are reported separately and are not treated as outdoor heat loss.",
                        "This is an explicit geometry inventory, not a measurement of instantaneous heat flow."],

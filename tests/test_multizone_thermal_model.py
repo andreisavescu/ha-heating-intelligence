@@ -496,7 +496,7 @@ def test_multizone_slab_nodes_expose_measured_water_side_room_allocation_as_esti
 
 
 def test_segmented_circuit_topology_only_connects_heat_delivering_segments():
-    result = build_multizone_observation_model(
+    result = MODEL.build_room_ufh_topology(
         rooms={
             "hallway": {"name": "Hallway", "floor": "upstairs", "volume_m3": 15.0},
             "bedroom": {"name": "Bedroom", "floor": "upstairs", "volume_m3": 30.0},

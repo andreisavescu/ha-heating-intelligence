@@ -19,6 +19,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+# Independent semantic versions: JSON shape, identification model, and builder.
+# Increment model version when identification assumptions/parameter semantics change.
+OFFLINE_MODEL_VERSION = "0.1.0"
+OFFLINE_BUILDER_VERSION = "0.1.0"
+
+
 def _load_package(package_dir: Path):
     """Load pure integration modules without importing Home Assistant setup."""
     package_name = "heating_intelligence_offline"
@@ -114,6 +120,8 @@ def build(export_path: Path, package_dir: Path) -> dict:
     return {
         "format": "heating_intelligence_calibrated_model",
         "format_version": 1,
+        "model_version": OFFLINE_MODEL_VERSION,
+        "builder_version": OFFLINE_BUILDER_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source_export": {
             "format_version": manifest.get("format_version"),
@@ -160,6 +168,8 @@ def main():
     args.output.write_text(json.dumps(result, indent=2, default=str) + "\n", encoding="utf-8")
     print(json.dumps({
         "output": str(args.output),
+        "model_version": result["model_version"],
+        "builder_version": result["builder_version"],
         "status": result["identification"]["multizone_response"].get("status"),
         "rooms_identified": result["identification"]["absolute_room_parameters"].get("rooms_identified"),
         "rooms_configured": len(result["runtime_parameters"]["room_parameters"]),

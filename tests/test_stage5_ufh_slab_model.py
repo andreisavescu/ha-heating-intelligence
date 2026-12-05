@@ -226,3 +226,42 @@ def test_stage5_does_not_allocate_measured_system_output_without_room_flow_weigh
     assert allocation["status"] == "withheld_missing_measured_system_output_or_room_flow_weights"
     assert allocation["rooms"]["living"]["allocated_heat_power_w"] is None
 
+
+
+def test_stage5_allocates_circuit_flow_by_heat_delivering_segment_lengths():
+    result = MODULE.build_stage5_ufh_slab_model(
+        [
+            {"id": "hallway", "floor": "upstairs", "area_m2": 6.0},
+            {"id": "bedroom", "floor": "upstairs", "area_m2": 12.0},
+            {"id": "bathroom", "floor": "upstairs", "area_m2": 5.0},
+        ],
+        [{
+            "id": "shared", "floor": "upstairs", "pipe_length_m": 107.0,
+            "served_rooms": ["bathroom"],
+            "segments": [
+                {"room_id": "hallway", "length_m": 30.0, "heat_transfer": True},
+                {"room_id": "bedroom", "length_m": 75.5, "heat_transfer": True},
+                {"room_id": "bedroom", "length_m": 1.5, "heat_transfer": False},
+            ],
+        }],
+        {"circuits": {"shared": {
+            "configured_flow_l_min": 2.4,
+            "active_configured_flow_l_min": 2.4,
+        }}},
+        {},
+        None,
+        {
+            "status": "system_water_side_output_available",
+            "valid_samples": 10,
+            "median_thermal_output_w": 1000.0,
+            "integrated_water_side_energy_kwh": 1.0,
+        },
+    )
+    rooms = result["rooms"]
+    assert rooms["hallway"]["circuits"] == ["shared"]
+    assert rooms["bedroom"]["circuits"] == ["shared"]
+    assert rooms["bathroom"]["circuits"] == []
+    assert rooms["hallway"]["configured_flow_l_min"] == 0.676
+    assert rooms["bedroom"]["configured_flow_l_min"] == 1.724
+    assert rooms["hallway"]["measured_water_side_allocation_share"] == 0.2817
+    assert rooms["bedroom"]["measured_water_side_allocation_share"] == 0.7183

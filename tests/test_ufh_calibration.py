@@ -142,8 +142,8 @@ def test_segmented_circuit_validates_total_and_weights_flow_by_heat_delivering_l
     assert item["served_rooms"] == ["hallway", "bedroom"]
     assert item["heat_delivery_room_lengths_m"] == {"hallway": 30.0, "bedroom": 75.5}
     weights = result["room_flow_weights"]
-    assert weights["hallway"]["flow_weight_l_min"] == 0.6761
-    assert weights["bedroom"]["flow_weight_l_min"] == 1.7239
+    assert weights["hallway"]["flow_weight_l_min"] == 0.6825
+    assert weights["bedroom"]["flow_weight_l_min"] == 1.7175
     assert weights["bathroom"]["flow_weight_l_min"] == 0.0
 
 

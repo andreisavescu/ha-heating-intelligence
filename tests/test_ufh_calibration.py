@@ -110,3 +110,51 @@ def test_heat_delivery_comparison_is_explicitly_estimated_not_measured():
     assert result["daily_comparison"][0]["difference_kwh"] == -1.0
     assert result["water_side_measurement_status"].startswith("withheld")
     assert result["room_level_heat_delivery_measured"] is False
+
+
+def test_segmented_circuit_validates_total_and_weights_flow_by_heat_delivering_length():
+    circuits = [{
+        "id": "shared",
+        "floor": "upstairs",
+        "pipe_length_m": 107.0,
+        "pump_id": "upstairs",
+        "demand_scope": "selected_rooms",
+        "demand_rooms": ["bedroom"],
+        "served_rooms": ["bathroom"],
+        "segments": [
+            {"room_id": "hallway", "length_m": 30.0, "heat_transfer": True},
+            {"room_id": "bedroom", "length_m": 75.5, "heat_transfer": True},
+            {"room_id": "bedroom", "length_m": 1.5, "heat_transfer": False},
+        ],
+    }]
+    rooms = {
+        "hallway": {"floor": "upstairs"},
+        "bedroom": {"floor": "upstairs"},
+        "bathroom": {"floor": "upstairs"},
+    }
+    result = CAL.build_ufh_topology_audit(
+        circuits, rooms, {"upstairs": {}},
+        {"circuits": {"shared": {"configured_flow_l_min": 2.4}}},
+    )
+    item = result["circuits"]["shared"]
+    assert item["status"] == "complete"
+    assert item["segment_total_length_m"] == 107.0
+    assert item["served_rooms"] == ["hallway", "bedroom"]
+    assert item["heat_delivery_room_lengths_m"] == {"hallway": 30.0, "bedroom": 75.5}
+    weights = result["room_flow_weights"]
+    assert weights["hallway"]["flow_weight_l_min"] == 0.6761
+    assert weights["bedroom"]["flow_weight_l_min"] == 1.7239
+    assert weights["bathroom"]["flow_weight_l_min"] == 0.0
+
+
+def test_segmented_circuit_flags_pipe_length_mismatch():
+    circuit = {
+        "id": "loop", "floor": "ground_floor", "pipe_length_m": 105.0,
+        "pump_id": "ground_floor", "demand_scope": "floor_any",
+        "segments": [{"room_id": "kitchen", "length_m": 99.5, "heat_transfer": True}],
+    }
+    result = CAL.build_ufh_topology_audit(
+        [circuit], {"kitchen": {"floor": "ground_floor"}},
+        {"ground_floor": {}}, {"circuits": {"loop": {"configured_flow_l_min": 1.0}}},
+    )
+    assert "segment_length_total_mismatch" in result["circuits"]["loop"]["issues"]

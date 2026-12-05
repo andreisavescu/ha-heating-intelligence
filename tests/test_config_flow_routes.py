@@ -106,3 +106,18 @@ def test_envelope_material_selection_preloads_selected_preset_values():
     assert 'same_material = existing.get("material") == material' in details_method
     assert 'vol.Required("material", default=material)' not in details_method
     assert "existing.get(key, default) if same_material else default" in details_method
+
+
+def test_ufh_segment_length_fields_are_rendered_for_empty_optional_segments():
+    source = CONFIG_FLOW.read_text(encoding="utf-8")
+    schema_method = source.split(
+        "def _ufh_circuit_schema", 1
+    )[1].split("async def async_step_edit_rooms", 1)[0]
+    details_method = source.split(
+        "async def async_step_ufh_circuit_details", 1
+    )[1].split("@staticmethod", 1)[0]
+
+    assert 'else 0.0' in schema_method
+    assert 'NumberSelectorConfig(min=0.0, max=250, step=0.1' in schema_method
+    assert 'length_value in (None, "") or float(length_value) <= 0' in details_method
+    assert 'if segment_length <= 0:' in details_method

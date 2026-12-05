@@ -190,7 +190,8 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             action = user_input["action"]
             if action == "add":
                 self._envelope_layer_edit_id = None
-                return await self.async_step_envelope_layer_details()
+                self._envelope_layer_selected_material = None
+                return await self.async_step_envelope_layer_material()
             self._envelope_layer_edit_id = user_input.get("layer")
             if not self._envelope_layer_edit_id or self._envelope_layer_edit_id not in {x.get("id") for x in layers}:
                 return self.async_show_form(step_id="envelope_layers", data_schema=vol.Schema({
@@ -201,11 +202,46 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                 data = dict(self.config_entry.options)
                 data["envelope_layers"] = [x for x in layers if x.get("id") != self._envelope_layer_edit_id]
                 return self.async_create_entry(title="", data=data)
-            return await self.async_step_envelope_layer_details()
+            self._envelope_layer_selected_material = None
+            return await self.async_step_envelope_layer_material()
         fields = {vol.Required("action", default="add"): vol.In(actions)}
         if layers:
             fields[vol.Optional("layer")] = vol.In({x["id"]: f'{x.get("name", x["id"])} — {x.get("surface_id")}' for x in layers})
         return self.async_show_form(step_id="envelope_layers", data_schema=vol.Schema(fields))
+
+    async def async_step_envelope_layer_material(self, user_input=None):
+        """Choose a material first so the following form starts with its preset values."""
+        layers = list(self.config_entry.options.get("envelope_layers", []))
+        existing = next(
+            (x for x in layers if x.get("id") == self._envelope_layer_edit_id), {}
+        ) if self._envelope_layer_edit_id else {}
+        presets = {
+            "cemacon_evoceramic_24_lm": "Cemacon Evoceramic 24 LM",
+            "eps_80": "EPS 80 (lambda 0.038)",
+            "custom": "Custom material",
+        }
+        if user_input is not None:
+            material = user_input.get("material")
+            if material not in presets:
+                return self.async_show_form(
+                    step_id="envelope_layer_material",
+                    data_schema=vol.Schema({
+                        vol.Required("material"): vol.In(presets),
+                    }),
+                    errors={"material": "invalid_selection"},
+                )
+            self._envelope_layer_selected_material = material
+            return await self.async_step_envelope_layer_details()
+
+        default_material = existing.get("material", "custom")
+        if default_material not in presets:
+            default_material = "custom"
+        return self.async_show_form(
+            step_id="envelope_layer_material",
+            data_schema=vol.Schema({
+                vol.Required("material", default=default_material): vol.In(presets),
+            }),
+        )
 
     async def async_step_envelope_layer_details(self, user_input=None):
         """Store one construction layer; surface U-value remains the whole-assembly value."""
@@ -286,13 +322,20 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             data = dict(self.config_entry.options)
             data["envelope_layers"] = [x for x in layers if isinstance(x, dict) and x.get("id") != layer_id] + [record]
             return self.async_create_entry(title="", data=data)
-        material = existing.get("material", "custom")
+        material = (
+            self._envelope_layer_selected_material
+            or existing.get("material", "custom")
+        )
         if material not in presets:
             material = "custom"
         preset = presets[material]
+        same_material = existing.get("material") == material
         fields = {
             vol.Required("surface_id", default=existing.get("surface_id", surfaces[0]["id"])): vol.In({x["id"]: x.get("name", x["id"]) for x in surfaces}),
-            vol.Optional("name", default=existing.get("name", preset["label"])): str,
+            vol.Optional(
+                "name",
+                default=existing.get("name", preset["label"]) if same_material else preset["label"],
+            ): str,
             vol.Required("material", default=material): vol.In({k: v["label"] for k, v in presets.items()}),
         }
         for key, default, minimum, maximum, step, unit in [
@@ -301,7 +344,9 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             ("specific_heat_j_kgk", preset["specific_heat"], 1, 5000, 1, "J/kg·K"),
             ("conductivity_w_mk", preset["conductivity"], 0.001, 10, 0.001, "W/m·K"),
         ]:
-            fields[vol.Optional(key, default=existing.get(key, default))] = selector.NumberSelector(
+            fields[vol.Optional(
+                key, default=existing.get(key, default) if same_material else default
+            )] = selector.NumberSelector(
                 selector.NumberSelectorConfig(min=minimum, max=maximum, step=step, unit_of_measurement=unit, mode=selector.NumberSelectorMode.BOX)
             )
         return self.async_show_form(step_id="envelope_layer_details", data_schema=vol.Schema(fields))

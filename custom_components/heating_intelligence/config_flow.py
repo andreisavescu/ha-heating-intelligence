@@ -258,7 +258,10 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             # frontend sessions and partially migrated entries can submit a
             # missing/unknown option. Return a form error instead of raising
             # during the options reload.
-            material = user_input.get("material")
+            material = (
+                self._envelope_layer_selected_material
+                or existing.get("material", "custom")
+            )
             preset = presets.get(material)
             surface_id = user_input.get("surface_id")
             if preset is None or surface_id not in {x.get("id") for x in surfaces}:
@@ -267,7 +270,6 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                     data_schema=vol.Schema({
                         vol.Required("surface_id"): vol.In({x["id"]: x.get("name", x["id"]) for x in surfaces}),
                         vol.Optional("name"): str,
-                        vol.Required("material"): vol.In({k: v["label"] for k, v in presets.items()}),
                     }),
                     errors={
                         "material" if preset is None else "surface_id": "invalid_selection",
@@ -336,7 +338,6 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                 "name",
                 default=existing.get("name", preset["label"]) if same_material else preset["label"],
             ): str,
-            vol.Required("material", default=material): vol.In({k: v["label"] for k, v in presets.items()}),
         }
         for key, default, minimum, maximum, step, unit in [
             ("thickness_mm", preset["thickness"], 1, 2000, 1, "mm"),

@@ -185,8 +185,17 @@ def build_stage5_ufh_slab_model(
             room.get("floor_finish_zones") or []
         )
         assigned_circuits = circuit_records_by_room.get(room_id, [])
-        configured_flow = sum(c.get("configured_flow_l_min") or 0.0 for c in assigned_circuits)
-        active_flow = sum(c.get("active_flow_l_min") or 0.0 for c in assigned_circuits)
+        def room_flow_share(circuit_record: dict[str, Any], flow_key: str) -> float:
+            flow_value = circuit_record.get(flow_key) or 0.0
+            heat_lengths = circuit_record.get("heat_delivery_room_lengths_m") or {}
+            total_heat_length = sum(heat_lengths.values())
+            if total_heat_length > 0:
+                return flow_value * heat_lengths.get(room_id, 0.0) / total_heat_length
+            recipients = circuit_record.get("served_rooms") or []
+            return flow_value / len(recipients) if room_id in recipients and recipients else 0.0
+
+        configured_flow = sum(room_flow_share(item, "configured_flow_l_min") for item in assigned_circuits)
+        active_flow = sum(room_flow_share(item, "active_flow_l_min") for item in assigned_circuits)
         output_share = _positive((diagnostics.get(room_id) or {}).get("allocation_share")) or 0.0
         flow_weight = room_flow_weights.get(room_id, 0.0)
         measured_allocation_share = (

@@ -103,6 +103,6 @@ def test_envelope_material_selection_preloads_selected_preset_values():
     assert "return await self.async_step_envelope_layer_details()" in material_method
     assert '"eps_80": {"label": "EPS 80 (lambda 0.038)", "thickness": 150.0, "density": 20.0, "specific_heat": 1450.0, "conductivity": 0.038}' in details_method
     assert '"cemacon_evoceramic_24_lm": {"label": "Cemacon Evoceramic 24 LM", "thickness": 240.0, "density": 740.0, "specific_heat": 840.0, "conductivity": 0.30}' in details_method
-    assert "same_material = existing.get("material") == material" in details_method
+    assert 'same_material = existing.get("material") == material' in details_method
     assert 'vol.Required("material", default=material)' not in details_method
     assert "existing.get(key, default) if same_material else default" in details_method

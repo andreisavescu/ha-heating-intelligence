@@ -298,7 +298,6 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                     data_schema=vol.Schema({
                         vol.Required("surface_id"): vol.In({x["id"]: x.get("name", x["id"]) for x in surfaces}),
                         vol.Optional("name"): str,
-                        vol.Required("material"): vol.In({k: v["label"] for k, v in presets.items()}),
                     }),
                     errors={key: "invalid_value"},
                 )

@@ -333,11 +333,37 @@
           "presence_entity": "Room presence sensor",
           "occupancy_sensible_gain_w": "Assumed sensible gain while occupied (W)"
         }
+      },
+      "ufh_circuit_details": {
+        "title": "UFH circuit {circuit}",
+        "description": "Configure the circuit's total pipe length and its physical route. Split the full loop into up to three room segments. Enter lengths to 0.1 m precision; when segments are entered, their sum must match the total loop length. Mark connection runs as non-heat-delivering when they are insulated or do not transfer meaningful heat. Demand rooms control when the circuit runs; segments describe where its heat is delivered.",
+        "data": {
+          "name": "Circuit name",
+          "floor": "Manifold floor",
+          "pipe_length_m": "Total circuit pipe length (m)",
+          "demand_scope": "Thermostat demand source",
+          "demand_rooms": "Rooms whose thermostat demand activates this circuit",
+          "served_rooms": "Legacy heat recipients (used only when no segments are configured)",
+          "segment_1_room_id": "Segment 1 — room / space",
+          "segment_1_length_m": "Segment 1 — pipe length (m)",
+          "segment_1_heat_transfer": "Segment 1 transfers heat into this space",
+          "segment_2_room_id": "Segment 2 — room / space",
+          "segment_2_length_m": "Segment 2 — pipe length (m)",
+          "segment_2_heat_transfer": "Segment 2 transfers heat into this space",
+          "segment_3_room_id": "Segment 3 — room / space",
+          "segment_3_length_m": "Segment 3 — pipe length (m)",
+          "segment_3_heat_transfer": "Segment 3 transfers heat into this space"
+        }
       }
     },
     "abort": {
       "no_rooms": "There are no rooms configured.",
       "no_windows": "There are no individual windows configured."
+    },
+    "error": {
+      "segment_pair_required": "Select a room and enter a length for each segment, or leave both empty.",
+      "invalid_segment_length": "Segment length must be greater than zero.",
+      "segment_lengths_must_match_total": "The sum of the segment lengths must match the circuit's total pipe length."
     }
   }
 }

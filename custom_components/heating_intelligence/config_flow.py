@@ -982,7 +982,9 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             for index in range(1, 4):
                 room_id = user_input.get(f"segment_{index}_room_id")
                 length_value = user_input.get(f"segment_{index}_length_m")
-                if room_id in (None, "") and length_value in (None, ""):
+                if room_id in (None, "") and (
+                    length_value in (None, "") or float(length_value) <= 0
+                ):
                     continue
                 if room_id in (None, "") or length_value in (None, ""):
                     return self.async_show_form(
@@ -1082,9 +1084,9 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                     (
                         vol.Optional(
                             f"segment_{index}_length_m",
-                            default=next((segment.get("length_m") for segment in existing.get("segments", []) if segment.get("slot") == index), existing.get("segments", [])[index - 1].get("length_m") if len(existing.get("segments", [])) >= index else None),
+                            default=next((segment.get("length_m") for segment in existing.get("segments", []) if segment.get("slot") == index), existing.get("segments", [])[index - 1].get("length_m") if len(existing.get("segments", [])) >= index else 0.0),
                         ),
-                        selector.NumberSelector(selector.NumberSelectorConfig(min=0.1, max=250, step=0.1, unit_of_measurement="m", mode=selector.NumberSelectorMode.BOX)),
+                        selector.NumberSelector(selector.NumberSelectorConfig(min=0.0, max=250, step=0.1, unit_of_measurement="m", mode=selector.NumberSelectorMode.BOX)),
                     ),
                     (
                         vol.Optional(

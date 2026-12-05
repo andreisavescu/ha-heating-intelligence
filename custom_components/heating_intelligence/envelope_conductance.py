@@ -55,7 +55,7 @@ def build_envelope_conductance(options: dict) -> dict:
     rooms = options.get("rooms", []) or []
     surfaces = options.get("envelope_surfaces", []) or []
     windows = options.get("windows", []) or []
-    material_layers = [x for x in (options.get("envelope_layers", []) or []) if isinstance(x, dict)]
+    material_layers = [x for x in (options.get("envelope_layers", options.get("material_layers", [])) or []) if isinstance(x, dict)]
     room_ids = {room.get("id") for room in rooms}
     totals = {rid: {boundary: 0.0 for boundary in BOUNDARIES} for rid in room_ids}
     counts = {rid: {boundary: 0 for boundary in BOUNDARIES} for rid in room_ids}

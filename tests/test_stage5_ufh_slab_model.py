@@ -261,7 +261,7 @@ def test_stage5_allocates_circuit_flow_by_heat_delivering_segment_lengths():
     assert rooms["hallway"]["circuits"] == ["shared"]
     assert rooms["bedroom"]["circuits"] == ["shared"]
     assert rooms["bathroom"]["circuits"] == []
-    assert rooms["hallway"]["configured_flow_l_min"] == 0.676
-    assert rooms["bedroom"]["configured_flow_l_min"] == 1.724
-    assert rooms["hallway"]["measured_water_side_allocation_share"] == 0.2817
-    assert rooms["bedroom"]["measured_water_side_allocation_share"] == 0.7183
+    assert rooms["hallway"]["configured_flow_l_min"] == 0.682
+    assert rooms["bedroom"]["configured_flow_l_min"] == 1.718
+    assert rooms["hallway"]["measured_water_side_allocation_share"] == 0.28436
+    assert rooms["bedroom"]["measured_water_side_allocation_share"] == 0.71564

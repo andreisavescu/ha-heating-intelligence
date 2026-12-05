@@ -198,3 +198,66 @@ def test_daily_room_heat_loss_resets_on_local_date_change_and_skips_zero_elapsed
     result = MODULE.update_daily_room_heat_loss(room_heat_loss, history, "2026-11-29", 0.0)
     assert result["rooms"]["living"]["daily_envelope_heat_loss"]["total_kwh"] == 0.0
     assert history["room_envelope_heat_loss_daily"]["date"] == "2026-11-29"
+
+
+
+def test_boundary_coverage_requires_available_temperature_not_just_configured_ua():
+    result = MODULE.build_room_boundary_heat_loss(
+        {"hol_etaj": {"name": "Hol Etaj", "floor": "upstairs", "temperature": 22.0}},
+        {"rooms": {"hol_etaj": {
+            "conductance_by_boundary_w_per_k": {"outdoor": 2.0, "attic": 1.8849},
+            "opaque_surface_counts": {"outdoor": 1},
+            "window_record_count": 0,
+        }}},
+        5.0, None,
+        {"status": "unavailable_missing_ground_temperature_sensor"},
+    )["rooms"]["hol_etaj"]
+    assert result["outdoor"]["heat_flow_w"] == 34.0
+    assert result["attic"]["heat_flow_w"] is None
+    assert result["known_boundary_heat_flow_w"] == 34.0
+    assert result["known_boundary_heat_flow_is_complete"] is False
+    assert result["missing_or_incomplete_boundaries"] == [
+        "attic_temperature_or_room_temperature",
+    ]
+
+
+def test_room_heat_loss_exposes_per_surface_contributions_and_reconciles_total():
+    inventory = {
+        "rooms": {"baie_cada": {
+            "conductance_by_boundary_w_per_k": {
+                "outdoor": 2.9, "attic": 0.8784, "ground": 1.0,
+            },
+            "opaque_surface_counts": {"outdoor": 1},
+            "window_record_count": 0,
+        }},
+        "surfaces": [
+            {"id": "wall_a", "name": "External wall", "room_id": "baie_cada",
+             "boundary": "outdoor", "area_m2": 10.0, "u_value_w_m2k": 0.2,
+             "conductance_w_per_k": 2.0},
+            {"id": "tavan_baie_cada_cs", "name": "Baie Cada attic ceiling",
+             "room_id": "baie_cada", "boundary": "attic", "area_m2": 4.8,
+             "u_value_w_m2k": 0.183, "conductance_w_per_k": 0.8784},
+            {"id": "floor", "name": "Ground floor", "room_id": "baie_cada",
+             "boundary": "ground", "area_m2": 10.0, "u_value_w_m2k": 0.1,
+             "conductance_w_per_k": 1.0},
+        ],
+        "windows": [{
+            "id": "window", "name": "Bathroom window", "room_id": "baie_cada",
+            "gross_area_m2": 1.0, "whole_window_u_value_w_m2k": 0.9,
+            "conductance_w_per_k": 0.9,
+        }],
+    }
+    result = MODULE.build_room_boundary_heat_loss(
+        {"baie_cada": {"name": "Baie Cada", "floor": "ground_floor", "temperature": 22.0}},
+        inventory, 5.0, 15.0,
+        {"status": "observed_ground_temperature_sensor",
+         "estimated_ground_boundary_temperature_c": 12.0},
+    )["rooms"]["baie_cada"]
+    assert result["attic"]["heat_flow_w"] == 6.15
+    assert result["surface_contribution_count"] == 4
+    by_id = {item["id"]: item for item in result["surface_contributions"]}
+    assert by_id["tavan_baie_cada_cs"]["area_m2"] == 4.8
+    assert by_id["tavan_baie_cada_cs"]["conductance_w_per_k"] == 0.8784
+    assert by_id["tavan_baie_cada_cs"]["temperature_difference_k"] == 7.0
+    assert by_id["tavan_baie_cada_cs"]["heat_flow_w"] == 6.15
+    assert result["surface_contribution_heat_flow_sum_w"] == 65.45

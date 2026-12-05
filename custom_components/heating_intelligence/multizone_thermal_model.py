@@ -926,22 +926,57 @@ def build_room_ufh_topology(
             continue
         seen.add(circuit_id)
 
-        # served_rooms is the explicit thermal destination. Preserve the
-        # existing legacy fallback order without treating demand_scope itself
-        # as a physical heat-delivery measurement.
-        served = circuit.get("served_rooms")
-        if served is None:
-            served = []
-        if not served and circuit.get("room_id"):
-            served = [circuit["room_id"]]
-        if not served:
-            served = circuit.get("demand_rooms") or []
+        # Segments describe the physical pipe route. Only segments marked
+        # heat_transfer contribute to a room's slab node. A configured segment
+        # list intentionally supersedes legacy served_rooms; this prevents
+        # demand ownership or old broad mappings from inventing heat paths.
+        raw_segments = circuit.get("segments")
+        segment_records = []
+        if isinstance(raw_segments, list) and raw_segments:
+            for segment in raw_segments:
+                if not isinstance(segment, dict) or not segment.get("room_id"):
+                    continue
+                segment_room_id = str(segment["room_id"])
+                segment_records.append({
+                    "room_id": segment_room_id,
+                    "length_m": _finite_or_none(segment.get("length_m")),
+                    "heat_transfer": bool(segment.get("heat_transfer", True)),
+                    "room_configured": segment_room_id in rooms,
+                })
+            served = list(dict.fromkeys(
+                item["room_id"] for item in segment_records
+                if item["heat_transfer"] and item["room_configured"]
+            ))
+            source = "explicit_heat_delivering_pipe_segments"
+        else:
+            served = circuit.get("served_rooms")
+            if served is None:
+                served = []
+            if not served and circuit.get("room_id"):
+                served = [circuit["room_id"]]
+            if not served:
+                served = circuit.get("demand_rooms") or []
+            source = (
+                "explicit_served_rooms" if circuit.get("served_rooms")
+                else "legacy_room_id" if circuit.get("room_id")
+                else "legacy_demand_rooms" if circuit.get("demand_rooms")
+                else "no_room_assignment"
+            )
 
         room_ids = list(dict.fromkeys(
             str(room_id) for room_id in served if room_id is not None
         ))
         valid_room_ids = [room_id for room_id in room_ids if room_id in rooms]
         unknown_room_ids = [room_id for room_id in room_ids if room_id not in rooms]
+        unknown_segment_room_ids = list(dict.fromkeys(
+            item["room_id"] for item in segment_records if not item["room_configured"]
+        ))
+        if unknown_segment_room_ids:
+            unresolved.append({
+                "circuit_id": circuit_id,
+                "reason": "segment_room_not_configured",
+                "room_ids": unknown_segment_room_ids,
+            })
         if unknown_room_ids:
             unresolved.append({
                 "circuit_id": circuit_id,
@@ -956,13 +991,9 @@ def build_room_ufh_topology(
             "pump_id": circuit.get("pump_id"),
             "pipe_length_m": _finite_or_none(circuit.get("pipe_length_m")),
             "served_room_ids": valid_room_ids,
-            "unresolved_room_ids": unknown_room_ids,
-            "source": (
-                "explicit_served_rooms" if circuit.get("served_rooms")
-                else "legacy_room_id" if circuit.get("room_id")
-                else "legacy_demand_rooms" if circuit.get("demand_rooms")
-                else "no_room_assignment"
-            ),
+            "segments": segment_records,
+            "unresolved_room_ids": unknown_room_ids + unknown_segment_room_ids,
+            "source": source,
             "thermal_output_w": None,
             "status": "mapped_to_room_slabs" if valid_room_ids else "no_valid_served_rooms",
         }

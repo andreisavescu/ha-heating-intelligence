@@ -88,3 +88,21 @@ def test_room_occupancy_flow_configures_only_binary_presence_and_sensible_gain()
     assert 'domain="binary_sensor"' in occupancy_method
     assert "CONF_OCCUPANCY_GAIN_W" in occupancy_method
     assert 'domain="light"' not in occupancy_method
+
+
+def test_envelope_material_selection_preloads_selected_preset_values():
+    source = CONFIG_FLOW.read_text(encoding="utf-8")
+    material_method = source.split(
+        "async def async_step_envelope_layer_material", 1
+    )[1].split("async def async_step_envelope_layer_details", 1)[0]
+    details_method = source.split(
+        "async def async_step_envelope_layer_details", 1
+    )[1].split("async def async_step_internal_walls", 1)[0]
+
+    assert "self._envelope_layer_selected_material = material" in material_method
+    assert "return await self.async_step_envelope_layer_details()" in material_method
+    assert '"eps_80": {"label": "EPS 80 (lambda 0.038)", "thickness": 150.0, "density": 20.0, "specific_heat": 1450.0, "conductivity": 0.038}' in details_method
+    assert '"cemacon_evoceramic_24_lm": {"label": "Cemacon Evoceramic 24 LM", "thickness": 240.0, "density": 740.0, "specific_heat": 840.0, "conductivity": 0.30}' in details_method
+    assert 'same_material = existing.get("material") == material' in details_method
+    assert 'vol.Required("material", default=material)' not in details_method
+    assert "existing.get(key, default) if same_material else default" in details_method

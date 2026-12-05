@@ -74,9 +74,14 @@ def build_envelope_conductance(options: dict) -> dict:
                 and boundary == "attic"
             )
         )
-        allocation_scope = str(item.get("allocation_scope") or (
-            "building_level" if legacy_building_level else "room"
-        ))
+        # A user-confirmed legacy allocation is authoritative even when an
+        # older saved config contains the default/previous "room" value.
+        # Otherwise the persisted value masks this exception and the surface
+        # is rejected by the room-area plausibility heuristic.
+        allocation_scope = (
+            "building_level" if legacy_building_level
+            else str(item.get("allocation_scope") or "room")
+        )
         max_ratio = 1.5 if boundary in ("ground", "attic") else 3.0
         if (allocation_scope != "building_level" and room_area is not None
                 and area > room_area * max_ratio):

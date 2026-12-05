@@ -225,7 +225,7 @@ def test_room_heat_loss_exposes_per_surface_contributions_and_reconciles_total()
     inventory = {
         "rooms": {"baie_cada": {
             "conductance_by_boundary_w_per_k": {
-                "outdoor": 2.0, "attic": 0.8784, "ground": 1.0,
+                "outdoor": 2.9, "attic": 0.8784, "ground": 1.0,
             },
             "opaque_surface_counts": {"outdoor": 1},
             "window_record_count": 0,
@@ -260,4 +260,4 @@ def test_room_heat_loss_exposes_per_surface_contributions_and_reconciles_total()
     assert by_id["tavan_baie_cada_cs"]["conductance_w_per_k"] == 0.8784
     assert by_id["tavan_baie_cada_cs"]["temperature_difference_k"] == 7.0
     assert by_id["tavan_baie_cada_cs"]["heat_flow_w"] == 6.15
-    assert result["surface_contribution_heat_flow_sum_w"] == 29.95
+    assert result["surface_contribution_heat_flow_sum_w"] == 65.45

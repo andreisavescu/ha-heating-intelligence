@@ -121,3 +121,18 @@ def test_ufh_segment_length_fields_are_rendered_for_empty_optional_segments():
     assert 'NumberSelectorConfig(min=0.0, max=250, step=0.1' in schema_method
     assert 'length_value in (None, "") or float(length_value) <= 0' in details_method
     assert 'if segment_length <= 0:' in details_method
+
+
+def test_ufh_unused_segment_room_selector_accepts_empty_value():
+    source = CONFIG_FLOW.read_text(encoding="utf-8")
+    schema_method = source.split(
+        "def _ufh_circuit_schema", 1
+    )[1].split("async def async_step_edit_rooms", 1)[0]
+    details_method = source.split(
+        "async def async_step_ufh_circuit_details", 1
+    )[1].split("@staticmethod", 1)[0]
+
+    assert 'vol.In({"": "Not used", **room_options})' in schema_method
+    assert 'room_id in (None, "")' in details_method
+    assert 'float(length_value) <= 0' in details_method
+    assert "continue" in details_method

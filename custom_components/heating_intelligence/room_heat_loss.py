@@ -105,13 +105,75 @@ def build_room_boundary_heat_loss(
             expected_boundaries = ["outdoor", "ground", "attic"]
         else:
             expected_boundaries = ["outdoor", "ground"]
-        boundary_complete = (
-            outdoor_inventory_complete
-            and all(
-                ground_inventory_configured if boundary == "ground" else attic_inventory_configured
-                for boundary in expected_boundaries if boundary != "outdoor"
-            )
-        )
+        # Coverage is complete only when every required boundary has both
+        # an accepted UA inventory and a usable boundary temperature. Previously
+        # this flag checked configuration alone, so a missing attic/outdoor
+        # temperature could still make a partial wattage total look complete.
+        boundary_flows = {
+            "outdoor": outdoor_flow,
+            "attic": attic_flow,
+            "ground": ground_flow,
+        }
+        boundary_ua_configured = {
+            "outdoor": outdoor_inventory_complete and outdoor_ua is not None,
+            "attic": attic_inventory_configured,
+            "ground": ground_inventory_configured,
+        }
+        missing_boundaries = []
+        if not outdoor_inventory_complete:
+            missing_boundaries.append("outdoor_surface_inventory")
+        elif outdoor_flow is None:
+            missing_boundaries.append("outdoor_temperature_or_room_temperature")
+        for boundary in expected_boundaries:
+            if boundary == "outdoor":
+                continue
+            if not boundary_ua_configured[boundary]:
+                missing_boundaries.append(f"{boundary}_surface_ua")
+            elif boundary_flows[boundary] is None:
+                missing_boundaries.append(f"{boundary}_temperature_or_room_temperature")
+        boundary_complete = not missing_boundaries
+
+        # Preserve the individual accepted surface records alongside the
+        # aggregate boundary totals, so a surprising room total can be traced
+        # to its exact configured geometry and temperature difference.
+        surface_contributions = []
+        for record in (envelope_audit or {}).get("surfaces") or []:
+            if record.get("room_id") != room_id:
+                continue
+            boundary = record.get("boundary")
+            boundary_temperature = {
+                "outdoor": outside, "attic": attic, "ground": ground_temperature,
+            }.get(boundary)
+            ua = _number(record.get("conductance_w_per_k"))
+            delta_t = room_temp - boundary_temperature if room_temp is not None and boundary_temperature is not None else None
+            surface_contributions.append({
+                "id": record.get("id"),
+                "name": record.get("name"),
+                "boundary": boundary,
+                "area_m2": record.get("area_m2"),
+                "u_value_w_m2k": record.get("u_value_w_m2k"),
+                "conductance_w_per_k": ua,
+                "boundary_temperature_c": boundary_temperature,
+                "temperature_difference_k": round(delta_t, 2) if delta_t is not None else None,
+                "heat_flow_w": round(ua * delta_t, 2) if ua is not None and delta_t is not None else None,
+            })
+        for record in (envelope_audit or {}).get("windows") or []:
+            if record.get("room_id") != room_id:
+                continue
+            ua = _number(record.get("conductance_w_per_k"))
+            delta_t = room_temp - outside if room_temp is not None and outside is not None else None
+            surface_contributions.append({
+                "id": record.get("id"),
+                "name": record.get("name"),
+                "boundary": "outdoor",
+                "area_m2": record.get("gross_area_m2"),
+                "u_value_w_m2k": record.get("whole_window_u_value_w_m2k"),
+                "conductance_w_per_k": ua,
+                "boundary_temperature_c": outside,
+                "temperature_difference_k": round(delta_t, 2) if delta_t is not None else None,
+                "heat_flow_w": round(ua * delta_t, 2) if ua is not None and delta_t is not None else None,
+            })
+        surface_contributions.sort(key=lambda item: (str(item.get("boundary")), str(item.get("name") or item.get("id") or "")))
         results[room_id] = {
             "room_name": room.get("name", room_id),
             "room_temperature_c": room_temp,
@@ -147,13 +209,13 @@ def build_room_boundary_heat_loss(
             },
             "known_boundary_heat_flow_w": round(sum(known), 2) if known else None,
             "known_boundary_heat_flow_is_complete": bool(boundary_complete),
-            "missing_or_incomplete_boundaries": [
-                key for key, complete in (
-                    ("outdoor_surface_inventory", outdoor_inventory_complete),
-                    ("ground_surface_ua", ground_inventory_configured if "ground" in expected_boundaries else True),
-                    ("attic_surface_ua", attic_inventory_configured if "attic" in expected_boundaries else True),
-                ) if not complete
-            ],
+            "missing_or_incomplete_boundaries": missing_boundaries,
+            "surface_contributions": surface_contributions,
+            "surface_contribution_count": len(surface_contributions),
+            "surface_contribution_heat_flow_sum_w": round(sum(
+                item["heat_flow_w"] for item in surface_contributions
+                if item["heat_flow_w"] is not None
+            ), 2) if any(item["heat_flow_w"] is not None for item in surface_contributions) else None,
             "interpretation": "Signed conductive transmission heat flow only; positive is outward. Known total is partial when any required boundary inventory is missing. It excludes ventilation, inter-room transfer, solar/internal gains and UFH slab storage.",
         }
     return {
@@ -164,7 +226,7 @@ def build_room_boundary_heat_loss(
         "ground_temperature_model": ground_temperature_model or {},
         "limitations": [
             "Conductances come only from explicit accepted surface records and whole-window Uw records.",
-            "The Baie Cada hallway/staircase attic ceiling is included through its user-confirmed legacy allocation.",
+            "Room heat-flow diagnostics include per-surface contributions; verify accepted surface inventory against the configured physical room boundaries.",
             "Ground heat flow uses only the configured ground-temperature sensor; outdoor temperature is never substituted.",
             "No ground heat flow is calculated until an explicit ground-boundary surface UA is configured.",
             "Outdoor heat flow is marked partial where opaque exterior surfaces are missing, even if window UA is known.",

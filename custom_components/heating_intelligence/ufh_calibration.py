@@ -52,7 +52,15 @@ def build_ufh_topology_audit(
         pump_id = str(circuit.get("pump_id") or "")
         demand_scope = str(circuit.get("demand_scope") or "selected_rooms")
         demand_rooms = list(circuit.get("demand_rooms") or [])
-        served_rooms = list(circuit.get("served_rooms") or demand_rooms)
+        raw_segments = circuit.get("segments")
+        segments = [item for item in raw_segments if isinstance(item, dict)] if isinstance(raw_segments, list) else []
+        if segments:
+            served_rooms = list(dict.fromkeys(
+                str(item.get("room_id")) for item in segments
+                if item.get("room_id") and bool(item.get("heat_transfer", True))
+            ))
+        else:
+            served_rooms = list(circuit.get("served_rooms") or demand_rooms)
         live = live_circuits.get(circuit_id, {})
         flow = _number(live.get("configured_flow_l_min"))
         active_flow = _number(live.get("active_configured_flow_l_min"))
@@ -87,14 +95,37 @@ def build_ufh_topology_audit(
                 continue
             if floor in FLOORS and rooms[room_id].get("floor") != floor:
                 circuit_issues.append("served_room_floor_mismatch")
+        segment_total = 0.0
+        segment_heat_lengths: dict[str, float] = {}
+        for segment in segments:
+            room_id = str(segment.get("room_id") or "")
+            segment_length = _number(segment.get("length_m"))
+            if not room_id or segment_length is None or segment_length <= 0:
+                circuit_issues.append("invalid_pipe_segment")
+                continue
+            segment_total += segment_length
+            if bool(segment.get("heat_transfer", True)):
+                if room_id not in rooms:
+                    circuit_issues.append("unknown_segment_room")
+                elif floor in FLOORS and rooms[room_id].get("floor") != floor:
+                    circuit_issues.append("heat_segment_floor_mismatch")
+                else:
+                    segment_heat_lengths[room_id] = segment_heat_lengths.get(room_id, 0.0) + segment_length
+        segment_delta = round(segment_total - length, 2) if length is not None and segments else None
+        if segments and (length is None or abs(segment_delta) > 0.05):
+            circuit_issues.append("segment_length_total_mismatch")
         if flow is None or flow <= 0:
             circuit_issues.append("missing_configured_flow")
         elif floor in FLOORS:
             floor_totals[floor] += flow
-            # Match the existing boiler allocator: shared circuits split flow
-            # evenly among their explicitly served rooms.
             valid_recipients = [rid for rid in served_rooms if rid in rooms]
-            if valid_recipients:
+            if segments:
+                total_heat_length = sum(segment_heat_lengths.values())
+                if total_heat_length > 0:
+                    for room_id, segment_length in segment_heat_lengths.items():
+                        room_flow_weights[room_id] += flow * segment_length / total_heat_length
+            elif valid_recipients:
+                # Legacy circuits retain the original equal-share allocation.
                 share = flow / len(valid_recipients)
                 for room_id in valid_recipients:
                     room_flow_weights[room_id] += share
@@ -115,6 +146,13 @@ def build_ufh_topology_audit(
             "demand_scope": demand_scope,
             "demand_rooms": demand_rooms,
             "served_rooms": served_rooms,
+            "segments": segments,
+            "segment_total_length_m": round(segment_total, 1) if segments else None,
+            "segment_length_difference_m": segment_delta,
+            "heat_delivery_room_lengths_m": {
+                room_id: round(segment_length, 1)
+                for room_id, segment_length in segment_heat_lengths.items()
+            },
             "configured_flow_l_min": round(flow, 3) if flow is not None else None,
             "active_configured_flow_l_min": round(active_flow, 3) if active_flow is not None else None,
             "flow_is_manual_input": bool(live.get("flow_is_manual_input", False)),
@@ -129,7 +167,9 @@ def build_ufh_topology_audit(
             "flow_weight_l_min": round(weight, 4),
             "allocation_share_percent": round(100 * weight / total_room_weight, 2)
             if total_room_weight > 0 else None,
-            "allocation_basis": "served_circuit_flow_split_equally_across_served_rooms",
+            "allocation_basis": "heat_delivering_segment_length_weighted_flow" if any(
+                item.get("segments") for item in circuit_results.values()
+            ) else "served_circuit_flow_split_equally_across_served_rooms",
         }
 
     configured_count = len(circuit_results)

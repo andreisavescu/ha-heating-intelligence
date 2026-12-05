@@ -932,17 +932,54 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                         "flow_input": f"number.ufh_circuit_{self._ufh_circuit_number:02d}_flow",
                     },
                 )
+            total_length = round(float(user_input["pipe_length_m"]), 1)
+            segments = []
+            for index in range(1, 4):
+                room_id = user_input.get(f"segment_{index}_room_id")
+                length_value = user_input.get(f"segment_{index}_length_m")
+                if room_id in (None, "") and length_value in (None, ""):
+                    continue
+                if room_id in (None, "") or length_value in (None, ""):
+                    return self.async_show_form(
+                        step_id="ufh_circuit_details",
+                        data_schema=self._ufh_circuit_schema(existing, demand_room_options, floor_options, room_options),
+                        errors={f"segment_{index}_room_id" if room_id in (None, "") else f"segment_{index}_length_m": "segment_pair_required"},
+                        description_placeholders={"circuit": f"{self._ufh_circuit_number:02d}", "flow_input": f"number.ufh_circuit_{self._ufh_circuit_number:02d}_flow"},
+                    )
+                segment_length = round(float(length_value), 1)
+                if segment_length <= 0:
+                    return self.async_show_form(
+                        step_id="ufh_circuit_details",
+                        data_schema=self._ufh_circuit_schema(existing, demand_room_options, floor_options, room_options),
+                        errors={f"segment_{index}_length_m": "invalid_segment_length"},
+                    )
+                segments.append({
+                    "room_id": str(room_id),
+                    "length_m": segment_length,
+                    "heat_transfer": bool(user_input.get(f"segment_{index}_heat_transfer", True)),
+                })
+            if segments and abs(round(sum(item["length_m"] for item in segments), 1) - total_length) > 0.05:
+                return self.async_show_form(
+                    step_id="ufh_circuit_details",
+                    data_schema=self._ufh_circuit_schema(existing, demand_room_options, floor_options, room_options),
+                    errors={"pipe_length_m": "segment_lengths_must_match_total"},
+                    description_placeholders={
+                        "circuit": f"{self._ufh_circuit_number:02d}",
+                        "flow_input": f"number.ufh_circuit_{self._ufh_circuit_number:02d}_flow",
+                    },
+                )
             circuit = {
                 "id": circuit_id,
                 "circuit_number": self._ufh_circuit_number,
                 "name": (user_input.get("name") or f"Circuit {self._ufh_circuit_number}").strip(),
                 "room_id": None,
                 "floor": floor,
-                "pipe_length_m": float(user_input["pipe_length_m"]),
+                "pipe_length_m": total_length,
                 "pump_id": pump_id,
                 "demand_scope": demand_scope,
                 "demand_rooms": demand_rooms[:4],
                 "served_rooms": list(user_input.get("served_rooms") or []),
+                "segments": segments,
                 "demand_logic": "or",
             }
             updated = dict(self.config_entry.options)
@@ -969,7 +1006,7 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             vol.Required("name", default=existing.get("name", "")): str,
             vol.Required("floor", default=default_floor): vol.In(floor_options),
             vol.Required("pipe_length_m", default=existing.get("pipe_length_m", 80.0)):
-                selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=250, step=0.5, unit_of_measurement="m", mode=selector.NumberSelectorMode.BOX)),
+                selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=250, step=0.1, unit_of_measurement="m", mode=selector.NumberSelectorMode.BOX)),
             vol.Required("demand_scope", default=existing.get("demand_scope", "selected_rooms")):
                 vol.In({
                     "selected_rooms": "Selected heating demands (up to 4, OR)",
@@ -986,6 +1023,33 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                 selector.SelectSelector(selector.SelectSelectorConfig(options=[
                     {"value": room_id, "label": label} for room_id, label in room_options.items()
                 ], multiple=True, mode=selector.SelectSelectorMode.DROPDOWN)),
+            **{
+                marker: field
+                for index in range(1, 4)
+                for marker, field in (
+                    (
+                        vol.Optional(
+                            f"segment_{index}_room_id",
+                            default=next((segment.get("room_id") for segment in existing.get("segments", []) if segment.get("slot") == index), existing.get("segments", [])[index - 1].get("room_id") if len(existing.get("segments", [])) >= index else None),
+                        ),
+                        vol.In(room_options),
+                    ),
+                    (
+                        vol.Optional(
+                            f"segment_{index}_length_m",
+                            default=next((segment.get("length_m") for segment in existing.get("segments", []) if segment.get("slot") == index), existing.get("segments", [])[index - 1].get("length_m") if len(existing.get("segments", [])) >= index else None),
+                        ),
+                        selector.NumberSelector(selector.NumberSelectorConfig(min=0.1, max=250, step=0.1, unit_of_measurement="m", mode=selector.NumberSelectorMode.BOX)),
+                    ),
+                    (
+                        vol.Optional(
+                            f"segment_{index}_heat_transfer",
+                            default=next((segment.get("heat_transfer", True) for segment in existing.get("segments", []) if segment.get("slot") == index), existing.get("segments", [])[index - 1].get("heat_transfer", True) if len(existing.get("segments", [])) >= index else True),
+                        ),
+                        bool,
+                    ),
+                )
+            },
         })
 
     async def async_step_edit_rooms(self, user_input=None):

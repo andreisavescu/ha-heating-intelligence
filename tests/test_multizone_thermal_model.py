@@ -493,3 +493,26 @@ def test_multizone_slab_nodes_expose_measured_water_side_room_allocation_as_esti
     assert slab["thermal_capacity_wh_per_k"] is None
     assert slab["slab_to_room_conductance_w_per_k"] is None
 
+
+
+def test_segmented_circuit_topology_only_connects_heat_delivering_segments():
+    result = MODEL.build_room_ufh_topology(
+        rooms={
+            "hallway": {"name": "Hallway", "floor": "upstairs", "volume_m3": 15.0},
+            "bedroom": {"name": "Bedroom", "floor": "upstairs", "volume_m3": 30.0},
+            "bathroom": {"name": "Bathroom", "floor": "upstairs", "volume_m3": 10.0},
+        },
+        circuits=[{
+            "id": "shared", "floor": "upstairs", "pipe_length_m": 107.0,
+            "served_rooms": ["bathroom"],
+            "segments": [
+                {"room_id": "hallway", "length_m": 30.0, "heat_transfer": True},
+                {"room_id": "bedroom", "length_m": 75.5, "heat_transfer": True},
+                {"room_id": "bathroom", "length_m": 1.5, "heat_transfer": False},
+            ],
+        }],
+    )
+    assert "shared" in result["circuits"]
+    assert result["room_slab_nodes"]["slab:hallway"]["circuit_ids"] == ["shared"]
+    assert result["room_slab_nodes"]["slab:bedroom"]["circuit_ids"] == ["shared"]
+    assert result["room_slab_nodes"]["slab:bathroom"]["circuit_ids"] == []

@@ -1,3 +1,29 @@
+## v0.31.0 — Room-Segmented UFH Circuit Topology
+
+### Changed
+- Allow each UFH hydraulic circuit to be split into up to three physical pipe-route segments.
+- Configure each segment's room/space, pipe length to 0.1 m precision, and whether it transfers heat into that space.
+- Keep thermostat demand ownership separate from physical heat-delivery destinations.
+- Validate that configured segment lengths sum to the circuit's total pipe length; legacy circuits without segments retain their existing served-room behaviour.
+- Allocate room-level configured-flow weights by heat-delivering segment length when segments are configured.
+- Represent only heat-delivering segments as room slab connections in the multi-zone topology; non-heat-delivering connection runs remain visible as route segments without creating a room heat path.
+- Expose segment assignments and total-length consistency in the UFH topology audit.
+
+### Migration and configuration
+- Existing circuit configurations are preserved and continue to use their existing served-room mapping until segments are explicitly configured.
+- Open **Settings → Devices & services → Heating Intelligence → Configure → UFH circuits**, select a circuit, and enter up to three room segments.
+- Use a non-heat-delivering segment for insulated distributor/connection runs. The selected room still records where that pipe physically passes.
+- The total length remains the complete hydraulic loop length, including non-heat-delivering runs.
+
+### Limitations
+- Segment length is a physical allocation basis, not a measured room-level heat output.
+- Configured flow remains a hydraulic allocation weight; room-level heat delivery is not independently measured.
+
+### Upgrade
+- Update through HACS and restart Home Assistant (or reload the integration).
+
+---
+
 ## v0.26.6 — Surface-Based Envelope and Ground Temperature
 
 ### Changed

@@ -95,11 +95,36 @@ def build_stage5_ufh_slab_model(
         configured_flow = _positive(live.get("configured_flow_l_min"))
         active_flow = _positive(live.get("active_configured_flow_l_min")) or 0.0
         length = _positive(circuit.get("pipe_length_m"))
-        served = list(circuit.get("served_rooms") or circuit.get("demand_rooms") or [])
+        segments = [
+            {
+                "room_id": str(segment.get("room_id")),
+                "length_m": _positive(segment.get("length_m")),
+                "heat_transfer": bool(segment.get("heat_transfer", True)),
+            }
+            for segment in (circuit.get("segments") or [])
+            if isinstance(segment, dict) and segment.get("room_id")
+        ]
+        heat_segments = [
+            segment for segment in segments
+            if segment["heat_transfer"] and segment["length_m"] is not None
+            and segment["length_m"] > 0 and segment["room_id"] in room_by_id
+        ]
+        # New segment records define physical heat destinations. Legacy
+        # served_rooms remain the fallback for circuits not yet segmented.
+        served = (
+            list(dict.fromkeys(segment["room_id"] for segment in heat_segments))
+            if segments else list(circuit.get("served_rooms") or circuit.get("demand_rooms") or [])
+        )
         record = {
             "id": cid,
             "name": circuit.get("name", cid),
             "pipe_length_m": length,
+            "segments": segments,
+            "heat_transfer_segments": heat_segments,
+            "heat_delivery_room_lengths_m": {
+                room_id: round(sum(segment["length_m"] for segment in heat_segments if segment["room_id"] == room_id), 1)
+                for room_id in dict.fromkeys(segment["room_id"] for segment in heat_segments)
+            },
             "flow_l_min": round(active_flow, 3),
             "configured_flow_l_min": round(configured_flow, 3) if configured_flow is not None else None,
             "active_flow_l_min": round(active_flow, 3),
@@ -139,7 +164,11 @@ def build_stage5_ufh_slab_model(
                 or circuit_record.get("active_flow_l_min")
                 or 0.0
             )
-            if room_id in recipients and len(recipients) > 0:
+            heat_lengths = circuit_record.get("heat_delivery_room_lengths_m") or {}
+            total_heat_length = sum(heat_lengths.values())
+            if total_heat_length > 0 and room_id in heat_lengths:
+                room_flow_weights[room_id] += flow_weight * heat_lengths[room_id] / total_heat_length
+            elif not circuit_record.get("segments") and room_id in recipients and recipients:
                 room_flow_weights[room_id] += flow_weight / len(recipients)
     total_room_flow_weight = sum(room_flow_weights.values())
 
@@ -156,8 +185,17 @@ def build_stage5_ufh_slab_model(
             room.get("floor_finish_zones") or []
         )
         assigned_circuits = circuit_records_by_room.get(room_id, [])
-        configured_flow = sum(c.get("configured_flow_l_min") or 0.0 for c in assigned_circuits)
-        active_flow = sum(c.get("active_flow_l_min") or 0.0 for c in assigned_circuits)
+        def room_flow_share(circuit_record: dict[str, Any], flow_key: str) -> float:
+            flow_value = circuit_record.get(flow_key) or 0.0
+            heat_lengths = circuit_record.get("heat_delivery_room_lengths_m") or {}
+            total_heat_length = sum(heat_lengths.values())
+            if total_heat_length > 0:
+                return flow_value * heat_lengths.get(room_id, 0.0) / total_heat_length
+            recipients = circuit_record.get("served_rooms") or []
+            return flow_value / len(recipients) if room_id in recipients and recipients else 0.0
+
+        configured_flow = sum(room_flow_share(item, "configured_flow_l_min") for item in assigned_circuits)
+        active_flow = sum(room_flow_share(item, "active_flow_l_min") for item in assigned_circuits)
         output_share = _positive((diagnostics.get(room_id) or {}).get("allocation_share")) or 0.0
         flow_weight = room_flow_weights.get(room_id, 0.0)
         measured_allocation_share = (

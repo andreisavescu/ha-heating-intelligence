@@ -143,3 +143,24 @@ def test_partial_outdoor_surface_inventory_cannot_be_used_as_absolute_anchor():
     anchored = build_absolute_anchor_rooms([{"id": "bedroom"}], inventory)
     assert anchored[0]["envelope_conductance_w_per_k"] is None
     assert anchored[0]["envelope_anchor_source"] == "withheld_incomplete_outdoor_surface_inventory"
+
+
+def test_legacy_hol_etaj_staircase_attic_ceiling_is_intentionally_allocated():
+    result = build_envelope_conductance({
+        "rooms": [{"id": "hol_etaj", "area_m2": 4.17}],
+        "envelope_surfaces": [{
+            "id": "tavan_hol_cs", "name": "Tavan hol+CS",
+            "room_id": "hol_etaj", "boundary": "attic",
+            "area_m2": 10.30, "u_value_w_m2k": 0.183,
+        }],
+    })
+    room = result["rooms"]["hol_etaj"]
+    assert room["conductance_by_boundary_w_per_k"]["attic"] == 1.8849
+    assert room["boundary_surface_counts"]["attic"] == 1
+    assert result["suspect_records"] == []
+    assert result["surfaces"][0]["allocation_scope"] == "building_level"
+    assert result["surfaces"][0]["allocation_scope_source"] == "user_confirmed_legacy_override"
+    assert result["intentional_allocation_overrides"] == [{
+        "id": "tavan_hol_cs", "room_id": "hol_etaj", "boundary": "attic",
+        "allocation_scope": "building_level", "source": "user_confirmed_legacy_override",
+    }]

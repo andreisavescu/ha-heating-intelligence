@@ -59,9 +59,20 @@ def build_envelope_conductance(options: dict) -> dict:
         # Preserve that allocation for existing installations that predate the
         # allocation_scope option; do not broaden this exception to other surfaces.
         legacy_building_level = (
-            item.get("id") == "tavan_baie_cada_cs"
-            and rid == "baie_cada"
-            and boundary == "attic"
+            (
+                item.get("id") == "tavan_baie_cada_cs"
+                and rid == "baie_cada"
+                and boundary == "attic"
+            )
+            or (
+                # The upstairs hallway ceiling intentionally includes the
+                # staircase void, which has no room/floor-area record of its
+                # own. The user confirmed the full 10.30 m² allocation to
+                # hol_etaj; do not reject it against the hallway's floor area.
+                item.get("id") == "tavan_hol_cs"
+                and rid == "hol_etaj"
+                and boundary == "attic"
+            )
         )
         allocation_scope = str(item.get("allocation_scope") or (
             "building_level" if legacy_building_level else "room"

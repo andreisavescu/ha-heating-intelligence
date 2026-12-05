@@ -164,3 +164,41 @@ def test_legacy_hol_etaj_staircase_attic_ceiling_is_intentionally_allocated():
         "id": "tavan_hol_cs", "room_id": "hol_etaj", "boundary": "attic",
         "allocation_scope": "building_level", "source": "user_confirmed_legacy_override",
     }]
+
+
+def test_legacy_hol_etaj_override_takes_precedence_over_saved_room_scope_and_reaches_heat_flow():
+    from custom_components.heating_intelligence.room_heat_loss import (
+        build_room_boundary_heat_loss,
+    )
+
+    inventory = build_envelope_conductance({
+        "rooms": [{"id": "hol_etaj", "area_m2": 4.17}],
+        "envelope_surfaces": [{
+            "id": "tavan_hol_cs", "name": "Tavan hol+CS",
+            "room_id": "hol_etaj", "boundary": "attic",
+            "area_m2": 10.30, "u_value_w_m2k": 0.183,
+            # This is the persisted value from older installations.
+            "allocation_scope": "room",
+        }],
+    })
+
+    surface = inventory["surfaces"][0]
+    assert surface["allocation_scope"] == "building_level"
+    assert surface["allocation_scope_source"] == "user_confirmed_legacy_override"
+    assert surface["conductance_w_per_k"] == 1.8849
+    assert inventory["rooms"]["hol_etaj"]["conductance_by_boundary_w_per_k"]["attic"] == 1.8849
+    assert inventory["suspect_records"] == []
+
+    heat_flow = build_room_boundary_heat_loss(
+        rooms={
+            "hol_etaj": {
+                "name": "Hol Etaj", "floor": "upstairs", "temperature": 22.0,
+            },
+        },
+        envelope_audit=inventory,
+        outdoor_temperature_c=5.0,
+        attic_temperature_c=15.0,
+        ground_temperature_model={"status": "unavailable_missing_ground_temperature_sensor"},
+    )
+    assert heat_flow["rooms"]["hol_etaj"]["attic"]["conductance_w_per_k"] == 1.8849
+    assert heat_flow["rooms"]["hol_etaj"]["attic"]["heat_flow_w"] == 13.19

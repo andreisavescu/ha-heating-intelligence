@@ -982,6 +982,9 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             for index in range(1, 4):
                 room_id = user_input.get(f"segment_{index}_room_id")
                 length_value = user_input.get(f"segment_{index}_length_m")
+                # Home Assistant submits an empty string for an unused
+                # optional room selector. Accept that empty option in the
+                # schema and ignore the slot when its length is zero.
                 if room_id in (None, "") and (
                     length_value in (None, "") or float(length_value) <= 0
                 ):
@@ -1079,7 +1082,7 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                             f"segment_{index}_room_id",
                             default=next((segment.get("room_id") for segment in existing.get("segments", []) if segment.get("slot") == index), existing.get("segments", [])[index - 1].get("room_id") if len(existing.get("segments", [])) >= index else None),
                         ),
-                        vol.In(room_options),
+                        vol.In({"": "Not used", **room_options}),
                     ),
                     (
                         vol.Optional(

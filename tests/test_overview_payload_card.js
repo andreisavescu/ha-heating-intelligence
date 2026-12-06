@@ -183,7 +183,7 @@ function makeStates(serialized, { omitPart = null } = {}) {
     }
   }}, rooms, "modulation");
   assert.match(html, /No room allocations are available/);
-  assert.match(html, /not split equally/);
+  assert.match(html, /withheld rather than split equally/);
 }
 
 console.log("Overview card payload reconstruction tests passed.");

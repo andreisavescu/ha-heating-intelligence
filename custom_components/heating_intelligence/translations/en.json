@@ -349,10 +349,18 @@
           "plaster_density_kg_m3": "Plaster density (kg/m³)",
           "plaster_specific_heat_j_kgk": "Plaster specific heat (J/kg·K)"
         }
+      },
+      "internal_wall_select": {
+        "title": "Select internal wall",
+        "description": "Choose the existing internal wall you want to edit or remove.",
+        "data": {
+          "wall": "Internal wall"
+        }
       }
     },
     "abort": {
-      "no_rooms": "There are no rooms configured."
+      "no_rooms": "There are no rooms configured.",
+      "no_internal_walls": "There are no internal walls configured."
     }
   }
 }

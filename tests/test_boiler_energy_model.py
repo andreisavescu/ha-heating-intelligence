@@ -263,6 +263,10 @@ def test_modulation_room_interval_diagnostics_explain_allocation():
             "flow_active": True,
             "active_configured_flow_l_min": 2.0,
             "served_rooms": ["bathroom", "hall"],
+            "segments": [
+                {"room_id": "bathroom", "length_m": 50.0, "heat_transfer": True},
+                {"room_id": "hall", "length_m": 50.0, "heat_transfer": True},
+            ],
         }
     }
     rooms = {"bathroom": {}, "hall": {}}

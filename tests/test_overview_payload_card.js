@@ -138,4 +138,52 @@ function makeStates(serialized, { omitPart = null } = {}) {
   assert.match(card._physicalModelPanel(), /Physical Model Summary is not available yet/);
 }
 
+
+{
+  const card = new Card();
+  const rooms = {
+    kitchen: { name: "Kitchen", floor: "ground_floor" },
+    living: { name: "Living", floor: "ground_floor" },
+    hall: { name: "Hall", floor: "upstairs" }
+  };
+  const html = card._heatFlowSankey({ circuits: {
+    shared: {
+      flow_active: true,
+      active_configured_flow_l_min: 2,
+      estimated_thermal_power_w: 1000,
+      demand_floor: "ground_floor",
+      served_rooms: ["living", "hall"],
+      segments: [
+        { room_id: "living", length_m: 80, heat_transfer: true },
+        { room_id: "hall", length_m: 20, heat_transfer: true },
+        { room_id: "kitchen", length_m: 5, heat_transfer: false }
+      ]
+    }
+  }}, rooms, "modulation");
+  assert.match(html, /Living<\/text><text[^>]*>800 W/);
+  assert.match(html, /Hall<\/text><text[^>]*>200 W/);
+  assert.doesNotMatch(html, /Living<\/text><text[^>]*>500 W/);
+  assert.match(html, /1\.00 kW/);
+}
+
+{
+  const card = new Card();
+  const rooms = {
+    living: { name: "Living", floor: "ground_floor" },
+    hall: { name: "Hall", floor: "upstairs" }
+  };
+  const html = card._heatFlowSankey({ circuits: {
+    shared: {
+      flow_active: true,
+      active_configured_flow_l_min: 2,
+      estimated_thermal_power_w: 1000,
+      demand_floor: "ground_floor",
+      served_rooms: ["living", "hall"],
+      segments: []
+    }
+  }}, rooms, "modulation");
+  assert.match(html, /No room allocations are available/);
+  assert.match(html, /not split equally/);
+}
+
 console.log("Overview card payload reconstruction tests passed.");

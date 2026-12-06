@@ -578,7 +578,7 @@ class HeatingIntelligenceCard extends HTMLElement {
       experiment.boiler_modulation_calibrated_output_kw ??
       experiment.boiler_modulation_estimated_output_kw
     ) * 1000;
-    const roomDiagnostics = experiment.last_modulation_room_diagnostics || {};
+    const roomDiagnostics = experiment.boiler_modulation_room_interval_diagnostics || {};
     const roomModulationPowerW = {};
     for (const [roomId, diagnostic] of Object.entries(roomDiagnostics)) {
       roomModulationPowerW[roomId] = modulationOutputW * Number(diagnostic.allocation_share || 0);

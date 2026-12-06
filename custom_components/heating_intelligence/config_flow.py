@@ -352,32 +352,54 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(step_id="envelope_layer_details", data_schema=vol.Schema(fields))
 
     async def async_step_internal_walls(self, user_input=None):
-        """Manage internal partitions between two configured rooms."""
-        walls = list(self.config_entry.options.get("internal_walls", []))
+        """Choose whether to add, edit or remove an internal partition."""
         rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
         if len(rooms) < 2:
             return self.async_abort(reason="need_two_rooms")
-        actions = {"add": "Add an internal wall", "edit": "Edit an internal wall", "remove": "Remove an internal wall"}
+        actions = {
+            "add": "Add an internal wall",
+            "edit": "Edit an internal wall",
+            "remove": "Remove an internal wall",
+        }
         if user_input is not None:
             action = user_input["action"]
             if action == "add":
                 self._internal_wall_edit_id = None
                 return await self.async_step_internal_wall_details()
-            self._internal_wall_edit_id = user_input.get("wall")
-            if not self._internal_wall_edit_id or self._internal_wall_edit_id not in {x.get("id") for x in walls}:
-                return self.async_show_form(step_id="internal_walls", data_schema=vol.Schema({
-                    vol.Required("action", default=action): vol.In(actions),
-                    vol.Required("wall"): vol.In({x["id"]: x.get("name", x["id"]) for x in walls}),
-                }), errors={"wall": "required"})
-            if action == "remove":
+            walls = list(self.config_entry.options.get("internal_walls", []))
+            if not walls:
+                return self.async_abort(reason="no_internal_walls")
+            self._internal_wall_pending_action = action
+            return await self.async_step_internal_wall_select()
+        return self.async_show_form(
+            step_id="internal_walls",
+            data_schema=vol.Schema({
+                vol.Required("action", default="add"): vol.In(actions),
+            }),
+        )
+
+    async def async_step_internal_wall_select(self, user_input=None):
+        """Select an existing partition after choosing edit or remove."""
+        walls = list(self.config_entry.options.get("internal_walls", []))
+        if not walls:
+            return self.async_abort(reason="no_internal_walls")
+        if user_input is not None:
+            self._internal_wall_edit_id = user_input["wall"]
+            if self._internal_wall_pending_action == "remove":
                 data = dict(self.config_entry.options)
-                data["internal_walls"] = [x for x in walls if x.get("id") != self._internal_wall_edit_id]
+                data["internal_walls"] = [
+                    item for item in walls if item.get("id") != self._internal_wall_edit_id
+                ]
                 return self.async_create_entry(title="", data=data)
             return await self.async_step_internal_wall_details()
-        fields = {vol.Required("action", default="add"): vol.In(actions)}
-        if walls:
-            fields[vol.Optional("wall")] = vol.In({x["id"]: x.get("name", x["id"]) for x in walls})
-        return self.async_show_form(step_id="internal_walls", data_schema=vol.Schema(fields))
+        return self.async_show_form(
+            step_id="internal_wall_select",
+            data_schema=vol.Schema({
+                vol.Required("wall"): vol.In({
+                    item["id"]: item.get("name", item["id"]) for item in walls
+                }),
+            }),
+        )
 
     async def async_step_internal_wall_details(self, user_input=None):
         """Store editable wall geometry, openings and material priors."""

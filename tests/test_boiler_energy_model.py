@@ -1,17 +1,27 @@
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from datetime import date, timedelta
+import sys
+import types
 
-MODULE_PATH = Path(__file__).parents[1] / "custom_components" / "heating_intelligence" / "boiler_energy_model.py"
-SPEC = spec_from_file_location("boiler_energy_model", MODULE_PATH)
-MODEL = module_from_spec(SPEC)
-SPEC.loader.exec_module(MODEL)
+ROOT = Path(__file__).parents[1] / "custom_components" / "heating_intelligence"
+PACKAGE = "_boiler_energy_model_test"
+package = types.ModuleType(PACKAGE)
+package.__path__ = [str(ROOT)]
+sys.modules[PACKAGE] = package
+for module_name in ("ufh_hydraulics", "boiler_energy_model"):
+    spec = spec_from_file_location(f"{PACKAGE}.{module_name}", ROOT / f"{module_name}.py")
+    module = module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+MODEL = sys.modules[f"{PACKAGE}.boiler_energy_model"]
 
 
-def test_heating_gas_allocates_only_to_active_demand_rooms_by_flow():
+def test_heating_gas_allocates_to_physical_heat_transfer_rooms_not_demand_rooms():
     history = {}
     circuits = {
-        "a": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["bed", "office"]},
+        "a": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["bed", "office"],
+             "segments": [{"room_id": "bed", "length_m": 1.0}, {"room_id": "office", "length_m": 1.0}]},
         "b": {"flow_active": True, "configured_flow_l_min": 2.0, "served_rooms": ["office"]},
     }
     rooms = {
@@ -23,13 +33,15 @@ def test_heating_gas_allocates_only_to_active_demand_rooms_by_flow():
     second = MODEL.update_boiler_energy_model(history, 10.1, 4.1, False, 0, circuits, rooms, 60)
     assert second["boiler_meter_interval_input_kwh"] == 1.055
     assert second["boiler_meter_interval_useful_heat_kwh"] == 0.9495
-    assert second["boiler_room_allocations_kwh"]["bed"] == 0.9495
+    assert abs(second["boiler_room_allocations_kwh"]["bed"] - 0.15825) < 1e-8
+    assert abs(second["boiler_room_allocations_kwh"]["office"] - 0.79125) < 1e-8
     assert second["boiler_unallocated_heat_kwh"] == 0
 
 
 def test_shared_circuit_splits_only_between_eligible_served_rooms():
     history = {}
-    circuits = {"shared": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["a", "b"]}}
+    circuits = {"shared": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["a", "b"],
+                           "segments": [{"room_id": "a", "length_m": 1.0}, {"room_id": "b", "length_m": 1.0}]}}
     rooms = {"a": {"demand": True}, "b": {"demand": True}}
     MODEL.update_boiler_energy_model(history, 1.0, 0.0, True, 100, circuits, rooms, 60)
     result = MODEL.update_boiler_energy_model(history, 1.1, 0.0, False, 0, circuits, rooms, 60)
@@ -251,6 +263,10 @@ def test_modulation_room_interval_diagnostics_explain_allocation():
             "flow_active": True,
             "active_configured_flow_l_min": 2.0,
             "served_rooms": ["bathroom", "hall"],
+            "segments": [
+                {"room_id": "bathroom", "length_m": 50.0, "heat_transfer": True},
+                {"room_id": "hall", "length_m": 50.0, "heat_transfer": True},
+            ],
         }
     }
     rooms = {"bathroom": {}, "hall": {}}
@@ -522,3 +538,56 @@ def test_daily_room_energy_reader_does_not_treat_nested_ledger_as_flat_current_d
     day = "2026-12-02"
     ledger = { "2026-12-01": {"living": 1.0}, "2026-12-02": {"bedroom": 2.0} }
     assert MODEL.daily_room_energy_for_day(ledger, day) == {"bedroom": 2.0}
+
+
+
+def test_modulation_power_is_allocated_by_segment_weighted_flow_and_conserves_output():
+    history = {}
+    circuits = {
+        "bedroom_loop": {
+            "flow_active": True, "active_configured_flow_l_min": 2.0,
+            "served_rooms": ["bedroom", "hall"],
+            "segments": [
+                {"room_id": "bedroom", "length_m": 90.0, "heat_transfer": True},
+                {"room_id": "hall", "length_m": 10.0, "heat_transfer": True},
+            ],
+        },
+        "hall_bath_loop": {
+            "flow_active": True, "active_configured_flow_l_min": 1.0,
+            "served_rooms": ["bathroom"],
+            "segments": [
+                {"room_id": "hall", "length_m": 5.0, "heat_transfer": True},
+                {"room_id": "bathroom", "length_m": 95.0, "heat_transfer": True},
+            ],
+        },
+    }
+    rooms = {"bedroom": {}, "hall": {}, "bathroom": {}}
+    result = MODEL.update_boiler_energy_model(
+        history, None, None, True, 40.0, circuits, rooms, 60,
+        now=__import__("datetime").datetime(2026, 12, 6, 12, 0),
+    )
+    diagnostics = result["boiler_modulation_room_interval_diagnostics"]
+    # Room flow weights: bedroom 1.8, hall 0.2 + 0.05, bathroom 0.95 L/min.
+    total_flow = 3.0
+    assert abs(diagnostics["bedroom"]["allocation_share"] - 0.6) < 1e-8
+    assert abs(diagnostics["hall"]["allocation_share"] - (0.25 / total_flow)) < 1e-8
+    assert abs(diagnostics["bathroom"]["allocation_share"] - (0.95 / total_flow)) < 1e-8
+    output_w = result["boiler_modulation_calibrated_output_kw"] * 1000.0
+    room_w = sum(output_w * item["allocation_share"] for item in diagnostics.values())
+    assert abs(room_w - output_w) < 0.01
+    assert result["boiler_modulation_unallocated_power_w"] == 0.0
+
+
+def test_shared_circuit_without_segments_is_not_equal_split_or_fabricated():
+    history = {}
+    circuits = {"shared": {
+        "flow_active": True, "active_configured_flow_l_min": 1.2,
+        "served_rooms": ["bedroom", "hall"],
+    }}
+    result = MODEL.update_boiler_energy_model(
+        history, None, None, True, 40.0, circuits,
+        {"bedroom": {}, "hall": {}}, 60,
+        now=__import__("datetime").datetime(2026, 12, 6, 12, 0),
+    )
+    assert result["boiler_modulation_room_interval_diagnostics"] == {}
+    assert result["boiler_modulation_unallocated_power_w"] > 0

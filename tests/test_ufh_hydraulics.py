@@ -158,13 +158,17 @@ def test_selected_demand_sources_use_or_across_up_to_four_rooms():
 
 
 
-def test_room_active_flow_allocates_shared_circuit_equally_and_ignores_inactive():
+def test_room_active_flow_uses_segment_lengths_and_ignores_inactive():
     circuits = {
         "shared": {
             "name": "Shared landing",
             "flow_active": True,
             "active_configured_flow_l_min": 1.2,
             "served_rooms": ["bedroom", "office"],
+            "segments": [
+                {"room_id": "bedroom", "length_m": 30.0, "heat_transfer": True},
+                {"room_id": "office", "length_m": 70.0, "heat_transfer": True},
+            ],
         },
         "bedroom_only": {
             "flow_active": True,
@@ -178,6 +182,31 @@ def test_room_active_flow_allocates_shared_circuit_equally_and_ignores_inactive(
         },
     }
     total, allocations = UFH.allocate_room_active_flow(circuits, "bedroom")
-    assert total == 1.4
+    assert total == 1.16
     assert [item["circuit_id"] for item in allocations] == ["shared", "bedroom_only"]
-    assert allocations[0]["room_share_l_min"] == 0.6
+    assert allocations[0]["room_share_l_min"] == 0.36
+    assert allocations[0]["room_pipe_length_m"] == 30.0
+
+
+
+def test_segment_flow_ignores_non_heat_transfer_and_reports_unallocated_shared_flow():
+    circuits = {
+        "segmented": {
+            "flow_active": True, "active_configured_flow_l_min": 2.0,
+            "segments": [
+                {"room_id": "hall", "length_m": 10.0, "heat_transfer": True},
+                {"room_id": "bedroom", "length_m": 90.0, "heat_transfer": True},
+                {"room_id": "bedroom", "length_m": 4.0, "heat_transfer": False},
+            ],
+        },
+        "missing": {
+            "flow_active": True, "active_configured_flow_l_min": 1.0,
+            "served_rooms": ["hall", "bedroom"],
+        },
+    }
+    result = UFH.allocate_room_flow_weights(circuits, {"hall": {}, "bedroom": {}})
+    assert result["rooms"]["hall"]["flow_weight_l_min"] == 0.2
+    assert result["rooms"]["bedroom"]["flow_weight_l_min"] == 1.8
+    assert result["allocated_flow_l_min"] == 2.0
+    assert result["unallocated_flow_l_min"] == 1.0
+    assert abs(result["unallocated_share"] - 1 / 3) < 1e-7

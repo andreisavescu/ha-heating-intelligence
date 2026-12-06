@@ -1044,26 +1044,12 @@ class RoomModulationPowerSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity
             if output_kw is None or self.room_id not in rooms:
                 return None
             output_w = max(0.0, float(output_kw)) * 1000.0
-            eligible = []
-            for circuit in circuits.values():
-                flow = max(0.0, float(
-                    circuit.get("active_configured_flow_l_min")
-                    or circuit.get("configured_flow_l_min") or 0.0
-                ))
-                served = [
-                    room_id for room_id in (circuit.get("served_rooms") or [])
-                    if room_id in rooms
-                ]
-                if circuit.get("flow_active") and flow > 0 and served:
-                    eligible.append((flow, served))
-            total_flow = sum(flow for flow, _ in eligible)
-            if output_w <= 0 or total_flow <= 0:
+            diagnostics = experiment.get("boiler_modulation_room_interval_diagnostics") or {}
+            room_diagnostic = diagnostics.get(self.room_id)
+            if not isinstance(room_diagnostic, dict):
                 return 0.0
-            room_power = 0.0
-            for flow, served in eligible:
-                if self.room_id in served:
-                    room_power += output_w * flow / total_flow / len(served)
-            return round(room_power, 1)
+            allocation_share = max(0.0, float(room_diagnostic.get("allocation_share") or 0.0))
+            return round(output_w * allocation_share, 1)
         finally:
             self._log_slow_property("native_value", started)
 
@@ -1072,10 +1058,22 @@ class RoomModulationPowerSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity
         started = time.perf_counter()
         try:
             experiment = self.coordinator.data.get("boiler_energy_experiment", {})
+            diagnostic = (experiment.get("boiler_modulation_room_interval_diagnostics") or {}).get(self.room_id, {})
+            flow_allocation = experiment.get("boiler_modulation_flow_allocation") or {}
+            circuit_contributions = {
+                circuit_id: details.get("room_flow_l_min", {}).get(self.room_id, 0.0)
+                for circuit_id, details in (flow_allocation.get("circuits") or {}).items()
+                if details.get("room_flow_l_min", {}).get(self.room_id, 0.0) > 0
+            }
             return {
                 "estimate": True,
-                "method": "Gas-calibrated boiler output from modulation, allocated by active configured UFH flow and split equally among each circuit's served rooms.",
+                "method": "Calibrated boiler output allocated by configured circuit L/min and physical heat-transfer pipe length within each circuit.",
                 "source": "boiler_modulation",
+                "heat_transfer_pipe_length_m": diagnostic.get("pipe_length_m"),
+                "allocated_flow_l_min": diagnostic.get("flow_weight_l_min"),
+                "allocation_share": diagnostic.get("allocation_share"),
+                "per_circuit_flow_l_min": circuit_contributions,
+                "unallocated_system_flow_l_min": flow_allocation.get("unallocated_flow_l_min"),
                 "modulation_percent": experiment.get("boiler_modulation_percent"),
                 "boiler_output_kw": experiment.get("boiler_modulation_calibrated_output_kw")
                     if experiment.get("boiler_modulation_calibrated_output_kw") is not None

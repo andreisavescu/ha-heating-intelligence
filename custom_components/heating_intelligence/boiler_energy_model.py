@@ -5,6 +5,8 @@ from datetime import date, datetime, timedelta
 import math
 from typing import Any
 
+from .ufh_hydraulics import allocate_room_flow_weights
+
 DEFAULT_GAS_KWH_PER_M3 = 10.55
 DEFAULT_BOILER_EFFICIENCY = 0.90
 DEFAULT_BOILER_RATED_OUTPUT_KW = 25.0
@@ -241,33 +243,35 @@ def update_boiler_energy_model(
         if calibrated_output_kw is not None and calibrated_output_kw > 0 and interval > 0
         else 0.0
     )
-    # Capture the exact inputs used by modulation allocation on every update.
-    room_weights: dict[str, float] = {}
-    for circuit in circuits.values():
-        if not circuit.get("flow_active"):
-            continue
-        flow = max(0.0, float(circuit.get("active_configured_flow_l_min") or circuit.get("configured_flow_l_min") or 0.0))
-        served = circuit.get("served_rooms") or circuit.get("demand_rooms") or []
-        eligible = [rid for rid in served if rid in rooms]
-        if flow <= 0 or not eligible:
-            continue
-        for rid in eligible:
-            room_weights[rid] = room_weights.get(rid, 0.0) + flow / len(eligible)
-    total_weight = sum(room_weights.values())
+    # One physical allocation engine is shared by modulation, gas reconciliation,
+    # room sensors, the dashboard and Stage 5. The denominator includes all
+    # active circuit flow; circuits without valid segment destinations stay
+    # explicitly unallocated instead of being split across served/demand rooms.
+    flow_allocation = allocate_room_flow_weights(circuits, rooms)
+    room_weights = {
+        rid: float(record.get("flow_weight_l_min") or 0.0)
+        for rid, record in flow_allocation["rooms"].items()
+    }
+    total_weight = float(flow_allocation["total_active_circuit_flow_l_min"])
     interval_room_allocations = {
         rid: calibrated_modulation_energy * weight / total_weight
         for rid, weight in room_weights.items()
     } if total_weight > 0 and modulation_energy > 0 else {}
     state["last_modulation_room_diagnostics"] = {
         rid: {
+            **flow_allocation["rooms"][rid],
             "flow_active": weight > 0,
             "allocation_weight_l_min": round(weight, 6),
-            "allocation_share": round(weight / total_weight, 6) if total_weight > 0 else 0.0,
+            "allocation_share": round(weight / total_weight, 8) if total_weight > 0 else 0.0,
             "interval_energy_kwh": round(interval_room_allocations.get(rid, 0.0), 8),
             "exposure_kw_seconds": round(weight * (calibrated_output_kw or 0.0) * interval, 4),
         }
         for rid, weight in room_weights.items()
     }
+    state["last_modulation_flow_allocation"] = flow_allocation
+    state["last_modulation_unallocated_power_w"] = round(
+        (calibrated_output_kw or 0.0) * 1000.0 * flow_allocation["unallocated_share"], 3
+    )
     state["last_modulation_interval_seconds"] = interval
     state["last_modulation_interval_burner_on"] = burner_on
     state["last_modulation_interval_percent"] = modulation_percent
@@ -303,20 +307,15 @@ def update_boiler_energy_model(
         burner_seconds[today] = float(burner_seconds.get(today, 0.0)) + interval
         # Modulation-derived output is the exposure weight; no burner-state fallback.
         output_weight = calibrated_output_kw
-        room_weights: dict[str, float] = {}
-        for circuit in circuits.values():
-            if not circuit.get("flow_active"):
-                continue
-            flow = max(0.0, float(circuit.get("configured_flow_l_min") or circuit.get("active_configured_flow_l_min") or 0.0))
-            served = circuit.get("served_rooms") or circuit.get("demand_rooms") or []
-            eligible = [rid for rid in served if rid in rooms and rooms[rid].get("demand") is True]
-            if flow <= 0 or not eligible:
-                continue
-            for rid in eligible:
-                room_weights[rid] = room_weights.get(rid, 0.0) + flow / len(eligible)
+        # Exposure uses the same physical recipients as live modulation. A
+        # room can receive heat without requesting it when a shared loop passes
+        # through that room; demand is not a heat-transfer location.
         day_exposure = exposures.setdefault(today, {})
         for rid, weight in room_weights.items():
             day_exposure[rid] = float(day_exposure.get(rid, 0.0)) + weight * output_weight * interval
+        unallocated_weight = float(flow_allocation.get("unallocated_flow_l_min") or 0.0)
+        if unallocated_weight > 0:
+            day_exposure["__unallocated__"] = float(day_exposure.get("__unallocated__", 0.0)) + unallocated_weight * output_weight * interval
 
     def meter_delta(key: str, current: float | None) -> tuple[float, bool]:
         previous = state.get(key)
@@ -381,7 +380,7 @@ def update_boiler_energy_model(
                 daily = daily_rooms.setdefault(day, {})
                 for rid, exposure in day_exposure.items():
                     amount = day_heat * max(0.0, float(exposure)) / total_exposure
-                    if amount <= 0:
+                    if amount <= 0 or rid == "__unallocated__":
                         continue
                     room_energy[rid] = float(room_energy.get(rid, 0.0)) + amount
                     daily[rid] = float(daily.get(rid, 0.0)) + amount
@@ -587,6 +586,8 @@ def update_boiler_energy_model(
         "boiler_modulation_energy_total_kwh": round(float(state.get("modulation_generated_heat_kwh", 0.0)), 4),
         "boiler_modulation_room_energy_kwh": {k: round(float(v), 6) for k, v in state.get("modulation_room_energy_kwh", {}).items()},
         "boiler_modulation_room_interval_diagnostics": state.get("last_modulation_room_diagnostics", {}),
+        "boiler_modulation_flow_allocation": state.get("last_modulation_flow_allocation", {}),
+        "boiler_modulation_unallocated_power_w": round(float(state.get("last_modulation_unallocated_power_w", 0.0)), 3),
         "boiler_modulation_interval_seconds": round(float(state.get("last_modulation_interval_seconds", 0.0)), 2),
         "boiler_modulation_interval_burner_on": state.get("last_modulation_interval_burner_on"),
         "boiler_modulation_interval_percent": state.get("last_modulation_interval_percent"),

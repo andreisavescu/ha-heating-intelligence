@@ -1058,10 +1058,22 @@ class RoomModulationPowerSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity
         started = time.perf_counter()
         try:
             experiment = self.coordinator.data.get("boiler_energy_experiment", {})
+            diagnostic = (experiment.get("boiler_modulation_room_interval_diagnostics") or {}).get(self.room_id, {})
+            flow_allocation = experiment.get("boiler_modulation_flow_allocation") or {}
+            circuit_contributions = {
+                circuit_id: details.get("room_flow_l_min", {}).get(self.room_id, 0.0)
+                for circuit_id, details in (flow_allocation.get("circuits") or {}).items()
+                if details.get("room_flow_l_min", {}).get(self.room_id, 0.0) > 0
+            }
             return {
                 "estimate": True,
-                "method": "Gas-calibrated boiler output from modulation, allocated by active configured UFH flow weighted by each circuit's heat-transfer pipe length.",
+                "method": "Calibrated boiler output allocated by configured circuit L/min and physical heat-transfer pipe length within each circuit.",
                 "source": "boiler_modulation",
+                "heat_transfer_pipe_length_m": diagnostic.get("pipe_length_m"),
+                "allocated_flow_l_min": diagnostic.get("flow_weight_l_min"),
+                "allocation_share": diagnostic.get("allocation_share"),
+                "per_circuit_flow_l_min": circuit_contributions,
+                "unallocated_system_flow_l_min": flow_allocation.get("unallocated_flow_l_min"),
                 "modulation_percent": experiment.get("boiler_modulation_percent"),
                 "boiler_output_kw": experiment.get("boiler_modulation_calibrated_output_kw")
                     if experiment.get("boiler_modulation_calibrated_output_kw") is not None

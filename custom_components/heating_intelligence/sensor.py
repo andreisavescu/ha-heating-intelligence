@@ -1044,7 +1044,7 @@ class RoomModulationPowerSensor(RoomDeviceMixin, CoordinatorEntity, SensorEntity
             if output_kw is None or self.room_id not in rooms:
                 return None
             output_w = max(0.0, float(output_kw)) * 1000.0
-            diagnostics = experiment.get("last_modulation_room_diagnostics") or {}
+            diagnostics = experiment.get("boiler_modulation_room_interval_diagnostics") or {}
             room_diagnostic = diagnostics.get(self.room_id)
             if not isinstance(room_diagnostic, dict):
                 return 0.0

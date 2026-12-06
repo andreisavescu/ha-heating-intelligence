@@ -194,14 +194,14 @@ def test_stage5_allocates_measured_system_water_output_to_rooms_by_served_circui
         },
     )
     allocation = result["measured_water_side_room_allocation"]
-    # Weights: living = 2.0 + 0.5; kitchen = 1.0 + 0.5.
+    # The shared 1.0 L/min circuit has no physical segments and two recipients, so it remains unallocated.
     assert allocation["status"] == "system_water_side_output_allocated_by_circuit_flow_weights"
-    assert allocation["rooms"]["living"]["flow_weight_l_min"] == 2.5
-    assert allocation["rooms"]["kitchen"]["flow_weight_l_min"] == 1.5
-    assert allocation["rooms"]["living"]["allocated_heat_power_w"] == 750.0
-    assert allocation["rooms"]["kitchen"]["allocated_heat_power_w"] == 450.0
-    assert allocation["rooms"]["living"]["allocated_energy_kwh"] == 1.875
-    assert allocation["rooms"]["kitchen"]["allocated_energy_kwh"] == 1.125
+    assert allocation["rooms"]["living"]["flow_weight_l_min"] == 2.0
+    assert allocation["rooms"]["kitchen"]["flow_weight_l_min"] == 1.0
+    assert allocation["rooms"]["living"]["allocated_heat_power_w"] == 600.0
+    assert allocation["rooms"]["kitchen"]["allocated_heat_power_w"] == 300.0
+    assert allocation["rooms"]["living"]["allocated_energy_kwh"] == 1.5
+    assert allocation["rooms"]["kitchen"]["allocated_energy_kwh"] == 0.75
     assert allocation["solver_input_enabled"] is False
     assert allocation["rooms"]["living"]["room_level_heat_delivery_measured"] is False
     assert result["rooms"]["living"]["allocated_measured_water_side_heat_power_w"] == 750.0

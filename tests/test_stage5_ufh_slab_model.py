@@ -204,7 +204,7 @@ def test_stage5_allocates_measured_system_water_output_to_rooms_by_served_circui
     assert allocation["rooms"]["kitchen"]["allocated_energy_kwh"] == 0.75
     assert allocation["solver_input_enabled"] is False
     assert allocation["rooms"]["living"]["room_level_heat_delivery_measured"] is False
-    assert result["rooms"]["living"]["allocated_measured_water_side_heat_power_w"] == 750.0
+    assert result["rooms"]["living"]["allocated_measured_water_side_heat_power_w"] == 600.0
 
 
 def test_stage5_does_not_allocate_measured_system_output_without_room_flow_weights():

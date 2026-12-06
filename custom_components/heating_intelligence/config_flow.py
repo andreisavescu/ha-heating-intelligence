@@ -352,32 +352,54 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(step_id="envelope_layer_details", data_schema=vol.Schema(fields))
 
     async def async_step_internal_walls(self, user_input=None):
-        """Manage internal partitions between two configured rooms."""
-        walls = list(self.config_entry.options.get("internal_walls", []))
+        """Choose whether to add, edit or remove an internal partition."""
         rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
         if len(rooms) < 2:
             return self.async_abort(reason="need_two_rooms")
-        actions = {"add": "Add an internal wall", "edit": "Edit an internal wall", "remove": "Remove an internal wall"}
+        actions = {
+            "add": "Add an internal wall",
+            "edit": "Edit an internal wall",
+            "remove": "Remove an internal wall",
+        }
         if user_input is not None:
             action = user_input["action"]
             if action == "add":
                 self._internal_wall_edit_id = None
                 return await self.async_step_internal_wall_details()
-            self._internal_wall_edit_id = user_input.get("wall")
-            if not self._internal_wall_edit_id or self._internal_wall_edit_id not in {x.get("id") for x in walls}:
-                return self.async_show_form(step_id="internal_walls", data_schema=vol.Schema({
-                    vol.Required("action", default=action): vol.In(actions),
-                    vol.Required("wall"): vol.In({x["id"]: x.get("name", x["id"]) for x in walls}),
-                }), errors={"wall": "required"})
-            if action == "remove":
+            walls = list(self.config_entry.options.get("internal_walls", []))
+            if not walls:
+                return self.async_abort(reason="no_internal_walls")
+            self._internal_wall_pending_action = action
+            return await self.async_step_internal_wall_select()
+        return self.async_show_form(
+            step_id="internal_walls",
+            data_schema=vol.Schema({
+                vol.Required("action", default="add"): vol.In(actions),
+            }),
+        )
+
+    async def async_step_internal_wall_select(self, user_input=None):
+        """Select an existing partition after choosing edit or remove."""
+        walls = list(self.config_entry.options.get("internal_walls", []))
+        if not walls:
+            return self.async_abort(reason="no_internal_walls")
+        if user_input is not None:
+            self._internal_wall_edit_id = user_input["wall"]
+            if self._internal_wall_pending_action == "remove":
                 data = dict(self.config_entry.options)
-                data["internal_walls"] = [x for x in walls if x.get("id") != self._internal_wall_edit_id]
+                data["internal_walls"] = [
+                    item for item in walls if item.get("id") != self._internal_wall_edit_id
+                ]
                 return self.async_create_entry(title="", data=data)
             return await self.async_step_internal_wall_details()
-        fields = {vol.Required("action", default="add"): vol.In(actions)}
-        if walls:
-            fields[vol.Optional("wall")] = vol.In({x["id"]: x.get("name", x["id"]) for x in walls})
-        return self.async_show_form(step_id="internal_walls", data_schema=vol.Schema(fields))
+        return self.async_show_form(
+            step_id="internal_wall_select",
+            data_schema=vol.Schema({
+                vol.Required("wall"): vol.In({
+                    item["id"]: item.get("name", item["id"]) for item in walls
+                }),
+            }),
+        )
 
     async def async_step_internal_wall_details(self, user_input=None):
         """Store editable wall geometry, openings and material priors."""
@@ -610,61 +632,180 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(step_id="window_details", data_schema=vol.Schema(fields))
 
     async def async_step_thermal_topology(self, user_input=None):
-        """Configure explicit room and attic thermal conductances."""
+        """Manage explicit bidirectional room-to-room thermal connections."""
         rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
-        if not rooms:
-            return self.async_abort(reason="no_rooms")
+        if len(rooms) < 2:
+            return self.async_abort(reason="need_two_rooms")
+        assessment = dict(self.config_entry.options.get(CONF_HOUSE_ASSESSMENT, {}))
+        links = [dict(item) for item in assessment.get("room_connections", []) if isinstance(item, dict)]
         room_options = {item["id"]: item[CONF_NAME] for item in rooms}
+
+        def connection_key(item):
+            left = str(item.get("from_room") or "")
+            right = str(item.get("to_room") or "")
+            return str(item.get("id") or f"{min(left, right)}__{max(left, right)}")
+
+        actions = {
+            "add": "Add a connection",
+            "edit": "Edit a connection",
+            "remove": "Remove a connection",
+        }
         if user_input is not None:
+            action = user_input["action"]
+            if action == "add":
+                self._thermal_connection_edit_id = None
+                return await self.async_step_thermal_connection_details()
+            selected_id = user_input.get("connection")
+            selected = next((item for item in links if connection_key(item) == selected_id), None)
+            if selected is None:
+                return self.async_show_form(
+                    step_id="thermal_topology",
+                    data_schema=self._thermal_topology_schema(links, room_options),
+                    errors={"connection": "required"},
+                )
+            if action == "remove":
+                assessment["room_connections"] = [
+                    item for item in links if connection_key(item) != selected_id
+                ]
+                data = dict(self.config_entry.options)
+                updated_rooms = [dict(item) for item in rooms]
+                for room in updated_rooms:
+                    room.pop("envelope_conductance_w_per_k", None)
+                data[CONF_ROOMS] = updated_rooms
+                assessment.pop("attic_floor_room_conductances_w_per_k", None)
+                data[CONF_HOUSE_ASSESSMENT] = assessment
+                return self.async_create_entry(title="", data=data)
+            self._thermal_connection_edit_id = selected_id
+            return await self.async_step_thermal_connection_details()
+
+        return self.async_show_form(
+            step_id="thermal_topology",
+            data_schema=self._thermal_topology_schema(links, room_options),
+        )
+
+    @staticmethod
+    def _thermal_topology_schema(links, room_options):
+        """Offer CRUD actions for saved connections without inventing defaults."""
+        choices = {}
+        for item in links:
+            left = str(item.get("from_room") or "")
+            right = str(item.get("to_room") or "")
+            key = str(item.get("id") or f"{min(left, right)}__{max(left, right)}")
+            left_name = room_options.get(left, left)
+            right_name = room_options.get(right, right)
+            conductance = item.get("conductance_w_per_k")
+            choices[key] = (
+                f"{left_name} ↔ {right_name} "
+                f"({conductance} W/K)" if conductance is not None
+                else f"{left_name} ↔ {right_name} (conductance missing)"
+            )
+        fields = {vol.Required("action", default="add"): vol.In({
+            "add": "Add a connection",
+            "edit": "Edit a connection",
+            "remove": "Remove a connection",
+        })}
+        if choices:
+            fields[vol.Optional("connection")] = vol.In(choices)
+        return vol.Schema(fields)
+
+    async def async_step_thermal_connection_details(self, user_input=None):
+        """Create or edit one shared, bidirectional room-pair conductance."""
+        rooms = list(self.config_entry.options.get(CONF_ROOMS, []))
+        assessment = dict(self.config_entry.options.get(CONF_HOUSE_ASSESSMENT, {}))
+        links = [dict(item) for item in assessment.get("room_connections", []) if isinstance(item, dict)]
+        room_options = {item["id"]: item[CONF_NAME] for item in rooms}
+
+        def connection_key(item):
+            left = str(item.get("from_room") or "")
+            right = str(item.get("to_room") or "")
+            return str(item.get("id") or f"{min(left, right)}__{max(left, right)}")
+
+        existing = next(
+            (item for item in links if connection_key(item) == self._thermal_connection_edit_id),
+            {},
+        ) if self._thermal_connection_edit_id else {}
+
+        if user_input is not None:
+            source = user_input.get("from_room")
+            target = user_input.get("to_room")
+            try:
+                value = float(user_input.get("inter_room_conductance"))
+            except (TypeError, ValueError):
+                value = 0.0
+            if (
+                source not in room_options
+                or target not in room_options
+                or source == target
+                or not math.isfinite(value)
+                or value <= 0
+            ):
+                return self.async_show_form(
+                    step_id="thermal_connection_details",
+                    data_schema=self._thermal_connection_details_schema(room_options, existing),
+                    errors={"inter_room_conductance": "invalid_connection"},
+                )
+
+            pair = {source, target}
+            # A room pair is one physical connection. Reversing A/B edits the
+            # same connection rather than creating a duplicate parallel path.
+            # Remove the edited record and any pre-existing duplicate pair.
+            filtered_links = []
+            for item in links:
+                if item is existing:
+                    continue
+                if {item.get("from_room"), item.get("to_room")} == pair:
+                    continue
+                filtered_links.append(item)
+            links = filtered_links
+            name = str(user_input.get("name") or (
+                f"{room_options[source]} ↔ {room_options[target]}"
+            )).strip()
+            connection_id = existing.get("id") or (
+                f"{min(source, target)}__{max(source, target)}"
+            )
+            record = {
+                **existing,
+                "id": connection_id,
+                "name": name,
+                "from_room": source,
+                "to_room": target,
+                "conductance_w_per_k": value,
+            }
+            links.append(record)
+            assessment["room_connections"] = links
+
             data = dict(self.config_entry.options)
             updated_rooms = [dict(item) for item in rooms]
-            # External heat-loss paths are derived exclusively from envelope surface records.
-            # Remove obsolete room-level conductances from saved room options.
             for room in updated_rooms:
                 room.pop("envelope_conductance_w_per_k", None)
             data[CONF_ROOMS] = updated_rooms
-
-            source = user_input.get("from_room")
-            target = user_input.get("to_room")
-            link_value = user_input.get("inter_room_conductance")
-            if source and target and link_value is not None:
-                value = float(link_value)
-                if source == target or value <= 0:
-                    return self.async_show_form(
-                        step_id="thermal_topology",
-                        data_schema=self._thermal_topology_schema(room_options, data),
-                        errors={"inter_room_conductance": "invalid_connection"},
-                    )
-                assessment = dict(data.get(CONF_HOUSE_ASSESSMENT, {}))
-                links = list(assessment.get("room_connections", []))
-                links = [item for item in links if {item.get("from_room"), item.get("to_room")} != {source, target}]
-                links.append({"from_room": source, "to_room": target, "conductance_w_per_k": value})
-                assessment["room_connections"] = links
-                data[CONF_HOUSE_ASSESSMENT] = assessment
-
-            # Discard obsolete per-room attic conductances. Attic paths come from
-            # explicit attic boundary surfaces in the envelope inventory.
-            assessment = dict(data.get(CONF_HOUSE_ASSESSMENT, {}))
             assessment.pop("attic_floor_room_conductances_w_per_k", None)
             data[CONF_HOUSE_ASSESSMENT] = assessment
             return self.async_create_entry(title="", data=data)
 
         return self.async_show_form(
-            step_id="thermal_topology",
-            data_schema=self._thermal_topology_schema(room_options, self.config_entry.options),
+            step_id="thermal_connection_details",
+            data_schema=self._thermal_connection_details_schema(room_options, existing),
         )
 
     @staticmethod
-    def _thermal_topology_schema(room_options, options):
-        """Build optional conductance fields without supplying physical defaults."""
-        assessment = options.get(CONF_HOUSE_ASSESSMENT, {})
-        return vol.Schema({
-            vol.Optional("from_room"): vol.In(room_options),
-            vol.Optional("to_room"): vol.In(room_options),
-            vol.Optional("inter_room_conductance"): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0.01, max=10000, step=0.1, unit_of_measurement="W/K", mode=selector.NumberSelectorMode.BOX)
+    def _thermal_connection_details_schema(room_options, existing):
+        fields = {
+            vol.Optional("name", default=existing.get("name", "")): str,
+            vol.Required("from_room", default=existing.get("from_room", next(iter(room_options)))): vol.In(room_options),
+            vol.Required("to_room", default=existing.get("to_room", list(room_options)[1])): vol.In(room_options),
+            vol.Required(
+                "inter_room_conductance",
+                default=existing.get("conductance_w_per_k"),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0.01, max=10000, step=0.1,
+                    unit_of_measurement="W/K",
+                    mode=selector.NumberSelectorMode.BOX,
+                )
             ),
-        })
+        }
+        return vol.Schema(fields)
 
     async def async_step_house_assessment(self, user_input=None):
         """Start the optional, editable whole-house assessment."""

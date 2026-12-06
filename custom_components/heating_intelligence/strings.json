@@ -26,24 +26,19 @@
           "edit_rooms": "Edit rooms",
           "ufh_circuits": "Configure UFH circuits",
           "thermal_topology": "Configure room thermal paths (W/K)",
-          "windows": "Configure individual windows",
+          "windows": "Windows",
           "envelope_surfaces": "Configure explicit envelope surfaces (area × U-value)",
-          "envelope_layers": "Configure envelope construction layers",
-          "internal_walls": "Configure internal walls and partitions",
+          "envelope_layers": "Opaque wall materials",
+          "internal_walls": "Internal walls",
           "room_occupancy": "Configure room presence and internal-gain estimate"
         }
       },
       "thermal_topology": {
-        "title": "Room thermal conductances",
-        "description": "Enter explicit room-to-outdoors envelope, room-to-room and upstairs-to-attic conductances. Use the calculated W/K values for each room. These are configured physical inputs, not automatically learned values. Configure one room or connection at a time, save, then reopen to add another.",
+        "title": "Inter-room thermal connections",
+        "description": "Add, edit or remove explicit bidirectional conductances between rooms. Each room pair is stored once. Conductance is measured in W/K; this is not heat-transfer power in W.",
         "data": {
-          "envelope_room": "Room for external envelope conductance",
-          "room_envelope_conductance": "External walls + windows to outdoors (W/K)",
-          "from_room": "First room",
-          "to_room": "Adjacent room",
-          "inter_room_conductance": "Inter-room conductance (W/K)",
-          "attic_floor_room": "Upstairs room",
-          "attic_floor_conductance": "Room-to-attic ceiling conductance (W/K)"
+          "action": "Action",
+          "connection": "Existing room connection"
         }
       },
       "global_settings": {
@@ -354,11 +349,29 @@
           "segment_3_length_m": "Segment 3 — pipe length (m)",
           "segment_3_heat_transfer": "Segment 3 transfers heat into this space"
         }
+      },
+      "thermal_connection_details": {
+        "title": "Inter-room connection details",
+        "description": "Configure one shared thermal connection between two distinct rooms. The conductance applies in either heat-flow direction.",
+        "data": {
+          "name": "Connection name",
+          "from_room": "First room",
+          "to_room": "Second room",
+          "inter_room_conductance": "Thermal conductance (W/K)"
+        }
+      },
+      "internal_wall_select": {
+        "title": "Select internal wall",
+        "description": "Choose the existing internal wall you want to edit or remove.",
+        "data": {
+          "wall": "Internal wall"
+        }
       }
     },
     "abort": {
       "no_rooms": "There are no rooms configured.",
-      "no_windows": "There are no individual windows configured."
+      "no_windows": "There are no individual windows configured.",
+      "no_internal_walls": "There are no internal walls configured."
     },
     "error": {
       "segment_pair_required": "Select a room and enter a length for each segment, or leave both empty.",

@@ -28,20 +28,18 @@
           "thermal_topology": "Configure room thermal paths (W/K)",
           "envelope_surfaces": "Configure explicit envelope surfaces (area × U-value)",
           "floor_finishes": "Configure per-room UFH floor finishes",
-          "room_occupancy": "Configure room presence and internal-gain estimate"
+          "room_occupancy": "Configure room presence and internal-gain estimate",
+          "windows": "Windows",
+          "envelope_layers": "Opaque wall materials",
+          "internal_walls": "Internal walls"
         }
       },
       "thermal_topology": {
-        "title": "Room thermal conductances",
-        "description": "Enter explicit room-to-outdoors envelope, room-to-room and upstairs-to-attic conductances. Use the calculated W/K values for each room. These are configured physical inputs, not automatically learned values. Configure one room or connection at a time, save, then reopen to add another.",
+        "title": "Inter-room thermal connections",
+        "description": "Add, edit or remove explicit bidirectional conductances between rooms. Each room pair is stored once. Conductance is measured in W/K; this is not heat-transfer power in W.",
         "data": {
-          "envelope_room": "Room for external envelope conductance",
-          "room_envelope_conductance": "External walls + windows to outdoors (W/K)",
-          "from_room": "First room",
-          "to_room": "Adjacent room",
-          "inter_room_conductance": "Inter-room conductance (W/K)",
-          "attic_floor_room": "Upstairs room",
-          "attic_floor_conductance": "Room-to-attic ceiling conductance (W/K)"
+          "action": "Action",
+          "connection": "Existing room connection"
         }
       },
       "global_settings": {
@@ -232,8 +230,8 @@
         }
       },
       "window_details": {
-        "title": "Window geometry and shading",
-        "description": "Record measured geometry. The optional Uw must describe the whole window, not center-of-glass Ug.",
+        "title": "Window details",
+        "description": "Enter the measured geometry and shading properties for this window.",
         "data": {
           "name": "Window name",
           "room_id": "Room",
@@ -280,10 +278,89 @@
           "presence_entity": "Room presence sensor",
           "occupancy_sensible_gain_w": "Assumed sensible gain while occupied (W)"
         }
+      },
+      "thermal_connection_details": {
+        "title": "Inter-room connection details",
+        "description": "Configure one shared thermal connection between two distinct rooms. The conductance applies in either heat-flow direction.",
+        "data": {
+          "name": "Connection name",
+          "from_room": "First room",
+          "to_room": "Second room",
+          "inter_room_conductance": "Thermal conductance (W/K)"
+        }
+      },
+      "windows": {
+        "title": "Windows",
+        "description": "Add, edit or remove measured physical window records. These records are separate from room window-contact sensors.",
+        "data": {
+          "action": "Action",
+          "window": "Window"
+        }
+      },
+      "envelope_layers": {
+        "title": "Opaque wall materials",
+        "description": "Add, edit or remove material layers attached to opaque envelope surfaces such as external walls. Each layer records its material and physical properties.",
+        "data": {
+          "action": "Action",
+          "layer": "Material layer"
+        }
+      },
+      "envelope_layer_material": {
+        "title": "Select material",
+        "description": "Choose a material preset for this opaque wall layer. Its physical properties can be reviewed and edited next."
+      },
+      "envelope_layer_details": {
+        "title": "Opaque wall material details",
+        "description": "Configure the physical properties of this material layer.",
+        "data": {
+          "surface_id": "Opaque envelope surface",
+          "name": "Layer name",
+          "material": "Material preset",
+          "thickness_mm": "Layer thickness (mm)",
+          "density_kg_m3": "Dry density (kg/m³)",
+          "specific_heat_j_kgk": "Specific heat (J/kg·K)",
+          "conductivity_w_mk": "Thermal conductivity (W/m·K)"
+        }
+      },
+      "internal_walls": {
+        "title": "Internal walls",
+        "description": "Add, edit or remove a wall or partition shared by two configured rooms.",
+        "data": {
+          "action": "Action",
+          "wall": "Internal wall"
+        }
+      },
+      "internal_wall_details": {
+        "title": "Internal wall details",
+        "description": "Define the rooms connected by this partition and its measured geometry. Use total opening area for doors and other openings. Leave conductivity empty until known.",
+        "data": {
+          "name": "Wall name",
+          "room_a_id": "First adjacent room",
+          "room_b_id": "Second adjacent room",
+          "length_m": "Wall length (m)",
+          "height_m": "Wall height (m)",
+          "thickness_mm": "Brick thickness (mm)",
+          "opening_area_m2": "Total door / opening area (m²)",
+          "density_kg_m3": "Brick dry density (kg/m³)",
+          "specific_heat_j_kgk": "Brick specific heat (J/kg·K)",
+          "conductivity_w_mk": "Brick thermal conductivity (W/m·K), optional",
+          "plaster_a_thickness_mm": "Plaster thickness on room A side (mm)",
+          "plaster_b_thickness_mm": "Plaster thickness on room B side (mm)",
+          "plaster_density_kg_m3": "Plaster density (kg/m³)",
+          "plaster_specific_heat_j_kgk": "Plaster specific heat (J/kg·K)"
+        }
+      },
+      "internal_wall_select": {
+        "title": "Select internal wall",
+        "description": "Choose the existing internal wall you want to edit or remove.",
+        "data": {
+          "wall": "Internal wall"
+        }
       }
     },
     "abort": {
-      "no_rooms": "There are no rooms configured."
+      "no_rooms": "There are no rooms configured.",
+      "no_internal_walls": "There are no internal walls configured."
     }
   }
 }

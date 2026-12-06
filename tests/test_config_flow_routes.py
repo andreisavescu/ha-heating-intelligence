@@ -136,3 +136,30 @@ def test_ufh_unused_segment_room_selector_accepts_empty_value():
     assert 'room_id in (None, "")' in details_method
     assert 'float(length_value) <= 0' in details_method
     assert "continue" in details_method
+
+
+def test_inter_room_connection_flow_supports_add_edit_remove():
+    source = CONFIG_FLOW.read_text(encoding="utf-8")
+    topology = source.split(
+        "async def async_step_thermal_topology", 1
+    )[1].split("async def async_step_house_assessment", 1)[0]
+    assert '"add": "Add a connection"' in topology
+    assert '"edit": "Edit a connection"' in topology
+    assert '"remove": "Remove a connection"' in topology
+    assert "async_step_thermal_connection_details" in topology
+    assert "room_connections" in topology
+    assert "conductance_w_per_k" in topology
+    assert "unit_of_measurement=\"W/K\"" in topology
+    assert "if {item.get(\"from_room\"), item.get(\"to_room\")} == pair" in topology
+
+
+def test_inter_room_connections_are_present_in_configuration_snapshot():
+    source = (
+        Path(__file__).parents[1]
+        / "custom_components"
+        / "heating_intelligence"
+        / "house_assessment.py"
+    ).read_text(encoding="utf-8")
+    assert '"inter_room_connections"' in source
+    assert '"name": item.get("name")' in source
+    assert '"conductance_w_per_k": item.get("conductance_w_per_k")' in source

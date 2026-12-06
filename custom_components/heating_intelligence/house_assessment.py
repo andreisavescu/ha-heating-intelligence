@@ -173,6 +173,9 @@ def build_configured_construction_snapshot(options: dict | None) -> dict[str, An
         ],
         "inter_room_connections": [
             {
+                "name": item.get("name") or (
+                    f"{room_name(item.get('from_room'))} ↔ {room_name(item.get('to_room'))}"
+                ),
                 "from_room": room_name(item.get("from_room")),
                 "to_room": room_name(item.get("to_room")),
                 "conductance_w_per_k": item.get("conductance_w_per_k"),

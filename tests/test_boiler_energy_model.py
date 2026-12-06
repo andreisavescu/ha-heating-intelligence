@@ -17,10 +17,11 @@ for module_name in ("ufh_hydraulics", "boiler_energy_model"):
 MODEL = sys.modules[f"{PACKAGE}.boiler_energy_model"]
 
 
-def test_heating_gas_allocates_only_to_active_demand_rooms_by_flow():
+def test_heating_gas_allocates_to_physical_heat_transfer_rooms_not_demand_rooms():
     history = {}
     circuits = {
-        "a": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["bed", "office"]},
+        "a": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["bed", "office"],
+             "segments": [{"room_id": "bed", "length_m": 1.0}, {"room_id": "office", "length_m": 1.0}]},
         "b": {"flow_active": True, "configured_flow_l_min": 2.0, "served_rooms": ["office"]},
     }
     rooms = {
@@ -32,13 +33,15 @@ def test_heating_gas_allocates_only_to_active_demand_rooms_by_flow():
     second = MODEL.update_boiler_energy_model(history, 10.1, 4.1, False, 0, circuits, rooms, 60)
     assert second["boiler_meter_interval_input_kwh"] == 1.055
     assert second["boiler_meter_interval_useful_heat_kwh"] == 0.9495
-    assert second["boiler_room_allocations_kwh"]["bed"] == 0.9495
+    assert abs(second["boiler_room_allocations_kwh"]["bed"] - 0.15825) < 1e-8
+    assert abs(second["boiler_room_allocations_kwh"]["office"] - 0.79125) < 1e-8
     assert second["boiler_unallocated_heat_kwh"] == 0
 
 
 def test_shared_circuit_splits_only_between_eligible_served_rooms():
     history = {}
-    circuits = {"shared": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["a", "b"]}}
+    circuits = {"shared": {"flow_active": True, "configured_flow_l_min": 1.0, "served_rooms": ["a", "b"],
+                           "segments": [{"room_id": "a", "length_m": 1.0}, {"room_id": "b", "length_m": 1.0}]}}
     rooms = {"a": {"demand": True}, "b": {"demand": True}}
     MODEL.update_boiler_energy_model(history, 1.0, 0.0, True, 100, circuits, rooms, 60)
     result = MODEL.update_boiler_energy_model(history, 1.1, 0.0, False, 0, circuits, rooms, 60)

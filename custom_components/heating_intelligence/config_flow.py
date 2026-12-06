@@ -726,12 +726,12 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             pair = {source, target}
             # A room pair is one physical connection. Reversing A/B edits the
             # same connection rather than creating a duplicate parallel path.
-            for item in links:
-                if item is existing:
-                    continue
-                if {item.get("from_room"), item.get("to_room")} == pair:
-                    links.remove(item)
-                    break
+            # Remove the edited record and any pre-existing duplicate pair.
+            links = [
+                item for item in links
+                if item is not existing
+                and {item.get("from_room"), item.get("to_room")} != pair
+            ]
             name = str(user_input.get("name") or (
                 f"{room_options[source]} ↔ {room_options[target]}"
             )).strip()
@@ -746,7 +746,6 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                 "to_room": target,
                 "conductance_w_per_k": value,
             }
-            links = [item for item in links if connection_key(item) != connection_id]
             links.append(record)
             assessment["room_connections"] = links
 

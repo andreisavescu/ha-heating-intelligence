@@ -749,11 +749,14 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             # A room pair is one physical connection. Reversing A/B edits the
             # same connection rather than creating a duplicate parallel path.
             # Remove the edited record and any pre-existing duplicate pair.
-            links = [
-                item for item in links
-                if item is not existing
-                and {item.get("from_room"), item.get("to_room")} != pair
-            ]
+            filtered_links = []
+            for item in links:
+                if item is existing:
+                    continue
+                if {item.get("from_room"), item.get("to_room")} == pair:
+                    continue
+                filtered_links.append(item)
+            links = filtered_links
             name = str(user_input.get("name") or (
                 f"{room_options[source]} ↔ {room_options[target]}"
             )).strip()

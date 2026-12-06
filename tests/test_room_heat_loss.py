@@ -261,3 +261,30 @@ def test_room_heat_loss_exposes_per_surface_contributions_and_reconciles_total()
     assert by_id["tavan_baie_cada_cs"]["temperature_difference_k"] == 7.0
     assert by_id["tavan_baie_cada_cs"]["heat_flow_w"] == 6.15
     assert result["surface_contribution_heat_flow_sum_w"] == 65.45
+
+
+def test_house_envelope_heat_loss_aggregates_daily_weekly_monthly_and_season():
+    history = {}
+    room_heat_loss = {"rooms": {
+        "living": {
+            "outdoor": {"heat_flow_w": 100.0}, "attic": {"heat_flow_w": 0.0},
+            "ground": {"heat_flow_w": 0.0}, "known_boundary_heat_flow_is_complete": True,
+            "missing_or_incomplete_boundaries": [],
+        },
+        "bedroom": {
+            "outdoor": {"heat_flow_w": 200.0}, "attic": {"heat_flow_w": 0.0},
+            "ground": {"heat_flow_w": 0.0}, "known_boundary_heat_flow_is_complete": True,
+            "missing_or_incomplete_boundaries": [],
+        },
+    }}
+    # Each day integrates 300 W for one hour = 0.3 kWh house-wide.
+    for day in ("2026-12-01", "2026-12-02", "2026-12-06"):
+        MODULE.update_daily_room_heat_loss(room_heat_loss, history, day, 3600.0)
+    house = room_heat_loss["house_total"]
+    assert abs(house["periods"]["daily"]["total_kwh"] - 0.3) < 1e-6
+    assert abs(house["periods"]["weekly"]["total_kwh"] - 0.9) < 1e-6
+    assert abs(house["periods"]["monthly"]["total_kwh"] - 0.9) < 1e-6
+    assert abs(house["periods"]["season"]["total_kwh"] - 0.9) < 1e-6
+    assert abs(house["periods"]["daily"]["outdoor_kwh"] - 0.3) < 1e-6
+    assert house["coverage"]["rooms_with_data"] == 2
+    assert house["coverage"]["configured_rooms"] == 2

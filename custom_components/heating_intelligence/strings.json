@@ -26,10 +26,10 @@
           "edit_rooms": "Edit rooms",
           "ufh_circuits": "Configure UFH circuits",
           "thermal_topology": "Configure room thermal paths (W/K)",
-          "windows": "Configure individual windows",
+          "windows": "Windows",
           "envelope_surfaces": "Configure explicit envelope surfaces (area × U-value)",
-          "envelope_layers": "Configure envelope construction layers",
-          "internal_walls": "Configure internal walls and partitions",
+          "envelope_layers": "Opaque wall materials",
+          "internal_walls": "Internal walls",
           "room_occupancy": "Configure room presence and internal-gain estimate"
         }
       },

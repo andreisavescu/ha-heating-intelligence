@@ -2138,7 +2138,19 @@ class PhysicalModelSummarySensor(AuditDeviceMixin, CoordinatorEntity, SensorEnti
                 "rooms_with_holdout_results": sum(
                     1 for item in response_rooms.values() if item.get("holdout_mae_c") is not None
                 ),
-                "dataset": response.get("input_dataset") or data.get("multizone_identification_dataset") or {},
+                "dataset": {
+                    key: value
+                    for key, value in (
+                        response.get("input_dataset")
+                        or data.get("multizone_identification_dataset")
+                        or {}
+                    ).items()
+                    if key in (
+                        "event_sample_count", "timestamped_sample_count",
+                        "rooms_with_samples", "history_start", "history_end",
+                        "candidate_interval_count", "status",
+                    )
+                },
             },
             "gain_learning": {
                 "status": stage6.get("status"),

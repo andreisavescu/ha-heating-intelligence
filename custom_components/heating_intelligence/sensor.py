@@ -2065,7 +2065,7 @@ class PhysicalModelSummarySensor(AuditDeviceMixin, CoordinatorEntity, SensorEnti
 
     @property
     def native_value(self):
-        return len(self.coordinator.data.get("stage3_thermal_capacity", {}).get("rooms_with_validated_capacity", []) or [])
+        return int(self.coordinator.data.get("stage3_thermal_capacity", {}).get("rooms_with_validated_capacity", 0) or 0)
 
     @property
     def extra_state_attributes(self):
@@ -2334,13 +2334,8 @@ class PhysicalModelExperimentsSensor(AuditDeviceMixin, CoordinatorEntity, Sensor
 
     @property
     def extra_state_attributes(self):
-        _, total_chars, part_count = _diagnostic_payload_chunk(
-            self.coordinator, "physical_model_experiments", 0
-        )
         return {
-            "payload_parts_entity_prefix": f"{DOMAIN}_physical_model_experiments_payload_part_",
-            "payload_characters": total_chars,
-            "payload_part_count": part_count,
+            "rooms_scored": self.coordinator.data.get("physical_model_validation", {}).get("rooms_scored", 0),
             "fixed_scenario_temperatures_c": {"baie_matr": 22.0, "baie_parter": 20.5},
             "fixed_temperature_policy": "scenario_initial_conditions_only_never_historical_measurements",
         }
@@ -2421,16 +2416,19 @@ class PhysicalModelExperimentsMultizonePart2Sensor(AuditDeviceMixin, Coordinator
 
     @property
     def extra_state_attributes(self):
-        _, total_chars, part_count = _diagnostic_payload_chunk(
-            self.coordinator, "physical_model_experiments_multizone_part_2", 0
-        )
+        response = self.coordinator.data.get("multizone_response_identification", {})
         return {
             "part": 2,
-            "payload_parts_entity_prefix": (
-                f"{DOMAIN}_physical_model_experiments_multizone_part_2_payload_part_"
-            ),
-            "payload_characters": total_chars,
-            "payload_part_count": part_count,
+            "rooms": {
+                room_id: {
+                    "predictor_excitation": item.get("predictor_excitation"),
+                    "predictor_condition_number": item.get("predictor_condition_number"),
+                    "predictor_matrix_rank": item.get("predictor_matrix_rank"),
+                    "physical_parameter_identification_status": item.get("physical_parameter_identification_status"),
+                    "excluded_intervals": item.get("excluded_intervals"),
+                }
+                for room_id, item in (response.get("rooms") or {}).items()
+            },
         }
 
 
@@ -2454,13 +2452,10 @@ class PhysicalModelExperimentsDiagnosticsSensor(AuditDeviceMixin, CoordinatorEnt
 
     @property
     def extra_state_attributes(self):
-        _, total_chars, part_count = _diagnostic_payload_chunk(
-            self.coordinator, "physical_model_experiments_diagnostics", 0
-        )
+        audit = self.coordinator.data.get("physical_model_simulation_audit", {})
         return {
-            "payload_parts_entity_prefix": f"{DOMAIN}_physical_model_experiments_diagnostics_payload_part_",
-            "payload_characters": total_chars,
-            "payload_part_count": part_count,
+            "state_metric": "configured_rooms_audited",
+            "audit": audit,
             "stage3_entity": f"{DOMAIN}_stage3_thermal_capacity",
             "stage5_entity": f"{DOMAIN}_stage5_ufh_slab_model",
         }
@@ -2546,17 +2541,7 @@ class PhysicalModelSimulationAuditSensor(AuditDeviceMixin, CoordinatorEntity, Se
 
     @property
     def extra_state_attributes(self):
-        _, total_chars, part_count = _diagnostic_payload_chunk(
-            self.coordinator, "physical_model_simulation_audit", 0
-        )
-        return {
-            "state_metric": "configured_rooms_audited",
-            "payload_parts_entity_prefix": (
-                f"{DOMAIN}_physical_model_simulation_audit_payload_part_"
-            ),
-            "payload_characters": total_chars,
-            "payload_part_count": part_count,
-        }
+        return self.coordinator.data.get("physical_model_simulation_audit", {})
 
 
 class MeasurementAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):

@@ -255,7 +255,7 @@ def build_stage5_ufh_slab_model(
                 round(measured_allocation_share, 5) if measured_allocation_share is not None else None
             ),
             "measured_water_side_allocation_basis": (
-                "configured_circuit_flow_split_equally_across_served_rooms"
+                "configured_circuit_flow_weighted_by_heat_transfer_segment_length"
                 if measured_allocation_share is not None else None
             ),
             "room_level_heat_delivery_measured": False,
@@ -428,7 +428,7 @@ def build_stage5_ufh_slab_model(
             "system_measured_power_w": measured_system_power_w,
             "system_integrated_energy_kwh": measured_system_energy_kwh,
             "total_room_flow_weight_l_min": round(total_room_flow_weight, 4),
-            "allocation_basis": "configured_circuit_flow_split_equally_across_served_rooms",
+            "allocation_basis": "configured_circuit_flow_weighted_by_heat_transfer_segment_length",
             "rooms": {
                 room_id: {
                     "flow_weight_l_min": round(room_flow_weights.get(room_id, 0.0), 4),
@@ -441,7 +441,7 @@ def build_stage5_ufh_slab_model(
             },
             "interpretation": (
                 "Measured flow and supply/return delta-T establish system-side water heat input. "
-                "The room split uses configured circuit-flow weights and served-room mappings; "
+                "The room split uses configured circuit-flow weights weighted by physical heat-transfer pipe length and served-room mappings; "
                 "it is an allocation estimate, not an individual room heat measurement."
             ),
             "solver_input_enabled": False,

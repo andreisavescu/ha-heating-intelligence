@@ -304,65 +304,115 @@ class HeatingIntelligenceCard extends HTMLElement {
     return '<div class="chart-wrap"><div class="chart-heading"><strong>'+this._esc(title)+'</strong><span>'+this._esc(unit)+'</span></div><svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="'+this._esc(title)+'">'+grid+lines+'</svg><div class="chart-legend">'+legend+'</div><div class="chart-axis"><span>'+new Date(Date.parse(points[0].time)).toLocaleString()+'</span><span>'+new Date(Date.parse(points[points.length-1].time)).toLocaleString()+'</span></div></div>';
   }
   _heatFlowSankey(hydraulics, rooms, model = "hydraulic", unit = "W") {
-    // Historical Sankeys carry recorded kWh allocations, not live flow state.
-    // Do not apply the live-circuit gate to those period totals.
     const historical = unit === "kWh";
     const modulationPower = model.includes("modulation");
-    const circuits=Object.entries(hydraulics?.circuits||{}).filter(([,c])=>
+    const circuits = Object.entries(hydraulics?.circuits || {}).filter(([, c]) =>
       historical || modulationPower
         ? Number(c.estimated_thermal_power_w) > 0
-        : c.flow_active && Number(c.active_configured_flow_l_min)>0
+        : c.flow_active && Number(c.active_configured_flow_l_min) > 0
     );
-    if(!circuits.length)return historical
+    if (!circuits.length) return historical
       ? '<div class="chart-empty">No recorded room energy is available for this period yet.</div>'
       : '<div class="chart-empty">No active UFH heat flow right now. The diagram will populate when a circuit is active.</div>';
-    const roomMap=rooms||{};
-    const floors=[
+
+    const roomMap = rooms || {};
+    const floors = [
       {id:"ground_floor",label:"Downstairs",x:122},
       {id:"upstairs",label:"Upstairs",x:122}
     ];
-    const allocations={ground_floor:{},upstairs:{}};
-    for(const [,c] of circuits){
-      const floor=c.demand_floor;
-      if(!allocations[floor])continue;
-      const served=(c.served_rooms||[]).filter(id=>roomMap[id]);
-      if(!served.length)continue;
+    const allocations = {ground_floor:{},upstairs:{}};
+    const roomFloor = {};
+    let unallocated = 0;
+    let inputTotal = 0;
+
+    for (const [, c] of circuits) {
       const circuitValue = historical || modulationPower
         ? Number(c.estimated_thermal_power_w) || 0
         : Number(c.active_configured_flow_l_min) || 0;
-      const share=circuitValue/served.length;
-      for(const id of served)allocations[floor][id]=(allocations[floor][id]||0)+share;
+      if (!(circuitValue > 0)) continue;
+      inputTotal += circuitValue;
+
+      const served = [...new Set((c.served_rooms || []).filter(id => roomMap[id]))];
+      const segmentLengths = {};
+      for (const segment of (c.segments || [])) {
+        if (!segment || segment.heat_transfer === false || !roomMap[segment.room_id]) continue;
+        const length = Number(segment.length_m);
+        if (Number.isFinite(length) && length > 0) {
+          segmentLengths[segment.room_id] = (segmentLengths[segment.room_id] || 0) + length;
+        }
+      }
+
+      // Live room delivery follows configured heat-transfer pipe length.
+      // Never divide a shared circuit equally between rooms: that recreates
+      // the old attribution bug. Historical records are already room-level.
+      let weights = historical ? {} : segmentLengths;
+      if (historical) {
+        const roomId = served[0];
+        if (roomId) weights[roomId] = 1;
+      } else if (!Object.keys(weights).length && served.length === 1) {
+        // Safe legacy fallback only when the circuit has exactly one recipient.
+        weights[served[0]] = 1;
+      }
+
+      const totalLength = Object.values(weights).reduce((sum, value) => sum + value, 0);
+      if (!(totalLength > 0)) {
+        unallocated += circuitValue;
+        continue;
+      }
+      for (const [roomId, length] of Object.entries(weights)) {
+        const floorId = roomMap[roomId]?.floor || c.demand_floor;
+        if (!allocations[floorId]) {
+          unallocated += circuitValue * length / totalLength;
+          continue;
+        }
+        const share = circuitValue * length / totalLength;
+        allocations[floorId][roomId] = (allocations[floorId][roomId] || 0) + share;
+        roomFloor[roomId] = floorId;
+      }
     }
-    const floorNodes=floors.map(f=>{
-      const roomsForFloor=Object.entries(allocations[f.id]).map(([id,power])=>({id,name:roomMap[id]?.name||id,power,floor:f.id}));
-      const power=circuits.filter(([,c])=>c.demand_floor===f.id).reduce((n,[,c])=>
-        n+((historical || modulationPower) ? Number(c.estimated_thermal_power_w)||0 : Number(c.active_configured_flow_l_min)||0),0);
+
+    const floorNodes = floors.map(f => {
+      const roomsForFloor = Object.entries(allocations[f.id])
+        .map(([id, power]) => ({id,name:roomMap[id]?.name || id,power,floor:f.id}));
+      const power = roomsForFloor.reduce((sum, room) => sum + room.power, 0);
       return {...f,name:f.label,rooms:roomsForFloor,power};
-    }).filter(f=>f.power>0&&f.rooms.length>0);
-    if(!floorNodes.length)return '<div class="chart-empty">No active room allocations are available for the running circuits.</div>';
-    const roomNodes=floorNodes.flatMap(f=>f.rooms).sort((a,b)=>a.floor.localeCompare(b.floor)||a.name.localeCompare(b.name));
-    const total=floorNodes.reduce((n,f)=>n+f.power,0);
-    const height=Math.max(190,roomNodes.length*56+54);
-    const roomStart=45, roomStep=(height-48)/Math.max(1,roomNodes.length);
-    roomNodes.forEach((r,i)=>{r.x=245;r.y=roomStart+i*roomStep+roomStep/2;});
-    floorNodes.forEach(f=>{
-      const ys=f.rooms.map(r=>r.y);
+    }).filter(f => f.power > 0 && f.rooms.length > 0);
+    if (!floorNodes.length) return '<div class="chart-empty">No room allocations are available. Shared circuits without configured heat-transfer segment lengths are withheld rather than split equally.</div>';
+
+    const roomNodes = floorNodes.flatMap(f => f.rooms)
+      .sort((a,b) => a.floor.localeCompare(b.floor) || a.name.localeCompare(b.name));
+    const total = floorNodes.reduce((sum,f) => sum + f.power, 0);
+    const height = Math.max(190, roomNodes.length * 56 + 54);
+    const roomStart = 45, roomStep = (height - 48) / Math.max(1, roomNodes.length);
+    roomNodes.forEach((room,i) => { room.x=245; room.y=roomStart+i*roomStep+roomStep/2; });
+    floorNodes.forEach(f => {
+      const ys=f.rooms.map(room=>room.y);
       f.y=ys.reduce((a,b)=>a+b,0)/ys.length;
     });
-    const boiler={x:8,y:floorNodes.reduce((n,f)=>n+f.y,0)/floorNodes.length,name:model==="boiler"?"Boiler · gas model":model.includes("modulation")?"Boiler · modulation":"Boiler",power:total};
+    const boiler={x:8,y:floorNodes.reduce((sum,f)=>sum+f.y,0)/floorNodes.length,
+      name:model==="boiler"?"Boiler · gas model":model.includes("modulation")?"Boiler · modulation":"Boiler",
+      power:total};
     const width=value=>Math.max(.8,value/total*34);
     const curve=(a,b)=>{const x1=a.x+12,x2=b.x,mid=(x1+x2)/2;return `M ${x1} ${a.y} C ${mid} ${a.y}, ${mid} ${b.y}, ${x2} ${b.y}`;};
     const links=[
       ...floorNodes.map(f=>({a:boiler,b:f,value:f.power})),
-      ...floorNodes.flatMap(f=>f.rooms.map(r=>({a:f,b:r,value:r.power})))
+      ...floorNodes.flatMap(f=>f.rooms.map(room=>({a:f,b:room,value:room.power})))
     ];
-    const linkSvg=links.map(l=>`<path d="${curve(l.a,l.b)}" fill="none" stroke="var(--hi-green,#2eaa83)" stroke-opacity=".58" stroke-width="${width(l.value).toFixed(2)}"><title>${this._esc(l.a.name||"Boiler")} → ${this._esc(l.b.name)}: ${unit==="kWh"?l.value.toFixed(2):l.value.toFixed(0)} ${unit} estimated</title></path>`).join("");
+    const linkSvg=links.map(link=>`<path d="${curve(link.a,link.b)}" fill="none" stroke="var(--hi-green,#2eaa83)" stroke-opacity=".58" stroke-width="${width(link.value).toFixed(2)}"><title>${this._esc(link.a.name||"Boiler")} → ${this._esc(link.b.name)}: ${unit==="kWh"?link.value.toFixed(2):link.value.toFixed(0)} ${unit} estimated</title></path>`).join("");
     const formatValue=value=>unit==="kWh"?value.toFixed(2):value.toFixed(0);
     const node=(n,kind,labelX=n.x+17)=>`<g><rect x="${n.x}" y="${(n.y-8).toFixed(1)}" width="12" height="16" rx="4" class="heat-flow-node ${kind}"/><text x="${labelX}" y="${(n.y-2).toFixed(1)}" class="heat-flow-label">${this._esc(n.name)}</text><text x="${labelX}" y="${(n.y+12).toFixed(1)}" class="heat-flow-value">${formatValue(n.power)} ${unit}</text></g>`;
     const columns='<text x="8" y="18" class="heat-flow-column">HEAT SOURCE</text><text x="122" y="18" text-anchor="middle" class="heat-flow-column">MANIFOLDS</text><text x="245" y="18" class="heat-flow-column">ROOMS</text>';
-    const roomSvg=roomNodes.map(r=>node(r,"room")).join("");
+    const roomSvg=roomNodes.map(room=>node(room,"room")).join("");
     const scale=unit==="W"?1000:1;
-    return `<div class="heat-flow-summary"><div><span>${unit==="kWh"?({gas_daily:"Daily gas-reconciled room energy",gas_weekly:"Weekly gas-reconciled room energy",gas_monthly:"Monthly gas-reconciled room energy",gas_season:"Seasonal gas-reconciled room energy",modulation_daily:"Daily modulation energy",modulation_weekly:"Weekly modulation energy",modulation_monthly:"Monthly modulation energy",modulation_season:"Seasonal modulation energy"}[model]||"Room heating energy"):model.includes("modulation")?"Modulation-estimated boiler output":"Estimated active UFH output"}</span><strong>${(total/scale).toFixed(2)} ${unit==="kWh"?"kWh":"kW"}</strong></div><div><span>Downstairs</span><strong>${(allocations.ground_floor?Object.values(allocations.ground_floor).reduce((a,b)=>a+b,0)/scale:0).toFixed(2)} ${unit==="kWh"?"kWh":"kW"}</strong></div><div><span>Upstairs</span><strong>${(allocations.upstairs?Object.values(allocations.upstairs).reduce((a,b)=>a+b,0)/scale:0).toFixed(2)} ${unit==="kWh"?"kWh":"kW"}</strong></div></div><div class="heat-flow-scroll"><svg viewBox="0 0 360 ${height+30}" preserveAspectRatio="xMidYMin meet" role="img" aria-label="Three-layer Sankey diagram showing estimated heat from the boiler to downstairs and upstairs manifolds, then to served rooms">${columns}${linkSvg}${node(boiler,"boiler")}${floorNodes.map(f=>node(f,"manifold")).join("")}${roomSvg}</svg></div><div class="subtle">${model==="boiler"?"Link widths show gas-meter-reconciled room allocations, averaged over burner-on exposure. This is a period average, not live boiler output.":model.includes("modulation")?"Boiler output is estimated from live modulation (25 kW rated output, 3.2 kW minimum while firing) and distributed across active circuits by configured flow, then among served rooms. It is an estimate, not a heat-meter reading.":"Link widths represent estimated thermal power. Room allocations are derived from manually configured circuit flow and an assumed 9°C water temperature drop, divided equally among each circuit served rooms. The boiler total is the sum of the two manifold allocations; it is not a direct measurement of boiler heat output or room heat delivery."}</div>`;;
+    const unallocatedText=unallocated>0
+      ? `<div class="subtle">Withheld from room allocation: ${formatValue(unallocated)} ${unit}. Shared circuits without segment-length data are not split equally.</div>`
+      : "";
+    const note=historical
+      ? "Historical room energy is already allocated per room; the diagram preserves those recorded room totals."
+      : modulationPower
+        ? "Boiler modulation output is apportioned by active circuit flow, then by each room’s configured heat-transfer pipe length. It is an estimate, not a heat-meter reading."
+        : "Live circuit flow is apportioned to rooms by configured heat-transfer pipe length. Shared circuits without segment data are withheld rather than divided equally.";
+    return `<div class="heat-flow-summary"><div><span>${unit==="kWh"?({gas_daily:"Daily gas-reconciled room energy",gas_weekly:"Weekly gas-reconciled room energy",gas_monthly:"Monthly gas-reconciled room energy",gas_season:"Seasonal gas-reconciled room energy",modulation_daily:"Daily modulation energy",modulation_weekly:"Weekly modulation energy",modulation_monthly:"Monthly modulation energy",modulation_season:"Seasonal modulation energy"}[model]||"Room heating energy"):model.includes("modulation")?"Modulation-estimated boiler output":"Estimated active UFH output"}</span><strong>${(total/scale).toFixed(2)} ${unit==="kWh"?"kWh":"kW"}</strong></div><div><span>Downstairs</span><strong>${(allocations.ground_floor?Object.values(allocations.ground_floor).reduce((a,b)=>a+b,0)/scale:0).toFixed(2)} ${unit==="kWh"?"kWh":"kW"}</strong></div><div><span>Upstairs</span><strong>${(allocations.upstairs?Object.values(allocations.upstairs).reduce((a,b)=>a+b,0)/scale:0).toFixed(2)} ${unit==="kWh"?"kWh":"kW"}</strong></div></div><div class="heat-flow-scroll"><svg viewBox="0 0 360 ${height+30}" preserveAspectRatio="xMidYMin meet" role="img" aria-label="Heat allocation from boiler to manifolds and rooms">${columns}${linkSvg}${node(boiler,"boiler")}${floorNodes.map(f=>node(f,"manifold")).join("")}${roomSvg}</svg></div><div class="subtle">${note}</div>${unallocatedText}`;
   }
   _systemFlowDiagram(hydraulics, rooms, pumps) {
     const circuits=Object.entries(hydraulics?.circuits||{});

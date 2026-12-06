@@ -570,33 +570,18 @@ class HeatingIntelligenceCard extends HTMLElement {
     const downstairsRooms = entries.filter((room) => room.floor === "ground_floor");
     const upstairsRooms = entries.filter((room) => room.floor === "upstairs");
     const unassignedRooms = entries.filter((room) => !["ground_floor", "upstairs"].includes(room.floor));
-    // Match the live modulation Sankey: calibrated boiler output is allocated
-    // across active configured UFH flow, then each circuit share is split
-    // equally among its served rooms. Do not fall back to the legacy 9°C model.
+    // Room power is supplied by the backend's shared segment-weighted
+    // hydraulic allocation. The card must not recalculate or split circuit
+    // power independently.
     const experiment = attrs.boiler_energy_experiment || {};
-    const circuits = attrs.ufh_hydraulics?.circuits || {};
     const modulationOutputW = Number(
       experiment.boiler_modulation_calibrated_output_kw ??
       experiment.boiler_modulation_estimated_output_kw
     ) * 1000;
-    const eligibleCircuits = Object.entries(circuits).filter(([, circuit]) =>
-      circuit.flow_active &&
-      Number(circuit.active_configured_flow_l_min || 0) > 0 &&
-      (circuit.served_rooms || []).some(id => rooms[id])
-    );
-    const totalEligibleFlow = eligibleCircuits.reduce((sum, [, circuit]) =>
-      sum + Number(circuit.active_configured_flow_l_min || circuit.configured_flow_l_min || 0), 0);
+    const roomDiagnostics = experiment.last_modulation_room_diagnostics || {};
     const roomModulationPowerW = {};
-    if (Number.isFinite(modulationOutputW) && modulationOutputW > 0 && totalEligibleFlow > 0) {
-      for (const [, circuit] of eligibleCircuits) {
-        const flow = Number(circuit.active_configured_flow_l_min || circuit.configured_flow_l_min || 0);
-        const served = (circuit.served_rooms || []).filter(id => rooms[id]);
-        if (!served.length) continue;
-        const circuitPower = modulationOutputW * flow / totalEligibleFlow;
-        for (const roomId of served) {
-          roomModulationPowerW[roomId] = (roomModulationPowerW[roomId] || 0) + circuitPower / served.length;
-        }
-      }
+    for (const [roomId, diagnostic] of Object.entries(roomDiagnostics)) {
+      roomModulationPowerW[roomId] = modulationOutputW * Number(diagnostic.allocation_share || 0);
     }
     const hasModulationAllocation = Object.keys(roomModulationPowerW).length > 0;
     const roomRenderer = (list) => list.length ? list.map((room) => `<div class="simple-room">

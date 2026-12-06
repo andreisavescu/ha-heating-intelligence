@@ -586,6 +586,8 @@ def update_boiler_energy_model(
         "boiler_modulation_energy_total_kwh": round(float(state.get("modulation_generated_heat_kwh", 0.0)), 4),
         "boiler_modulation_room_energy_kwh": {k: round(float(v), 6) for k, v in state.get("modulation_room_energy_kwh", {}).items()},
         "boiler_modulation_room_interval_diagnostics": state.get("last_modulation_room_diagnostics", {}),
+        "boiler_modulation_flow_allocation": state.get("last_modulation_flow_allocation", {}),
+        "boiler_modulation_unallocated_power_w": round(float(state.get("last_modulation_unallocated_power_w", 0.0)), 3),
         "boiler_modulation_interval_seconds": round(float(state.get("last_modulation_interval_seconds", 0.0)), 2),
         "boiler_modulation_interval_burner_on": state.get("last_modulation_interval_burner_on"),
         "boiler_modulation_interval_percent": state.get("last_modulation_interval_percent"),

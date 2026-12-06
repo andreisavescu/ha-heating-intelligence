@@ -646,6 +646,11 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
                     item for item in links if connection_key(item) != selected_id
                 ]
                 data = dict(self.config_entry.options)
+                updated_rooms = [dict(item) for item in rooms]
+                for room in updated_rooms:
+                    room.pop("envelope_conductance_w_per_k", None)
+                data[CONF_ROOMS] = updated_rooms
+                assessment.pop("attic_floor_room_conductances_w_per_k", None)
                 data[CONF_HOUSE_ASSESSMENT] = assessment
                 return self.async_create_entry(title="", data=data)
             self._thermal_connection_edit_id = selected_id
@@ -750,6 +755,7 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
             for room in updated_rooms:
                 room.pop("envelope_conductance_w_per_k", None)
             data[CONF_ROOMS] = updated_rooms
+            assessment.pop("attic_floor_room_conductances_w_per_k", None)
             data[CONF_HOUSE_ASSESSMENT] = assessment
             return self.async_create_entry(title="", data=data)
 

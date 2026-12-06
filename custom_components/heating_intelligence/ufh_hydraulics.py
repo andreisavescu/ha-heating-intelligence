@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import math
 from typing import Any
 
 FLOW_START_POWER_THRESHOLD_W = 7.0
@@ -98,6 +99,12 @@ def build_ufh_hydraulic_snapshot(
             "pump_id": pump_id,
             "demand_rooms": list(demand_room_ids),
             "served_rooms": list(circuit.get("served_rooms") or circuit.get("demand_rooms", [])),
+            "segments": [
+                {"room_id": str(segment.get("room_id")), "length_m": segment.get("length_m"),
+                 "heat_transfer": bool(segment.get("heat_transfer", True))}
+                for segment in (circuit.get("segments") or [])
+                if isinstance(segment, dict) and segment.get("room_id")
+            ],
             "demand_room_names": [rooms[room_id].get("name", room_id) for room_id in demand_room_ids if room_id in rooms],
             "demand_scope": demand_scope,
             "demand_floor": circuit.get("floor", "unassigned"),
@@ -130,29 +137,91 @@ def build_ufh_hydraulic_snapshot(
     }
 
 
-def allocate_room_active_flow(
-    circuits: dict[str, dict[str, Any]], room_id: str
-) -> tuple[float, list[dict[str, Any]]]:
-    """Allocate active configured circuit flow equally across served rooms."""
-    total = 0.0
-    allocations = []
+def allocate_room_flow_weights(circuits: dict[str, dict[str, Any]], rooms: dict[str, dict[str, Any]], *, active_only: bool = True) -> dict[str, Any]:
+    """Allocate circuit flow to physical heat-transfer rooms by segment length.
+
+    Shared circuits without valid segment lengths remain unallocated. A legacy
+    circuit with exactly one known recipient is unambiguous.
+    """
+    room_weights = {str(room_id): 0.0 for room_id in rooms}
+    circuit_allocations: dict[str, dict[str, Any]] = {}
+    total_circuit_flow = allocated_flow = unallocated_flow = 0.0
     for circuit_id, circuit in circuits.items():
-        served = [rid for rid in (circuit.get("served_rooms") or []) if rid]
-        if room_id not in served or not circuit.get("flow_active"):
+        if active_only and not circuit.get("flow_active"):
             continue
         try:
-            flow = max(0.0, float(circuit.get("active_configured_flow_l_min") or 0.0))
+            flow = max(0.0, float(circuit.get("active_configured_flow_l_min") or circuit.get("configured_flow_l_min") or 0.0))
         except (TypeError, ValueError):
-            continue
+            flow = 0.0
         if flow <= 0:
             continue
-        share = flow / len(served)
-        total += share
+        total_circuit_flow += flow
+        segments = circuit.get("segments") or []
+        lengths: dict[str, float] = {}
+        if segments:
+            for segment in segments:
+                if not isinstance(segment, dict) or not segment.get("heat_transfer", True):
+                    continue
+                room_id = str(segment.get("room_id") or "")
+                if room_id not in rooms:
+                    continue
+                try:
+                    length = float(segment.get("length_m") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(length) and length > 0:
+                    lengths[room_id] = lengths.get(room_id, 0.0) + length
+        else:
+            served = [str(rid) for rid in (circuit.get("served_rooms") or circuit.get("demand_rooms") or []) if str(rid) in rooms]
+            if len(served) == 1:
+                lengths[served[0]] = 1.0
+        total_length = sum(lengths.values())
+        contributions = {}
+        if total_length > 0:
+            for room_id, length in lengths.items():
+                share = flow * length / total_length
+                room_weights[room_id] += share
+                contributions[room_id] = share
+            allocated_flow += flow
+        else:
+            unallocated_flow += flow
+        circuit_allocations[str(circuit_id)] = {
+            "circuit_flow_l_min": round(flow, 6),
+            "heat_transfer_pipe_length_by_room_m": {rid: round(length, 3) for rid, length in lengths.items()},
+            "room_flow_l_min": {rid: round(value, 6) for rid, value in contributions.items()},
+            "allocated_flow_l_min": round(flow if total_length > 0 else 0.0, 6),
+            "unallocated_flow_l_min": round(0.0 if total_length > 0 else flow, 6),
+            "allocation_method": "heat_transfer_segment_length" if segments else ("single_recipient_legacy_circuit" if total_length > 0 else "withheld_missing_segment_allocation"),
+        }
+    return {
+        "rooms": {rid: {
+            "flow_weight_l_min": round(flow, 6),
+            "pipe_length_m": round(sum(item["heat_transfer_pipe_length_by_room_m"].get(rid, 0.0) for item in circuit_allocations.values()), 3),
+            "allocation_share": round(flow / total_circuit_flow, 8) if total_circuit_flow > 0 else 0.0,
+        } for rid, flow in room_weights.items() if flow > 0},
+        "circuits": circuit_allocations,
+        "total_active_circuit_flow_l_min": round(total_circuit_flow, 6),
+        "allocated_flow_l_min": round(allocated_flow, 6),
+        "unallocated_flow_l_min": round(unallocated_flow, 6),
+        "allocated_share": round(allocated_flow / total_circuit_flow, 8) if total_circuit_flow > 0 else 0.0,
+        "unallocated_share": round(unallocated_flow / total_circuit_flow, 8) if total_circuit_flow > 0 else 0.0,
+        "allocation_method": "per_circuit_heat_transfer_segment_length",
+    }
+
+
+def allocate_room_active_flow(circuits: dict[str, dict[str, Any]], room_id: str) -> tuple[float, list[dict[str, Any]]]:
+    """Return a room's active flow from physical heat-transfer pipe segments."""
+    result = allocate_room_flow_weights(circuits, {room_id: {}})
+    total = float(result["rooms"].get(room_id, {}).get("flow_weight_l_min", 0.0))
+    allocations = []
+    for circuit_id, circuit in result["circuits"].items():
+        share = circuit["room_flow_l_min"].get(room_id, 0.0)
+        if share <= 0:
+            continue
         allocations.append({
-            "circuit_id": circuit_id,
-            "circuit_name": circuit.get("name", circuit_id),
-            "active_circuit_flow_l_min": flow,
-            "served_rooms": served,
-            "room_share_l_min": round(share, 3),
+            "circuit_id": circuit_id, "circuit_name": circuits[circuit_id].get("name", circuit_id),
+            "active_circuit_flow_l_min": circuit["circuit_flow_l_min"],
+            "room_pipe_length_m": circuit["heat_transfer_pipe_length_by_room_m"].get(room_id, 0.0),
+            "room_share_l_min": round(share, 3), "allocation_method": circuit["allocation_method"],
         })
     return round(total, 3), allocations

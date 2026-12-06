@@ -264,4 +264,70 @@ def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date:
             "method": "Positive outward conductive heat flow integrated over coordinator sample intervals; inward flow is excluded",
             "status": "complete" if room.get("known_boundary_heat_flow_is_complete", False) else "partial_boundary_coverage",
         }
+    # Retain daily room ledgers so whole-house totals can be aggregated over
+    # calendar weeks, months, and the heating season without rereading Recorder.
+    daily_history = history.setdefault("room_envelope_heat_loss_daily_history", {})
+    daily_history[local_date] = {
+        room_id: {
+            key: round(_number((room.get("daily_envelope_heat_loss") or {}).get(key)) or 0.0, 6)
+            for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")
+        }
+        for room_id, room in ((room_heat_loss or {}).get("rooms") or {}).items()
+    }
+    # Keep a little over one heating season; old entries are no longer needed.
+    for old_date in sorted(daily_history)[:-400]:
+        daily_history.pop(old_date, None)
+
+    from datetime import date, timedelta
+    today = date.fromisoformat(local_date)
+    season_start_year = today.year if today.month >= 9 else today.year - 1
+    season_start = date(season_start_year, 9, 1)
+    season_end = date(season_start_year + 1, 5, 1)
+    if today >= season_end:
+        season_start = date(today.year, 9, 1)
+        season_end = date(today.year + 1, 5, 1)
+    monday = today - timedelta(days=today.weekday())
+    month_start = today.replace(day=1)
+
+    def aggregate(start_date, end_date):
+        totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}
+        days = 0
+        for day_key, rooms_data in daily_history.items():
+            try:
+                day = date.fromisoformat(day_key)
+            except (TypeError, ValueError):
+                continue
+            if not (start_date <= day <= end_date):
+                continue
+            days += 1
+            for room_data in rooms_data.values():
+                for key in totals:
+                    totals[key] += _number(room_data.get(key)) or 0.0
+        return {key: round(value, 6) for key, value in totals.items()} | {"days_with_data": days}
+
+    periods = {
+        "daily": aggregate(today, today),
+        "weekly": aggregate(monday, today),
+        "monthly": aggregate(month_start, today),
+        "season": aggregate(season_start, today),
+    }
+    coverage = {
+        "rooms_with_data": sum(bool((room.get("daily_envelope_heat_loss") or {}).get("observed_seconds"))
+                               for room in (room_heat_loss or {}).get("rooms", {}).values()),
+        "configured_rooms": len((room_heat_loss or {}).get("rooms", {})),
+        "room_coverage": {
+            room_id: {
+                "coverage_complete": (room.get("daily_envelope_heat_loss") or {}).get("coverage_complete", False),
+                "missing_or_incomplete_boundaries": (room.get("daily_envelope_heat_loss") or {}).get("missing_or_incomplete_boundaries", []),
+            }
+            for room_id, room in (room_heat_loss or {}).get("rooms", {}).items()
+        },
+    }
+    room_heat_loss["house_total"] = {
+        "periods": periods,
+        "coverage": coverage,
+        "method": "Sum of positive outward conductive envelope heat loss across configured rooms; daily values are integrated from measured room-to-boundary temperature differences.",
+        "scope": "External outdoor, attic and ground boundaries only; excludes ventilation, inter-room transfer, solar/internal gains and UFH slab storage.",
+        "heating_season": {"start": season_start.isoformat(), "end": season_end.isoformat()},
+    }
     return room_heat_loss

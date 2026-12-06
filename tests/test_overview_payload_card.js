@@ -83,4 +83,59 @@ function makeStates(serialized, { omitPart = null } = {}) {
   assert.equal(result.rooms, undefined);
 }
 
+
+
+// Physical Model view reads compact diagnostic entities directly and remains
+// independent of the large overview payload.
+{
+  const card = new Card();
+  card._hass = { states: {
+    "sensor.physical_model_summary": {
+      state: "0",
+      attributes: {
+        overall_interpretation: "physical_priors_learning_incomplete",
+        building: { configured_room_count: 9, known_envelope_surface_count: 36, envelope_status: "configured" },
+        thermal_capacity: {
+          room_results: 1, rooms_with_exploratory_capacity: 1, rooms_with_validated_capacity: 0,
+          rooms: { living: { status: "exploratory", effective_room_capacity: 4200 } }
+        },
+        ufh_slab: { room_nodes: 1, floor_nodes: 2, transfer_identification_status: "not_identified" },
+        multizone_identification: { status: "insufficient_history", rooms_with_eligible_intervals: 0, rooms_with_holdout_results: 0 },
+        gain_learning: { status: "collecting", rooms_with_sufficient_evidence: [], room_results: 0 },
+        measurements: { configured_global_source_count: 8, rooms_with_temperature: 9, rooms_with_humidity: 7, rooms_with_co2: 2, water_side_measurement: { available: false, status: "missing_measured_flow" } },
+        next_steps: ["Add measured water flow before calibrating heat delivery."]
+      }
+    },
+    "sensor.stage_3_thermal_capacity": {
+      state: "1",
+      attributes: { rooms: { living: { status: "exploratory", effective_room_capacity: 4200 } } }
+    },
+    "sensor.stage_5_ufh_slab_model": {
+      state: "2",
+      attributes: { rooms: { living: { combined_screed_and_finish_capacity_wh_per_k: 1800 } } }
+    },
+    "sensor.stage_6_gain_model": {
+      state: "0",
+      attributes: { rooms: { living: { status: "insufficient_evidence" } } }
+    }
+  }};
+  card._entityStateByName = name => {
+    const target = name.toLowerCase().replaceAll(" ", "_");
+    return Object.entries(card._hass.states).find(([id]) => id.endsWith(target))?.[1] || null;
+  };
+  const html = card._physicalModelPanel();
+  assert.match(html, /9 \/ 36/);
+  assert.match(html, /4200 Wh\/K/);
+  assert.match(html, /1800 Wh\/K/);
+  assert.match(html, /missing measured flow|missing_measured_flow/);
+  assert.match(html, /Add measured water flow/);
+  assert.match(html, /Exploratory estimates are not validated measurements/);
+}
+{
+  const card = new Card();
+  card._hass = { states: {} };
+  card._entityStateByName = () => null;
+  assert.match(card._physicalModelPanel(), /Physical Model Summary is not available yet/);
+}
+
 console.log("Overview card payload reconstruction tests passed.");

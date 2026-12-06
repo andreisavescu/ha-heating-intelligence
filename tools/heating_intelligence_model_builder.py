@@ -62,6 +62,10 @@ def build(export_path: Path, package_dir: Path) -> dict:
         manifest = json.loads(archive.read("manifest.json"))
         config = json.loads(archive.read("configuration.json"))
         history = json.loads(archive.read("recorder_history.json"))
+        assessment = (
+            json.loads(archive.read("assessment_model.json"))
+            if "assessment_model.json" in archive.namelist() else {}
+        )
 
     if manifest.get("format") != "heating_intelligence_model_export":
         raise ValueError("Unsupported export archive format")
@@ -75,6 +79,7 @@ def build(export_path: Path, package_dir: Path) -> dict:
     envelope_module = __import__(package + ".envelope_conductance", fromlist=["x"])
     absolute_module = __import__(package + ".absolute_thermal_identification", fromlist=["x"])
     capacity_module = __import__(package + ".stage3_thermal_capacity", fromlist=["x"])
+    gain_module = __import__(package + ".stage6_gain_model", fromlist=["x"])
 
     start = datetime.fromisoformat(manifest["history_start"].replace("Z", "+00:00"))
     end = datetime.fromisoformat(manifest["history_end"].replace("Z", "+00:00"))
@@ -110,6 +115,21 @@ def build(export_path: Path, package_dir: Path) -> dict:
     )
     absolute = absolute_module.identify_absolute_room_parameters(response, anchors)
     capacity = capacity_module.build_stage3_thermal_capacity(response, anchors, envelope)
+    live_snapshot = (assessment.get("snapshot") or {})
+    live_stage5 = live_snapshot.get("stage5_ufh_slab_model") or {}
+    # Stage 6 is recalculated offline from the exported historical samples.
+    # The live Stage 5 slab model is retained as its physical-prior/heat-delivery
+    # context; its estimated values are not promoted to measurements.
+    gain = gain_module.build_stage6_gain_model(
+        samples,
+        anchors,
+        absolute,
+        stage5_model=live_stage5,
+        require_ac_power=bool(channels.get("ac_power")),
+        max_age_minutes=90.0,
+        require_boiler_burner_off=False,
+        require_boiler_modulation_zero=False,
+    )
 
     return {
         "format": "heating_intelligence_calibrated_model",
@@ -130,16 +150,22 @@ def build(export_path: Path, package_dir: Path) -> dict:
             "absolute_room_parameters": absolute,
             "room_thermal_capacity": capacity,
             "envelope_conductance": envelope,
+            "ufh_slab_model_live_snapshot": live_stage5,
+            "gain_model_offline_identification": gain,
         },
         "runtime_parameters": {
             "room_parameters": absolute.get("rooms", {}),
             "room_capacity": capacity.get("rooms", {}),
             "envelope_rooms": envelope.get("rooms", {}),
+            "ufh_slab_rooms": live_stage5.get("rooms", {}),
+            "ufh_slab_floors": live_stage5.get("floors", {}),
+            "gain_model_rooms": gain.get("rooms", {}),
         },
         "limitations": [
             "Normalized response coefficients are not independently measured conductances.",
             "Absolute room capacities remain conditional on the configured envelope anchors and fit quality.",
-            "This first builder version does not claim separately identified solar or internal gains.",
+            "Stage 6 residual gains are recalculated offline; residual heat is not uniquely attributable to solar or internal gains.",
+            "The Stage 5 slab model is exported as a live physical-prior/diagnostic snapshot; it is not independently re-fitted by this builder.",
             "UFH room heat delivery still requires independent heat-output measurement for physical calibration.",
             "Review the identification status and per-room quality before importing this artifact.",
         ],

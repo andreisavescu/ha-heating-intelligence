@@ -551,6 +551,71 @@ class HeatingIntelligenceCard extends HTMLElement {
     console.warn("Heating Intelligence overview payload chunks were not found or were incomplete; using legacy attributes");
     return fallback;
   }
+  _physicalModelPanel() {
+    // Read compact diagnostic entities directly from hass.states. Keep model
+    // details out of the large overview WebSocket payload and Recorder.
+    const stateByName = name => this._entityStateByName(name);
+    const attrs = state => state?.attributes || {};
+    const summaryState = stateByName("Physical Model Summary");
+    if (!summaryState) return '<div class="chart-empty">Physical Model Summary is not available yet. Wait for the integration update.</div>';
+    const summary = attrs(summaryState);
+    const stage3 = attrs(stateByName("Stage 3 Thermal Capacity"));
+    const stage5 = attrs(stateByName("Stage 5 UFH Slab Model"));
+    const stage6 = attrs(stateByName("Stage 6 Gain Model"));
+    const multiPart1 = attrs(stateByName("Physical Model Experiments Multizone Part 1"));
+    const building = summary.building || {};
+    const capacity = summary.thermal_capacity || {};
+    const slab = summary.ufh_slab || {};
+    const multi = summary.multizone_identification || {};
+    const gains = summary.gain_learning || {};
+    const measurements = summary.measurements || {};
+    const water = measurements.water_side_measurement || {};
+    const status = (value, fallback = "Not available") => this._esc(String(value ?? fallback).replaceAll("_", " "));
+    const metric = (label, value, detail = "") =>
+      '<div class="metric"><span>' + this._esc(label) + '</span><strong>' +
+      this._esc(String(value ?? "—")) + '</strong>' +
+      (detail ? '<small class="subtle">' + this._esc(detail) + '</small>' : '') + '</div>';
+    const roomIds = new Set([
+      ...Object.keys(capacity.rooms || {}),
+      ...Object.keys(stage3.rooms || {}),
+      ...Object.keys(stage5.rooms || {}),
+      ...Object.keys(stage6.rooms || {})
+    ]);
+    const roomRows = [...roomIds].sort().map(id => {
+      const c = capacity.rooms?.[id] || stage3.rooms?.[id] || {};
+      const slabRoom = stage5.rooms?.[id] || {};
+      const gainRoom = stage6.rooms?.[id] || {};
+      const rawCapacity = c.effective_room_capacity;
+      const cap = rawCapacity && typeof rawCapacity === "object"
+        ? (rawCapacity.value ?? rawCapacity.wh_per_k ?? rawCapacity.capacity_wh_per_k)
+        : rawCapacity;
+      const slabCap = slabRoom.combined_screed_and_finish_capacity_wh_per_k ?? slabRoom.screed_capacity_wh_per_k;
+      const gainValue = gainRoom.median_residual_gain_w_per_m2 ?? gainRoom.median_residual_gain_w;
+      const gainUnit = gainRoom.median_residual_gain_w_per_m2 != null ? "W/m²" : "W";
+      const rowStatus = gainRoom.status || c.status || slabRoom.transfer_coefficients_status;
+      return '<tr><td>' + this._esc(id.replaceAll("_", " ")) + '</td><td>' +
+        this._fmt(cap, "Wh/K", 0) + '</td><td>' + this._fmt(slabCap, "Wh/K", 0) +
+        '</td><td>' + this._fmt(gainValue, gainUnit, 1) + '</td><td>' + status(rowStatus, "—") + '</td></tr>';
+    }).join("");
+    const nextSteps = (summary.next_steps || []).map(item => '<li>' + this._esc(item) + '</li>').join("");
+    const dataset = multi.dataset || multiPart1.multizone_response_identification_summary?.input_dataset || {};
+    return '<div class="overview">' +
+      metric("Model interpretation", status(summary.overall_interpretation)) +
+      metric("Rooms / envelope surfaces", (building.configured_room_count ?? "—") + " / " + (building.known_envelope_surface_count ?? "—"), status(building.envelope_status)) +
+      metric("Thermal capacity", (capacity.rooms_with_exploratory_capacity ?? 0) + " exploratory · " + (capacity.rooms_with_validated_capacity ?? 0) + " validated", (capacity.room_results ?? 0) + " room results") +
+      metric("UFH slab model", (slab.room_nodes ?? 0) + " room nodes · " + (slab.floor_nodes ?? 0) + " floor nodes", status(slab.transfer_identification_status)) +
+      metric("Multizone identification", status(multi.status), (multi.rooms_with_eligible_intervals ?? 0) + " eligible · " + (multi.rooms_with_holdout_results ?? 0) + " with holdout results") +
+      metric("Gain learning", status(gains.status), (gains.rooms_with_sufficient_evidence?.length ?? 0) + " rooms with sufficient evidence") +
+      metric("Measurement sources", measurements.configured_global_source_count ?? "—", (measurements.rooms_with_temperature ?? 0) + " temperature · " + (measurements.rooms_with_humidity ?? 0) + " humidity · " + (measurements.rooms_with_co2 ?? 0) + " CO₂ rooms") +
+      metric("Water-side heat measurement", water.available ? "Available" : "Not measured", water.status || "Measured flow and supply/return ΔT required") +
+      metric("Identification dataset", dataset.event_sample_count ?? "—", dataset.history_start && dataset.history_end ? dataset.history_start + " → " + dataset.history_end : status(dataset.status)) +
+      '</div><div class="subsection-title">Room-level physical model</div>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th>Room</th><th>Effective capacity</th><th>UFH slab</th><th>Residual gain</th><th>Status</th></tr></thead><tbody>' +
+      (roomRows || '<tr><td colspan="5">No room-level results available yet.</td></tr>') +
+      '</tbody></table></div><p class="subtle">Exploratory estimates are not validated measurements. Residual gains are not uniquely attributable to solar or internal gains.</p>' +
+      (nextSteps ? '<div class="subsection-title">What is still needed</div><ul class="physical-next-steps">' + nextSteps + '</ul>' : '<p class="subtle">No outstanding model prerequisites reported.</p>') +
+      '<div class="subtle">This view reads existing diagnostic entities directly. It does not enlarge the overview payload or create additional history sensors.</div>';
+  }
   _render() {
     if (!this.shadowRoot || !this._hass || !this._config) return;
     const state = this._hass.states[this._config.entity];
@@ -721,7 +786,7 @@ class HeatingIntelligenceCard extends HTMLElement {
         .chart-legend span{display:flex;align-items:center;gap:5px}.chart-legend i{display:inline-block;width:13px;height:3px;border-radius:2px}
         .legend-actual{background:var(--hi-blue)}.legend-forecast{background:var(--hi-green)}.legend-target{background:var(--hi-amber)}.legend-gas{background:#d89127}.legend-electric{background:#3989d6}
         .bar-gas{fill:#d89127}.bar-electric{fill:#3989d6}.demand-band{fill:var(--hi-green);opacity:.09}.legend-demand{height:8px!important;background:var(--hi-green);opacity:.25}
-        .tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin:5px 0 10px}.tab{border:1px solid var(--divider-color);border-radius:9px;padding:9px 5px;background:var(--secondary-background-color);color:var(--secondary-text-color);font:inherit;font-size:.8rem;font-weight:700}.tab[aria-selected="true"]{background:rgba(57,137,214,.16);border-color:var(--hi-blue);color:var(--primary-text-color)}.demand-row{display:grid;grid-template-columns:100px minmax(0,1fr);align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--divider-color)}.demand-room{display:grid;gap:3px;min-width:0}.demand-room strong{font-size:.76rem;overflow-wrap:anywhere}.demand-status{font-size:.63rem;color:var(--secondary-text-color)}.demand-status.active{color:var(--hi-green);font-weight:700}.demand-row svg{width:100%;height:26px;background:var(--card-background-color);border-radius:6px}.demand-track{stroke:var(--divider-color);stroke-width:3}.demand-complete{fill:var(--hi-blue)}.demand-active{fill:var(--hi-green)}.demand-axis{display:flex;justify-content:space-between;color:var(--secondary-text-color);font-size:.64rem;margin:4px 0 7px}.demand-controls{display:flex;gap:5px;margin:7px 0}.demand-controls button{border:1px solid var(--divider-color);border-radius:8px;padding:6px 10px;background:var(--secondary-background-color);color:var(--primary-text-color)}.demand-controls button[aria-pressed="true"]{border-color:var(--hi-blue);background:rgba(57,137,214,.16)}.chart-empty{padding:8px 7px;color:var(--secondary-text-color);font-size:.76rem;border:1px dashed var(--divider-color);border-radius:10px;margin:10px 0}
+        .tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:5px 0 10px}.tab{border:1px solid var(--divider-color);border-radius:9px;padding:9px 5px;background:var(--secondary-background-color);color:var(--secondary-text-color);font:inherit;font-size:.8rem;font-weight:700}.tab[aria-selected="true"]{background:rgba(57,137,214,.16);border-color:var(--hi-blue);color:var(--primary-text-color)}.demand-row{display:grid;grid-template-columns:100px minmax(0,1fr);align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--divider-color)}.demand-room{display:grid;gap:3px;min-width:0}.demand-room strong{font-size:.76rem;overflow-wrap:anywhere}.demand-status{font-size:.63rem;color:var(--secondary-text-color)}.demand-status.active{color:var(--hi-green);font-weight:700}.demand-row svg{width:100%;height:26px;background:var(--card-background-color);border-radius:6px}.demand-track{stroke:var(--divider-color);stroke-width:3}.demand-complete{fill:var(--hi-blue)}.demand-active{fill:var(--hi-green)}.demand-axis{display:flex;justify-content:space-between;color:var(--secondary-text-color);font-size:.64rem;margin:4px 0 7px}.demand-controls{display:flex;gap:5px;margin:7px 0}.demand-controls button{border:1px solid var(--divider-color);border-radius:8px;padding:6px 10px;background:var(--secondary-background-color);color:var(--primary-text-color)}.demand-controls button[aria-pressed="true"]{border-color:var(--hi-blue);background:rgba(57,137,214,.16)}.chart-empty{padding:8px 7px;color:var(--secondary-text-color);font-size:.76rem;border:1px dashed var(--divider-color);border-radius:10px;margin:10px 0}
         .system-line{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.line-0{stroke:#3989d6}.line-1{stroke:#249c70}.line-2{stroke:#d89127}.line-3{stroke:#a678d2}.system-legend{background:#3989d6}.legend-1{background:#249c70}.legend-2{background:#d89127}.legend-3{background:#a678d2}.chart-axis{display:flex;justify-content:space-between;font-size:.62rem;color:var(--secondary-text-color)}.system-ranges{display:flex;gap:5px;margin:7px 0}.system-ranges button{border:1px solid var(--divider-color);border-radius:8px;padding:6px 10px;background:var(--secondary-background-color);color:var(--primary-text-color)}.system-ranges button[aria-pressed="true"]{border-color:var(--hi-blue);background:rgba(57,137,214,.16)}.flow-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}.flow-summary>*{padding:8px;border:1px solid var(--divider-color);border-radius:9px;font-size:.75rem}.flow-summary strong{font-size:1rem}.flow-source{text-align:center;padding:10px;border:1px solid var(--hi-blue);border-radius:10px;background:rgba(57,137,214,.08)}.flow-source small,.flow-circuit small,.allocation-row small{display:block;color:var(--secondary-text-color);font-size:.68rem;margin-top:3px}.flow-connector{height:15px;width:2px;background:var(--hi-blue);margin:auto}.flow-floors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.flow-floor{padding:8px;border:1px solid var(--divider-color);border-radius:10px;min-width:0}.flow-circuit{margin-top:6px;padding:7px;border:1px solid var(--divider-color);border-radius:8px;font-size:.72rem}.flow-circuit>span{display:block;margin-top:4px;font-weight:700}.flow-circuit.flow-active{border-color:var(--hi-green);background:rgba(36,156,112,.08)}.allocation-row{display:grid;gap:5px;padding:7px 0;border-bottom:1px solid var(--divider-color)}.allocation-row>div:first-child{display:flex;justify-content:space-between;gap:8px;font-size:.74rem}.allocation-track{height:8px;border-radius:8px;background:var(--divider-color);overflow:hidden}.allocation-track i{display:block;height:100%;background:var(--hi-green);border-radius:8px}
         .subtle{color:var(--secondary-text-color);font-size:.72rem;margin:5px 1px 0;line-height:1.45}
         .insights{display:grid;gap:5px}
@@ -762,7 +827,11 @@ class HeatingIntelligenceCard extends HTMLElement {
           <button type="button" class="tab" role="tab" data-view="home" aria-selected="true">Home</button>
           <button type="button" class="tab" role="tab" data-view="overview" aria-selected="false">Analysis</button>
           <button type="button" class="tab" role="tab" data-view="system" aria-selected="false">System</button>
+          <button type="button" class="tab" role="tab" data-view="physical" aria-selected="false">Physical Model</button>
         </nav>
+        <div class="section" data-view-section="physical" hidden><div class="section-title">Physical model</div>
+          ${this._physicalModelPanel()}
+        </div>
         <div class="simple-home">
           <div class="simple-summary">
             <div class="simple-stat"><span>Rooms heating</span><strong>${attrs.heating_rooms ?? entries.filter(r=>r.demand).length} / ${entries.length}</strong></div>
@@ -1018,8 +1087,8 @@ class HeatingIntelligenceCard extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll(".info-button").forEach(button=>button.addEventListener("click",()=>{const existing=button.nextElementSibling;if(existing?.classList.contains("info-popover")){existing.remove();button.setAttribute("aria-expanded","false");this._openInfoKey=null;return;}this.shadowRoot.querySelectorAll(".info-popover").forEach(p=>p.remove());this.shadowRoot.querySelectorAll(".info-button").forEach(b=>b.setAttribute("aria-expanded","false"));const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");this._openInfoKey=button.dataset.infoKey;}));
     if(this._openInfoKey){const button=[...this.shadowRoot.querySelectorAll(".info-button")].find(b=>b.dataset.infoKey===this._openInfoKey);if(button){const pop=document.createElement("div");pop.className="info-popover open";pop.textContent=button.dataset.info||"";button.insertAdjacentElement("afterend",pop);button.setAttribute("aria-expanded","true");}}
-    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="Estimated solar gains"||h==="System trends")?"system":["Self-learning thermal model","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"overview":"overview";s.hidden=tab!==view;});};
-    this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>applyView(b.dataset.view)));applyView(this._activeView||"home");
+    const applyView=(view)=>{this._activeView=view;const card=this.shadowRoot.querySelector("ha-card");card?.classList.toggle("home-view",view==="home");this.shadowRoot.querySelectorAll(".tab").forEach(b=>{const active=b.dataset.view===view;b.setAttribute("aria-selected",String(active));b.setAttribute("tabindex",active?"0":"-1");});this.shadowRoot.querySelectorAll("details.section").forEach(s=>{const h=s.querySelector("summary")?.textContent||"";const tab=h==="UFH circuit flow"?"system":(h.startsWith("Heat flow")||h.startsWith("Power Sankey")||h.startsWith("Daily energy Sankey")||h.startsWith("Legacy hydraulic")||h.startsWith("Legacy daily hydraulic")||h.startsWith("Gas-reconciled")||h.startsWith("Heating season")||h.startsWith("Instant power")||h.startsWith("Daily energy")||h.startsWith("Weekly energy")||h.startsWith("Monthly energy")||h.startsWith("Heating-season energy")||h.startsWith("Seasonal energy")||h==="Envelope heat-flow balance"||h==="Estimated solar gains"||h==="System trends")?"system":h==="Physical model"?"physical":["Self-learning thermal model","Room details","Room heat-retention comparison","Advanced diagnostics"].includes(h)?"overview":"overview";s.hidden=tab!==view;});};
+    this.shadowRoot.querySelectorAll("[data-view-section]").forEach(s=>{s.hidden=s.dataset.viewSection!==(this._activeView||"home");});this.shadowRoot.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{applyView(b.dataset.view);this.shadowRoot.querySelectorAll("[data-view-section]").forEach(s=>{s.hidden=s.dataset.viewSection!==b.dataset.view;});}));applyView(this._activeView||"home");
     this.shadowRoot.querySelectorAll("[data-system-range]").forEach(b=>b.addEventListener("click",()=>{this._systemRange=Number(b.dataset.systemRange);this._render();}));
     const select = this.shadowRoot.querySelector("select");
     if (select) select.addEventListener("change", (event) => { this._selectedRoom = event.target.value; this._render(); });

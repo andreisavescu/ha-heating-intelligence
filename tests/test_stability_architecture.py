@@ -148,11 +148,13 @@ def test_diagnostic_payload_is_serialized_once_per_source_and_snapshot():
     for class_name in (
         "Stage3ThermalCapacitySensor",
         "Stage5UfhSlabModelSensor",
-        "PhysicalModelExperimentsSensor",
+        "Stage6GainModelSensor",
+        "PhysicalModelSummarySensor",
     ):
         method = _class_method(tree, class_name, "extra_state_attributes")
-        assert _calls(method, "_diagnostic_payload_chunk")
+        assert not _calls(method, "_diagnostic_payload_chunk")
         assert not _calls(method, "json.dumps")
+        assert "payload_parts_entity_prefix" not in ast.unparse(method)
 
 
 def test_live_history_storage_is_throttled_but_transition_saves_remain_immediate():
@@ -225,10 +227,10 @@ def test_oversized_audit_sensors_publish_chunk_references_not_full_attributes():
         "Stage6GainModelSensor",
     ):
         method = _class_method(tree, class_name, "extra_state_attributes")
-        assert _calls(method, "_diagnostic_payload_chunk")
         source = ast.unparse(method)
-        assert "payload_parts_entity_prefix" in source
-        assert '"rooms":' not in source
+        assert not _calls(method, "_diagnostic_payload_chunk")
+        assert "payload_parts_entity_prefix" not in source
+        assert "json.dumps" not in source
         assert "return audit" not in source
 
 

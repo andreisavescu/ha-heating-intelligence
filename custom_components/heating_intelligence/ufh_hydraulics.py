@@ -211,7 +211,12 @@ def allocate_room_flow_weights(circuits: dict[str, dict[str, Any]], rooms: dict[
 
 def allocate_room_active_flow(circuits: dict[str, dict[str, Any]], room_id: str) -> tuple[float, list[dict[str, Any]]]:
     """Return a room's active flow from physical heat-transfer pipe segments."""
-    result = allocate_room_flow_weights(circuits, {room_id: {}})
+    known_rooms = {room_id: {}}
+    for circuit in circuits.values():
+        for segment in (circuit.get("segments") or []):
+            if isinstance(segment, dict) and segment.get("room_id"):
+                known_rooms[str(segment["room_id"])] = {}
+    result = allocate_room_flow_weights(circuits, known_rooms)
     total = float(result["rooms"].get(room_id, {}).get("flow_weight_l_min", 0.0))
     allocations = []
     for circuit_id, circuit in result["circuits"].items():

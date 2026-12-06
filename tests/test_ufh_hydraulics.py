@@ -209,4 +209,4 @@ def test_segment_flow_ignores_non_heat_transfer_and_reports_unallocated_shared_f
     assert result["rooms"]["bedroom"]["flow_weight_l_min"] == 1.8
     assert result["allocated_flow_l_min"] == 2.0
     assert result["unallocated_flow_l_min"] == 1.0
-    assert result["unallocated_share"] == 1 / 3
+    assert abs(result["unallocated_share"] - 1 / 3) < 1e-7

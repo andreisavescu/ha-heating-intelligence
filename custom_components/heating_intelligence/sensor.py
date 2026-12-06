@@ -100,7 +100,7 @@ def _calculation_attributes(metric: str) -> dict:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities) -> None:
     coordinator: HeatingIntelligenceCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities = [HeatingOverviewSensor(coordinator), UFHHydraulicAuditSensor(coordinator), HouseAuditSensor(coordinator), ThermalReadinessAuditSensor(coordinator), MeasurementAuditSensor(coordinator), PhysicalModelExperimentsSensor(coordinator), PhysicalModelExperimentsMultizoneSensor(coordinator), PhysicalModelExperimentsMultizonePart2Sensor(coordinator), PhysicalModelExperimentsDiagnosticsSensor(coordinator), PhysicalModelExperimentsDatasetSensor(coordinator), PhysicalModelExperimentsExclusionsSensor(coordinator), PhysicalModelSimulationAuditSensor(coordinator), EnvelopeConductanceSensor(coordinator), Stage3ThermalCapacitySensor(coordinator), Stage5UfhSlabModelSensor(coordinator), Stage6GainModelSensor(coordinator)]
+    entities = [HeatingOverviewSensor(coordinator), PhysicalModelSummarySensor(coordinator), UFHHydraulicAuditSensor(coordinator), HouseAuditSensor(coordinator), ThermalReadinessAuditSensor(coordinator), MeasurementAuditSensor(coordinator), PhysicalModelExperimentsSensor(coordinator), PhysicalModelExperimentsMultizoneSensor(coordinator), PhysicalModelExperimentsMultizonePart2Sensor(coordinator), PhysicalModelExperimentsDiagnosticsSensor(coordinator), PhysicalModelExperimentsDatasetSensor(coordinator), PhysicalModelExperimentsExclusionsSensor(coordinator), PhysicalModelSimulationAuditSensor(coordinator), EnvelopeConductanceSensor(coordinator), Stage3ThermalCapacitySensor(coordinator), Stage5UfhSlabModelSensor(coordinator), Stage6GainModelSensor(coordinator)]
     # Large JSON payload chunk entities are intentionally not registered.
     # Their hundreds of state writes and Recorder attributes created excessive
     # startup, update, and database overhead. Compact audit entities remain.
@@ -2050,6 +2050,119 @@ class EnvelopeConductanceSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntit
         return self.coordinator.data.get("envelope_conductance", {})
 
 
+class PhysicalModelSummarySensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):
+    """High-level physical-model status, evidence classification and next steps."""
+
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = "rooms"
+    _attr_icon = "mdi:home-analytics"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_name = "Physical Model Summary"
+        self._attr_unique_id = f"{DOMAIN}_physical_model_summary"
+
+    @property
+    def native_value(self):
+        return len(self.coordinator.data.get("stage3_thermal_capacity", {}).get("rooms_with_validated_capacity", []) or [])
+
+    @property
+    def extra_state_attributes(self):
+        data = self.coordinator.data or {}
+        stage3 = data.get("stage3_thermal_capacity") or {}
+        stage5 = data.get("stage5_ufh_slab_model") or {}
+        stage6 = data.get("stage6_gain_model") or {}
+        response = data.get("multizone_response_identification") or {}
+        envelope = data.get("envelope_conductance") or {}
+        measurement = data.get("measurement_audit") or {}
+        hydraulic = data.get("ufh_hydraulic_audit") or {}
+        rooms = stage3.get("rooms") or {}
+        slab_rooms = stage5.get("rooms") or {}
+        response_rooms = response.get("rooms") or {}
+        gain_rooms = stage6.get("rooms") or {}
+        configured_rooms = len(data.get("house_audit", {}).get("rooms", []) or [])
+        configured_rooms = configured_rooms or len(rooms) or len(slab_rooms)
+        validated_capacity = stage3.get("rooms_with_validated_capacity") or []
+        exploratory_capacity = stage3.get("rooms_with_exploratory_room_capacity") or []
+        measured_water = (stage5.get("measured_water_side_input") or {})
+        issues = []
+        if not measured_water.get("available"):
+            issues.append("Water-side heat output is not independently measured; measured flow and supply/return delta-T are required.")
+        if not validated_capacity:
+            issues.append("No room thermal capacities have passed chronological holdout validation.")
+        if not stage5.get("transfer_identification_status") == "identified":
+            issues.append("UFH slab-to-room transfer coefficients are not identified.")
+        if not gain_rooms:
+            issues.append("Solar/internal residual-gain identification has no room results.")
+        return {
+            "overall_interpretation": (
+                "physical_priors_configured_learning_and_validation_incomplete"
+                if issues else "physical_model_has_validated_components_review_room_level_evidence"
+            ),
+            "evidence_legend": {
+                "configured": "Entered in Home Assistant configuration; not independently validated.",
+                "calculated": "Derived from configured geometry and material properties.",
+                "estimated": "Inferred from historical observations or an explicit model assumption.",
+                "validated": "Passed the model's stated chronological holdout validation.",
+                "unavailable": "Insufficient measurements or excitation to identify the parameter.",
+            },
+            "building": {
+                "configured_room_count": configured_rooms,
+                "known_envelope_surface_count": envelope.get("known_surface_count", 0),
+                "envelope_status": envelope.get("status"),
+            },
+            "thermal_capacity": {
+                "room_results": len(rooms),
+                "rooms_with_exploratory_capacity": len(exploratory_capacity) if isinstance(exploratory_capacity, list) else exploratory_capacity,
+                "rooms_with_validated_capacity": len(validated_capacity) if isinstance(validated_capacity, list) else validated_capacity,
+                "rooms": {
+                    room_id: {
+                        "status": item.get("status"),
+                        "effective_room_capacity": item.get("effective_room_capacity"),
+                        "capacity_validation_status": item.get("capacity_validation_status"),
+                    } for room_id, item in rooms.items()
+                },
+            },
+            "ufh_slab": {
+                "room_nodes": len(slab_rooms),
+                "floor_nodes": len(stage5.get("floors") or {}),
+                "transfer_identification_status": stage5.get("transfer_identification_status"),
+                "measured_water_side_input_available": bool(measured_water.get("available")),
+            },
+            "multizone_identification": {
+                "status": response.get("status"),
+                "rooms_with_eligible_intervals": sum(
+                    1 for item in response_rooms.values() if (item.get("eligible_intervals") or 0) > 0
+                ),
+                "rooms_with_holdout_results": sum(
+                    1 for item in response_rooms.values() if item.get("holdout_mae_c") is not None
+                ),
+                "dataset": response.get("input_dataset") or data.get("multizone_identification_dataset") or {},
+            },
+            "gain_learning": {
+                "status": stage6.get("status"),
+                "rooms_with_sufficient_evidence": stage6.get("rooms_with_sufficient_evidence", []),
+                "room_results": len(gain_rooms),
+            },
+            "measurements": {
+                "configured_global_source_count": measurement.get("configured_global_source_count"),
+                "rooms_with_temperature": measurement.get("rooms_with_temperature"),
+                "rooms_with_humidity": measurement.get("rooms_with_humidity"),
+                "rooms_with_co2": measurement.get("rooms_with_co2"),
+                "water_side_measurement": measurement.get("water_side_measurement", {}),
+            },
+            "next_steps": issues,
+            "data_export": {
+                "includes_configuration": True,
+                "includes_recorder_history": True,
+                "includes_live_assessment_snapshot": True,
+                "includes_stage5_slab_model": bool(stage5),
+                "includes_stage6_gain_model": bool(stage6),
+            },
+        }
+
+
 class Stage6GainModelSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):
     """Stage 6 solar/internal gain residual diagnostics."""
 
@@ -2069,13 +2182,26 @@ class Stage6GainModelSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        _, total_chars, part_count = _diagnostic_payload_chunk(
-            self.coordinator, "stage6_gain_model", 0
-        )
+        model = self.coordinator.data.get("stage6_gain_model", {})
+        rooms = model.get("rooms") or {}
         return {
-            "payload_parts_entity_prefix": f"{DOMAIN}_stage6_gain_model_payload_part_",
-            "payload_characters": total_chars,
-            "payload_part_count": part_count,
+            "status": model.get("status", "not_available"),
+            "rooms_with_sufficient_evidence": model.get("rooms_with_sufficient_evidence", []),
+            "candidate_interval_counts": model.get("candidate_interval_counts", {}),
+            "room_count": len(rooms),
+            "rooms": {
+                room_id: {
+                    key: value for key, value in item.items()
+                    if key in (
+                        "status", "eligible_intervals", "candidate_intervals",
+                        "capacity_basis", "capacity_validation_status",
+                        "median_residual_gain_w", "median_residual_gain_w_per_m2",
+                        "gain_identification_status", "excluded_intervals",
+                    )
+                }
+                for room_id, item in rooms.items()
+            },
+            "interpretation": model.get("interpretation"),
         }
 
 
@@ -2099,13 +2225,45 @@ class Stage5UfhSlabModelSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity
 
     @property
     def extra_state_attributes(self):
-        _, total_chars, part_count = _diagnostic_payload_chunk(
-            self.coordinator, "stage5_ufh_slab_model", 0
-        )
+        model = self.coordinator.data.get("stage5_ufh_slab_model", {})
+        floors = model.get("floors") or {}
+        rooms = model.get("rooms") or {}
         return {
-            "payload_parts_entity_prefix": f"{DOMAIN}_stage5_ufh_slab_model_payload_part_",
-            "payload_characters": total_chars,
-            "payload_part_count": part_count,
+            "status": model.get("status", "not_available"),
+            "transfer_identification_status": model.get("transfer_identification_status"),
+            "measured_water_side_input": model.get("measured_water_side_input", {}),
+            "floor_summary": {
+                floor_id: {
+                    key: item.get(key) for key in (
+                        "status", "floor_area_m2", "screed_capacity_wh_per_k",
+                        "screed_capacity_range_wh_per_k",
+                        "finish_capacity_wh_per_k",
+                        "combined_screed_and_finish_capacity_wh_per_k",
+                        "configured_total_flow_l_min", "active_total_flow_l_min",
+                        "allocated_useful_heat_power_w",
+                        "allocated_measured_water_side_heat_power_w",
+                        "transfer_coefficients_status",
+                    )
+                }
+                for floor_id, item in floors.items()
+            },
+            "room_count": len(rooms),
+            "rooms": {
+                room_id: {
+                    "name": item.get("name"),
+                    "floor": item.get("floor"),
+                    "screed": item.get("screed"),
+                    "floor_finish": item.get("floor_finish"),
+                    "combined_screed_and_finish_capacity_wh_per_k": item.get("combined_screed_and_finish_capacity_wh_per_k"),
+                    "configured_flow_l_min": item.get("configured_flow_l_min"),
+                    "active_flow_l_min": item.get("active_flow_l_min"),
+                    "allocated_useful_heat_power_w": item.get("allocated_useful_heat_power_w"),
+                    "room_level_heat_delivery_measured": item.get("room_level_heat_delivery_measured"),
+                    "transfer_coefficients_status": item.get("transfer_coefficients_status"),
+                }
+                for room_id, item in rooms.items()
+            },
+            "limitations": model.get("limitations", []),
         }
 
 
@@ -2132,13 +2290,28 @@ class Stage3ThermalCapacitySensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
 
     @property
     def extra_state_attributes(self):
-        _, total_chars, part_count = _diagnostic_payload_chunk(
-            self.coordinator, "stage3_thermal_capacity", 0
-        )
+        model = self.coordinator.data.get("stage3_thermal_capacity", {})
+        rooms = model.get("rooms") or {}
         return {
-            "payload_parts_entity_prefix": f"{DOMAIN}_stage3_thermal_capacity_payload_part_",
-            "payload_characters": total_chars,
-            "payload_part_count": part_count,
+            "status": model.get("status", "not_available"),
+            "rooms_with_exploratory_room_capacity": model.get("rooms_with_exploratory_room_capacity", 0),
+            "rooms_with_provisional_effective_capacity": model.get("rooms_with_provisional_effective_capacity", 0),
+            "rooms_with_validated_capacity": model.get("rooms_with_validated_capacity", 0),
+            "room_count": len(rooms),
+            "rooms": {
+                room_id: {
+                    key: value for key, value in item.items()
+                    if key in (
+                        "status", "effective_room_capacity", "experimental_room_capacity_wh_per_k",
+                        "exploratory_capacity_sensitivity", "screed_capacity_wh_per_k",
+                        "screed_capacity_range_wh_per_k", "opaque_material_capacity_wh_per_k",
+                        "internal_wall_capacity_wh_per_k", "floor_finish_capacity_wh_per_k",
+                        "capacity_validation_status", "capacity_source", "interpretation",
+                    )
+                }
+                for room_id, item in rooms.items()
+            },
+            "limitations": model.get("limitations", []),
         }
 
 

@@ -2455,7 +2455,12 @@ class PhysicalModelExperimentsDiagnosticsSensor(AuditDeviceMixin, CoordinatorEnt
         audit = self.coordinator.data.get("physical_model_simulation_audit", {})
         return {
             "state_metric": "configured_rooms_audited",
-            "audit": audit,
+            "rooms_configured": audit.get("rooms_configured", 0),
+            "rooms_with_simulation_inputs": audit.get("rooms_with_simulation_inputs", 0),
+            "rooms_with_replay_results": audit.get("rooms_with_replay_results", 0),
+            "status": audit.get("status"),
+            "readiness_by_room": audit.get("readiness_by_room", {}),
+            "next_steps": audit.get("next_steps", []),
             "stage3_entity": f"{DOMAIN}_stage3_thermal_capacity",
             "stage5_entity": f"{DOMAIN}_stage5_ufh_slab_model",
         }

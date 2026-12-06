@@ -101,6 +101,8 @@ def _calculation_attributes(metric: str) -> dict:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities) -> None:
     coordinator: HeatingIntelligenceCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [HeatingOverviewSensor(coordinator), PhysicalModelSummarySensor(coordinator), UFHHydraulicAuditSensor(coordinator), HouseAuditSensor(coordinator), ThermalReadinessAuditSensor(coordinator), MeasurementAuditSensor(coordinator), PhysicalModelExperimentsSensor(coordinator), PhysicalModelExperimentsMultizoneSensor(coordinator), PhysicalModelExperimentsMultizonePart2Sensor(coordinator), PhysicalModelExperimentsDiagnosticsSensor(coordinator), PhysicalModelExperimentsDatasetSensor(coordinator), PhysicalModelExperimentsExclusionsSensor(coordinator), PhysicalModelSimulationAuditSensor(coordinator), EnvelopeConductanceSensor(coordinator), Stage3ThermalCapacitySensor(coordinator), Stage5UfhSlabModelSensor(coordinator), Stage6GainModelSensor(coordinator)]
+    entities.extend(HouseEnvelopeHeatLossSensor(coordinator, period)
+        for period in ("daily", "weekly", "monthly", "season"))
     # Large JSON payload chunk entities are intentionally not registered.
     # Their hundreds of state writes and Recorder attributes created excessive
     # startup, update, and database overhead. Compact audit entities remain.
@@ -1479,6 +1481,51 @@ class RoomDailyEnvelopeHeatLossSensor(RoomDeviceMixin, CoordinatorEntity, Sensor
             "status": data.get("status", "awaiting_measurements"),
             "method": data.get("method", "Positive outward conductive heat flow integrated over time"),
             "scope": "Transmission through configured outdoor, attic and ground surfaces only; excludes ventilation, inter-room transfer, solar/internal gains and UFH slab storage",
+        }
+
+
+class HouseEnvelopeHeatLossSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
+    """Whole-house positive outward envelope heat-loss energy by period."""
+
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = "kWh"
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_icon = "mdi:home-thermometer"
+
+    PERIODS = {
+        "daily": ("Today", SensorStateClass.TOTAL),
+        "weekly": ("This Week", SensorStateClass.TOTAL),
+        "monthly": ("This Month", SensorStateClass.TOTAL),
+        "season": ("This Heating Season", SensorStateClass.TOTAL),
+    }
+
+    def __init__(self, coordinator, period: str) -> None:
+        super().__init__(coordinator)
+        label, self._attr_state_class = self.PERIODS[period]
+        self.period = period
+        self._attr_name = f"House Envelope Heat Loss {label}"
+        self._attr_unique_id = f"{DOMAIN}_house_envelope_heat_loss_{period}_kwh"
+
+    def _period_data(self):
+        return ((self.coordinator.data.get("room_heat_loss") or {}).get("house_total") or {}).get("periods", {}).get(self.period, {})
+
+    @property
+    def native_value(self):
+        data = self._period_data()
+        return round(float(data.get("total_kwh", 0.0)), 6)
+
+    @property
+    def extra_state_attributes(self):
+        house = (self.coordinator.data.get("room_heat_loss") or {}).get("house_total") or {}
+        return {
+            "outdoor_kwh": self._period_data().get("outdoor_kwh", 0.0),
+            "attic_kwh": self._period_data().get("attic_kwh", 0.0),
+            "ground_kwh": self._period_data().get("ground_kwh", 0.0),
+            "days_with_data": self._period_data().get("days_with_data", 0),
+            "coverage": house.get("coverage", {}),
+            "method": house.get("method"),
+            "scope": house.get("scope"),
+            "heating_season": house.get("heating_season", {}),
         }
 
 

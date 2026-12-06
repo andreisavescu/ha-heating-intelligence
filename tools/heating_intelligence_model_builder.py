@@ -122,7 +122,7 @@ def build(export_path: Path, package_dir: Path) -> dict:
     # context; its estimated values are not promoted to measurements.
     gain = gain_module.build_stage6_gain_model(
         samples,
-        rooms,
+        anchors,
         absolute,
         stage5_model=live_stage5,
         require_ac_power=bool(channels.get("ac_power")),

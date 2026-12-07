@@ -288,3 +288,35 @@ def test_house_envelope_heat_loss_aggregates_daily_weekly_monthly_and_season():
     assert abs(house["periods"]["daily"]["outdoor_kwh"] - 0.3) < 1e-6
     assert house["coverage"]["rooms_with_data"] == 2
     assert house["coverage"]["configured_rooms"] == 2
+
+
+def test_house_total_includes_additional_building_level_heat_loss_without_room_double_counting():
+    history = {}
+    room_heat_loss = {"rooms": {"living": {
+        "outdoor": {"heat_flow_w": 100.0},
+        "attic": {"heat_flow_w": 0.0},
+        "ground": {"heat_flow_w": 0.0},
+        "known_boundary_heat_flow_is_complete": True,
+        "missing_or_incomplete_boundaries": [],
+    }}}
+    additional = {"floors": {
+        "ground_floor": {"surfaces": {
+            "ground": {"heat_flow_w": 200.0},
+            "outdoor": {"heat_flow_w": -50.0},
+        }},
+        "upstairs": {"surfaces": {
+            "attic": {"heat_flow_w": 0.0},
+        }},
+    }}
+    result = MODULE.update_daily_room_heat_loss(
+        room_heat_loss, history, "2026-12-07", 3600.0, additional
+    )
+    period = result["house_total"]["periods"]["daily"]
+    assert abs(period["room_total_kwh"] - 0.1) < 1e-6
+    assert abs(period["building_level_kwh"] - 0.2) < 1e-6
+    assert abs(period["total_kwh"] - 0.3) < 1e-6
+    assert abs(period["building_level_ground_kwh"] - 0.2) < 1e-6
+    assert period["building_level_outdoor_kwh"] == 0.0
+    assert abs(period["ground_kwh"] - 0.2) < 1e-6
+    assert abs(period["outdoor_kwh"] - 0.1) < 1e-6
+    assert abs(additional["daily_heat_loss"]["total_kwh"] - 0.2) < 1e-6

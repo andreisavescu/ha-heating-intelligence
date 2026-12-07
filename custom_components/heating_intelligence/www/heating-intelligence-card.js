@@ -183,7 +183,7 @@ class HeatingIntelligenceCard extends HTMLElement {
     const returnState = this._entityStateByName("Estimated Water Return Temperature");
     const returnValue = returnState && Number.isFinite(Number(returnState.state)) ? this._fmt(Number(returnState.state), "°C", 2) : "Unavailable";
     const returnStatus = returnState?.attributes?.status || "Waiting for active heat and flow";
-    const additionalNet = Number(additional?.net_heat_flow_w);
+    const additionalNet = additional?.net_heat_flow_w == null ? NaN : Number(additional.net_heat_flow_w);
     const additionalSummary = Number.isFinite(additionalNet) ? `<div class="metric"><span>Additional ${additionalNet >= 0 ? "heat loss" : "heat gain"}</span><strong class="${additionalNet >= 0 ? "simple-heat-loss" : "simple-heat-gain"}">${this._fmt(Math.abs(additionalNet), "W", 0)}</strong><small class="subtle">Building-level surfaces · both floors combined</small></div>` : `<div class="metric"><span>Additional building-level heat flow</span><strong>Unavailable</strong></div>`;
     return `<div class="overview">${additionalSummary}${rows}${extraRows}<div class="metric"><span>Estimated UFH return temperature</span><strong>${returnValue}</strong><small class="subtle">${this._esc(String(returnStatus).replaceAll("_", " "))} · estimate, not a measured return sensor</small></div></div><div class="subtle">Additional building-level surfaces are accounted separately from room-level envelope totals. Positive flow is heat loss; negative flow is heat gain. House room totals still show their own coverage.</div>`;
   }

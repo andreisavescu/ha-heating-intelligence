@@ -1521,7 +1521,7 @@ class HouseEnvelopeHeatLossSensor(HouseDeviceMixin, CoordinatorEntity, SensorEnt
             "outdoor_kwh": self._period_data().get("outdoor_kwh", 0.0),
             "attic_kwh": self._period_data().get("attic_kwh", 0.0),
             "ground_kwh": self._period_data().get("ground_kwh", 0.0),
-            "building_level_kwh": self._period_data().get("building_level_total_kwh", 0.0),
+            "building_level_kwh": self._period_data().get("building_level_kwh", 0.0),
             "building_level_outdoor_kwh": self._period_data().get("building_level_outdoor_kwh", 0.0),
             "building_level_attic_kwh": self._period_data().get("building_level_attic_kwh", 0.0),
             "building_level_ground_kwh": self._period_data().get("building_level_ground_kwh", 0.0),

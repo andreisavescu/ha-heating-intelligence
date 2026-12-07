@@ -96,7 +96,55 @@ class HeatingIntelligenceOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         return self.async_show_menu(
             step_id="init",
-            menu_options=["house_assessment", "windows", "envelope_surfaces", "envelope_layers", "internal_walls", "floor_finishes", "thermal_topology", "add_room", "edit_rooms", "remove_room", "global_settings", "pump_settings", "ufh_circuits"],
+            menu_options=["house_assessment", "windows", "envelope_surfaces", "building_level_heat_loss", "envelope_layers", "internal_walls", "floor_finishes", "thermal_topology", "add_room", "edit_rooms", "remove_room", "global_settings", "pump_settings", "ufh_circuits"],
+        )
+
+    async def async_step_building_level_heat_loss(self, user_input=None):
+        """Configure additional building-level surfaces by floor and boundary."""
+        defaults = {
+            "ground_floor_ground_area_m2": 21.822,
+            "ground_floor_ground_u_value_w_m2k": 0.367,
+            "ground_floor_outdoor_area_m2": 8.404,
+            "ground_floor_outdoor_u_value_w_m2k": 0.239,
+            "upstairs_attic_area_m2": 14.034,
+            "upstairs_attic_u_value_w_m2k": 0.414,
+            "upstairs_outdoor_area_m2": 24.918,
+            "upstairs_outdoor_u_value_w_m2k": 0.231,
+        }
+        current = {**defaults, **self.config_entry.options.get("building_level_heat_loss", {})}
+        if user_input is not None:
+            data = dict(self.config_entry.options)
+            data["building_level_heat_loss"] = {
+                key: float(user_input[key]) for key in defaults
+            }
+            return self.async_create_entry(title="", data=data)
+
+        fields = {}
+        labels = {
+            "ground_floor_ground_area_m2": "Downstairs · Ground area (m²)",
+            "ground_floor_ground_u_value_w_m2k": "Downstairs · Ground weighted U-value (W/m²K)",
+            "ground_floor_outdoor_area_m2": "Downstairs · External area (m²)",
+            "ground_floor_outdoor_u_value_w_m2k": "Downstairs · External weighted U-value (W/m²K)",
+            "upstairs_attic_area_m2": "Upstairs · Attic area (m²)",
+            "upstairs_attic_u_value_w_m2k": "Upstairs · Attic weighted U-value (W/m²K)",
+            "upstairs_outdoor_area_m2": "Upstairs · External area (m²)",
+            "upstairs_outdoor_u_value_w_m2k": "Upstairs · External weighted U-value (W/m²K)",
+        }
+        for key, label in labels.items():
+            unit = "m²" if key.endswith("_area_m2") else "W/m²K"
+            step = 0.01 if unit == "m²" else 0.001
+            fields[vol.Required(key, default=current[key])] = selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0, max=1000 if unit == "m²" else 10, step=step,
+                    unit_of_measurement=unit, mode=selector.NumberSelectorMode.BOX,
+                )
+            )
+        return self.async_show_form(
+            step_id="building_level_heat_loss",
+            data_schema=vol.Schema(fields),
+            description_placeholders={
+                "note": "Additional building-level surfaces are separate from room envelope records. Positive power is heat loss; negative power is heat gain."
+            },
         )
 
     async def async_step_envelope_surfaces(self, user_input=None):

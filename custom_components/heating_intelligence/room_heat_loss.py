@@ -234,8 +234,8 @@ def build_room_boundary_heat_loss(
     }
 
 
-def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date: str, elapsed_seconds: float) -> dict:
-    """Integrate positive outward boundary heat flow into local-calendar-day kWh."""
+def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date: str, elapsed_seconds: float, additional_building_heat_flow: dict | None = None) -> dict:
+    """Integrate room and additional building-level outward heat flow into daily kWh."""
     ledger = history.setdefault("room_envelope_heat_loss_daily", {})
     if ledger.get("date") != local_date:
         ledger.clear()
@@ -264,6 +264,43 @@ def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date:
             "method": "Positive outward conductive heat flow integrated over coordinator sample intervals; inward flow is excluded",
             "status": "complete" if room.get("known_boundary_heat_flow_is_complete", False) else "partial_boundary_coverage",
         }
+    # Building-level surfaces are tracked in a separate ledger because they
+    # are not room surfaces and must not be mixed into room coverage.
+    building_ledger = history.setdefault("building_envelope_heat_loss_daily", {})
+    if building_ledger.get("date") != local_date:
+        building_ledger.clear()
+        building_ledger.update({
+            "date": local_date,
+            "outdoor_kwh": 0.0, "attic_kwh": 0.0, "ground_kwh": 0.0,
+            "observed_seconds": {"outdoor": 0.0, "attic": 0.0, "ground": 0.0},
+        })
+    for floor_data in ((additional_building_heat_flow or {}).get("floors") or {}).values():
+        for boundary, surface in (floor_data.get("surfaces") or {}).items():
+            if boundary not in ("outdoor", "attic", "ground"):
+                continue
+            flow = _number(surface.get("heat_flow_w"))
+            if flow is None:
+                continue
+            building_ledger["observed_seconds"][boundary] += seconds
+            if flow > 0 and seconds > 0:
+                building_ledger[f"{boundary}_kwh"] += flow * seconds / 3_600_000.0
+    building_ledger["total_kwh"] = sum(
+        building_ledger[f"{key}_kwh"] for key in ("outdoor", "attic", "ground")
+    )
+    building_history = history.setdefault("building_envelope_heat_loss_daily_history", {})
+    building_history[local_date] = {
+        key: round(_number(building_ledger.get(key)) or 0.0, 6)
+        for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")
+    }
+    for old_date in sorted(building_history)[:-400]:
+        building_history.pop(old_date, None)
+    if additional_building_heat_flow is not None:
+        additional_building_heat_flow["daily_heat_loss"] = {
+            **building_history[local_date],
+            "observed_seconds": dict(building_ledger["observed_seconds"]),
+            "method": "Positive outward building-level conductive heat flow integrated over coordinator sample intervals; inward heat gain is excluded",
+        }
+
     # Retain daily room ledgers so whole-house totals can be aggregated over
     # calendar weeks, months, and the heating season without rereading Recorder.
     daily_history = history.setdefault("room_envelope_heat_loss_daily_history", {})
@@ -290,7 +327,7 @@ def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date:
     month_start = today.replace(day=1)
 
     def aggregate(start_date, end_date):
-        totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}
+        totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}\n        building_totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}
         days = 0
         for day_key, rooms_data in daily_history.items():
             try:
@@ -303,7 +340,10 @@ def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date:
             for room_data in rooms_data.values():
                 for key in totals:
                     totals[key] += _number(room_data.get(key)) or 0.0
-        return {key: round(value, 6) for key, value in totals.items()} | {"days_with_data": days}
+            building_data = (building_history.get(day_key) or {})
+            for key in totals:
+                building_totals[key] += _number(building_data.get(key)) or 0.0
+        combined = {key: round(value, 6) for key, value in totals.items()}\n        combined.update({f"building_level_{key}": round(value, 6) for key, value in building_totals.items()})\n        return combined | {"days_with_data": days}
 
     periods = {
         "daily": aggregate(today, today),

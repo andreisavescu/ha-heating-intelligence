@@ -1968,7 +1968,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             ground_model,
         )
         result["room_heat_loss"] = update_daily_room_heat_loss(
-            result["room_heat_loss"], self._history, local_date, elapsed
+            result["room_heat_loss"], self._history, local_date, elapsed,
+            additional_building_heat_flow,
         )
         result["house_audit"] = build_house_audit(
             self.entry.options, result.get("rooms", {}),

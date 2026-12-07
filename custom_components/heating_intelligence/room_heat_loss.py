@@ -346,7 +346,8 @@ def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date:
                 building_totals[key] += _number(building_data.get(key)) or 0.0
         combined = {key: round(totals[key] + building_totals[key], 6) for key in totals}
         combined["room_total_kwh"] = round(totals["total_kwh"], 6)
-        combined.update({f"building_level_{key}": round(value, 6) for key, value in building_totals.items()})
+        combined["building_level_kwh"] = round(building_totals["total_kwh"], 6)
+        combined.update({f"building_level_{key}": round(value, 6) for key, value in building_totals.items() if key != "total_kwh"})
         return combined | {"days_with_data": days}
 
     periods = {

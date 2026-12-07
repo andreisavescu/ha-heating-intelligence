@@ -155,6 +155,12 @@ class HeatingIntelligenceCard extends HTMLElement {
     const value = this._fmt(Math.abs(raw), "W", 0);
     return `<div class="simple-room-boundary"><strong class="${isLoss ? "simple-heat-loss" : "simple-heat-gain"}">${label}: ${value}</strong></div>`;
   }
+  _floorHeatFlowHeading(floor, additional = {}) {
+    const flow = additional?.floors?.[floor]?.net_heat_flow_w;
+    if (flow == null || !Number.isFinite(Number(flow))) return `<span class="simple-heading-heat-flow" aria-label="Additional heat flow unavailable"></span>`;
+    const isLoss = Number(flow) >= 0;
+    return `<span class="simple-heading-heat-flow ${isLoss ? "simple-heat-loss" : "simple-heat-gain"}">${isLoss ? "Heat loss" : "Heat gain"}</span>`;
+  }
   _houseBoundaryPanel(rooms, additional = {}) {
     const definitions = [["Outdoor", "Outdoor Surface Heat Flow"], ["Attic", "Attic Surface Heat Flow"], ["Ground", "Ground Surface Heat Flow"], ["Known boundary total", "Known Boundary Heat Flow"]];
     const rows = definitions.map(([label, suffix]) => {
@@ -183,9 +189,7 @@ class HeatingIntelligenceCard extends HTMLElement {
     const returnState = this._entityStateByName("Estimated Water Return Temperature");
     const returnValue = returnState && Number.isFinite(Number(returnState.state)) ? this._fmt(Number(returnState.state), "°C", 2) : "Unavailable";
     const returnStatus = returnState?.attributes?.status || "Waiting for active heat and flow";
-    const additionalNet = additional?.net_heat_flow_w == null ? NaN : Number(additional.net_heat_flow_w);
-    const additionalSummary = Number.isFinite(additionalNet) ? `<div class="metric"><span>Additional ${additionalNet >= 0 ? "heat loss" : "heat gain"}</span><strong class="${additionalNet >= 0 ? "simple-heat-loss" : "simple-heat-gain"}">${this._fmt(Math.abs(additionalNet), "W", 0)}</strong><small class="subtle">Building-level surfaces · both floors combined</small></div>` : `<div class="metric"><span>Additional building-level heat flow</span><strong>Unavailable</strong></div>`;
-    return `<div class="overview">${additionalSummary}${rows}${extraRows}<div class="metric"><span>Estimated UFH return temperature</span><strong>${returnValue}</strong><small class="subtle">${this._esc(String(returnStatus).replaceAll("_", " "))} · estimate, not a measured return sensor</small></div></div><div class="subtle">Additional building-level surfaces are accounted separately from room-level envelope totals. Positive flow is heat loss; negative flow is heat gain. House room totals still show their own coverage.</div>`;
+    return `<div class="overview">${rows}${extraRows}<div class="metric"><span>Estimated UFH return temperature</span><strong>${returnValue}</strong><small class="subtle">${this._esc(String(returnStatus).replaceAll("_", " "))} · estimate, not a measured return sensor</small></div></div><div class="subtle">Additional building-level surfaces are accounted separately from room-level envelope totals. Positive flow is heat loss; negative flow is heat gain. House room totals still show their own coverage.</div>`;
   }
   _duration(seconds) {
     if (seconds === null || seconds === undefined) return "—";
@@ -809,8 +813,12 @@ class HeatingIntelligenceCard extends HTMLElement {
         .simple-floor-sections .simple-section{min-width:0;padding:8px 10px}
         .simple-section{border:1px solid var(--divider-color);border-radius:10px;padding:8px 10px}
         .simple-heading{font-size:.8rem;font-weight:750;margin-bottom:5px}
-        .simple-heading-timer{display:flex;align-items:center;justify-content:space-between;gap:8px}
-        .pwm-countdown{font-size:.82rem;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:var(--primary-color);white-space:nowrap}
+        .simple-heading-timer{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px}
+        .simple-heading-floor-label{text-align:left}
+        .simple-heading-heat-flow{text-align:center;font-size:.78rem;font-weight:750;white-space:nowrap}
+        .simple-heading-heat-flow.simple-heat-loss{color:var(--hi-amber)}
+        .simple-heading-heat-flow.simple-heat-gain{color:var(--hi-blue,var(--primary-color))}
+        .pwm-countdown{justify-self:end;text-align:right;font-size:.82rem;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:var(--primary-color);white-space:nowrap}
         .simple-room{padding:7px 0;border-top:1px solid var(--divider-color)}
         .simple-room-main,.simple-pump{display:flex;align-items:center;justify-content:space-between;gap:8px}
         .simple-room-main strong,.simple-pump strong{font-size:.83rem;min-width:0;overflow-wrap:anywhere}
@@ -908,11 +916,11 @@ class HeatingIntelligenceCard extends HTMLElement {
           </div>
           <div class="simple-floor-sections">
             <div class="simple-section">
-              <div class="simple-heading simple-heading-timer"><span>Downstairs rooms</span><span class="pwm-countdown" data-pwm-timer="ground_floor">${this._pwmCountdownText("ground_floor")}</span></div>
+              <div class="simple-heading simple-heading-timer"><span class="simple-heading-floor-label">Downstairs rooms</span>${this._floorHeatFlowHeading("ground_floor", attrs.additional_building_heat_flow)}<span class="pwm-countdown" data-pwm-timer="ground_floor">${this._pwmCountdownText("ground_floor")}</span></div>
               <div class="simple-room-grid">${roomRenderer(downstairsRooms)}</div>
             </div>
             <div class="simple-section">
-              <div class="simple-heading simple-heading-timer"><span>Upstairs rooms</span><span class="pwm-countdown" data-pwm-timer="upstairs">${this._pwmCountdownText("upstairs")}</span></div>
+              <div class="simple-heading simple-heading-timer"><span class="simple-heading-floor-label">Upstairs rooms</span>${this._floorHeatFlowHeading("upstairs", attrs.additional_building_heat_flow)}<span class="pwm-countdown" data-pwm-timer="upstairs">${this._pwmCountdownText("upstairs")}</span></div>
               <div class="simple-room-grid">${roomRenderer(upstairsRooms)}</div>
             </div>
             ${unassignedRooms.length ? `<div class="simple-section"><div class="simple-heading">Other rooms</div><div class="simple-room-grid">${roomRenderer(unassignedRooms)}</div></div>` : ""}

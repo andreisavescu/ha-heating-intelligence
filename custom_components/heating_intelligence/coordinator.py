@@ -1893,6 +1893,79 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             "measured_performance_status": result["house_assessment"].get("performance_status"),
         }
         result["envelope_conductance"] = self._get_envelope_inventory()
+        # Additional building-level envelope surfaces are deliberately kept
+        # separate from room-level envelope totals to prevent double counting.
+        building_surfaces = self.entry.options.get("building_level_heat_loss", {})
+        floor_temperature_values = {
+            "ground_floor": [
+                room.get("temperature") for room in result.get("rooms", {}).values()
+                if room.get("floor") == "ground_floor" and room.get("temperature") is not None
+            ],
+            "upstairs": [
+                room.get("temperature") for room in result.get("rooms", {}).values()
+                if room.get("floor") == "upstairs" and room.get("temperature") is not None
+            ],
+        }
+        floor_temperatures = {
+            floor: (sum(values) / len(values) if values else None)
+            for floor, values in floor_temperature_values.items()
+        }
+        building_boundary_specs = (
+            ("ground_floor", "ground", "ground_temperature_c",
+             (ground_model or {}).get("estimated_ground_boundary_temperature_c")),
+            ("ground_floor", "outdoor", "outdoor_temperature_c", outdoor_temperature),
+            ("upstairs", "attic", "attic_temperature_c",
+             (result.get("attic_thermal") or {}).get("attic_temperature")),
+            ("upstairs", "outdoor", "outdoor_temperature_c", outdoor_temperature),
+        )
+        additional_building_heat_flow = {
+            "status": "available",
+            "floors": {},
+            "total_heat_loss_w": 0.0,
+            "total_heat_gain_w": 0.0,
+            "net_heat_flow_w": 0.0,
+            "valid_surface_count": 0,
+        }
+        for floor, boundary, boundary_key, boundary_temperature in building_boundary_specs:
+            prefix = f"{floor}_{boundary}"
+            area = _as_float(building_surfaces.get(prefix + "_area_m2"))
+            u_value = _as_float(building_surfaces.get(prefix + "_u_value_w_m2k"))
+            indoor_temperature = floor_temperatures.get(floor)
+            flow_w = (
+                area * u_value * (indoor_temperature - boundary_temperature)
+                if area is not None and u_value is not None
+                and indoor_temperature is not None and boundary_temperature is not None
+                else None
+            )
+            floor_result = additional_building_heat_flow["floors"].setdefault(
+                floor, {"surfaces": {}, "net_heat_flow_w": 0.0}
+            )
+            floor_result["surfaces"][boundary] = {
+                "area_m2": area, "u_value_w_m2k": u_value,
+                "indoor_temperature_c": indoor_temperature,
+                "boundary_temperature_c": boundary_temperature,
+                "heat_flow_w": round(flow_w, 2) if flow_w is not None else None,
+            }
+            if flow_w is None:
+                additional_building_heat_flow["status"] = "partial"
+                continue
+            floor_result["net_heat_flow_w"] += flow_w
+            additional_building_heat_flow["net_heat_flow_w"] += flow_w
+            additional_building_heat_flow["valid_surface_count"] += 1
+            if flow_w >= 0:
+                additional_building_heat_flow["total_heat_loss_w"] += flow_w
+            else:
+                additional_building_heat_flow["total_heat_gain_w"] += abs(flow_w)
+        for floor_data in additional_building_heat_flow["floors"].values():
+            floor_data["net_heat_flow_w"] = round(floor_data["net_heat_flow_w"], 2)
+        for key in ("total_heat_loss_w", "total_heat_gain_w"):
+            additional_building_heat_flow[key] = round(additional_building_heat_flow[key], 2)
+        additional_building_heat_flow["net_heat_flow_w"] = (
+            round(additional_building_heat_flow["net_heat_flow_w"], 2)
+            if additional_building_heat_flow["valid_surface_count"] else None
+        )
+        result["additional_building_heat_flow"] = additional_building_heat_flow
+
         result["room_heat_loss"] = build_room_boundary_heat_loss(
             result.get("rooms", {}),
             result["envelope_conductance"],
@@ -1901,7 +1974,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             ground_model,
         )
         result["room_heat_loss"] = update_daily_room_heat_loss(
-            result["room_heat_loss"], self._history, local_date, elapsed
+            result["room_heat_loss"], self._history, local_date, elapsed,
+            additional_building_heat_flow,
         )
         result["house_audit"] = build_house_audit(
             self.entry.options, result.get("rooms", {}),

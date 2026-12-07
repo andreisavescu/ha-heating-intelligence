@@ -155,7 +155,15 @@ class HeatingIntelligenceCard extends HTMLElement {
     const value = this._fmt(Math.abs(raw), "W", 0);
     return `<div class="simple-room-boundary"><strong class="${isLoss ? "simple-heat-loss" : "simple-heat-gain"}">${label}: ${value}</strong></div>`;
   }
-  _houseBoundaryPanel(rooms) {
+  _floorHeatFlowHeading(floor, additional = {}) {
+    const flow = additional?.floors?.[floor]?.net_heat_flow_w;
+    if (flow == null || !Number.isFinite(Number(flow))) return `<span class="simple-heading-heat-flow" aria-label="Additional heat flow unavailable">—</span>`;
+    const isLoss = Number(flow) >= 0;
+    const label = isLoss ? "Heat loss" : "Heat gain";
+    const value = this._fmt(Math.abs(Number(flow)), "W", 0);
+    return `<span class="simple-heading-heat-flow ${isLoss ? "simple-heat-loss" : "simple-heat-gain"}">${label}: ${value}</span>`;
+  }
+  _houseBoundaryPanel(rooms, additional = {}) {
     const definitions = [["Outdoor", "Outdoor Surface Heat Flow"], ["Attic", "Attic Surface Heat Flow"], ["Ground", "Ground Surface Heat Flow"], ["Known boundary total", "Known Boundary Heat Flow"]];
     const rows = definitions.map(([label, suffix]) => {
       const found = (rooms || []).map(room => this._entityStateByName(room.name + " " + suffix)).filter(Boolean);
@@ -165,10 +173,25 @@ class HeatingIntelligenceCard extends HTMLElement {
       const partial = suffix === "Known Boundary Heat Flow" && found.some(state => state.attributes?.is_complete !== true);
       return `<div class="metric"><span>${label}</span><strong>${valid.length ? this._fmt(total, "W", 1) : "Unavailable"}</strong><small class="subtle">${valid.length}/${found.length} rooms with readings${partial ? " · some rooms incomplete" : ""}</small></div>`;
     }).join("");
+    const extraRows = ["ground_floor", "upstairs"].map(floor => {
+      const floorData = additional?.floors?.[floor];
+      if (!floorData) return "";
+      const label = floor === "ground_floor" ? "Downstairs" : "Upstairs";
+      const surfaceRows = Object.entries(floorData.surfaces || {}).map(([boundary, surface]) => {
+        const flow = surface.heat_flow_w;
+        const text = flow == null ? "Unavailable" : (flow >= 0 ? "Heat loss: " : "Heat gain: ") + this._fmt(Math.abs(flow), "W", 0);
+        const area = surface.area_m2 == null ? "—" : this._fmt(surface.area_m2, "m²", 2);
+        const u = surface.u_value_w_m2k == null ? "—" : this._fmt(surface.u_value_w_m2k, "W/m²K", 3);
+        return `<div class="metric"><span>${this._esc(boundary === "outdoor" ? "External" : boundary === "ground" ? "Ground" : "Attic")} · ${area} · U ${u}</span><strong>${text}</strong></div>`;
+      }).join("");
+      const net = Number(floorData.net_heat_flow_w);
+      const netLabel = Number.isFinite(net) ? (net >= 0 ? "Net heat loss: " : "Net heat gain: ") + this._fmt(Math.abs(net), "W", 0) : "Unavailable";
+      return `<div class="subsection-title">${label} · Additional building-level heat flow</div>${surfaceRows}<div class="metric"><span>${label} net additional flow</span><strong>${netLabel}</strong></div>`;
+    }).join("");
     const returnState = this._entityStateByName("Estimated Water Return Temperature");
     const returnValue = returnState && Number.isFinite(Number(returnState.state)) ? this._fmt(Number(returnState.state), "°C", 2) : "Unavailable";
     const returnStatus = returnState?.attributes?.status || "Waiting for active heat and flow";
-    return `<div class="overview">${rows}<div class="metric"><span>Estimated UFH return temperature</span><strong>${returnValue}</strong><small class="subtle">${this._esc(String(returnStatus).replaceAll("_", " "))} · estimate, not a measured return sensor</small></div></div><div class="subtle">House totals sum available room estimates only. Coverage is shown so partial data is not mistaken for a complete building balance.</div>`;
+    return `<div class="overview">${rows}${extraRows}<div class="metric"><span>Estimated UFH return temperature</span><strong>${returnValue}</strong><small class="subtle">${this._esc(String(returnStatus).replaceAll("_", " "))} · estimate, not a measured return sensor</small></div></div><div class="subtle">Additional building-level surfaces are accounted separately from room-level envelope totals. Positive flow is heat loss; negative flow is heat gain. House room totals still show their own coverage.</div>`;
   }
   _duration(seconds) {
     if (seconds === null || seconds === undefined) return "—";
@@ -792,8 +815,10 @@ class HeatingIntelligenceCard extends HTMLElement {
         .simple-floor-sections .simple-section{min-width:0;padding:8px 10px}
         .simple-section{border:1px solid var(--divider-color);border-radius:10px;padding:8px 10px}
         .simple-heading{font-size:.8rem;font-weight:750;margin-bottom:5px}
-        .simple-heading-timer{display:flex;align-items:center;justify-content:space-between;gap:8px}
-        .pwm-countdown{font-size:.82rem;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:var(--primary-color);white-space:nowrap}
+        .simple-heading-timer{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px}
+        .simple-heading-floor-label{text-align:left}
+        .simple-heading-heat-flow{text-align:center;font-size:.78rem;font-weight:750;white-space:nowrap}
+        .pwm-countdown{justify-self:end;text-align:right;font-size:.82rem;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:var(--primary-color);white-space:nowrap}
         .simple-room{padding:7px 0;border-top:1px solid var(--divider-color)}
         .simple-room-main,.simple-pump{display:flex;align-items:center;justify-content:space-between;gap:8px}
         .simple-room-main strong,.simple-pump strong{font-size:.83rem;min-width:0;overflow-wrap:anywhere}
@@ -891,11 +916,11 @@ class HeatingIntelligenceCard extends HTMLElement {
           </div>
           <div class="simple-floor-sections">
             <div class="simple-section">
-              <div class="simple-heading simple-heading-timer"><span>Downstairs rooms</span><span class="pwm-countdown" data-pwm-timer="ground_floor">${this._pwmCountdownText("ground_floor")}</span></div>
+              <div class="simple-heading simple-heading-timer"><span class="simple-heading-floor-label">Downstairs rooms</span>${this._floorHeatFlowHeading("ground_floor", attrs.additional_building_heat_flow)}<span class="pwm-countdown" data-pwm-timer="ground_floor">${this._pwmCountdownText("ground_floor")}</span></div>
               <div class="simple-room-grid">${roomRenderer(downstairsRooms)}</div>
             </div>
             <div class="simple-section">
-              <div class="simple-heading simple-heading-timer"><span>Upstairs rooms</span><span class="pwm-countdown" data-pwm-timer="upstairs">${this._pwmCountdownText("upstairs")}</span></div>
+              <div class="simple-heading simple-heading-timer"><span class="simple-heading-floor-label">Upstairs rooms</span>${this._floorHeatFlowHeading("upstairs", attrs.additional_building_heat_flow)}<span class="pwm-countdown" data-pwm-timer="upstairs">${this._pwmCountdownText("upstairs")}</span></div>
               <div class="simple-room-grid">${roomRenderer(upstairsRooms)}</div>
             </div>
             ${unassignedRooms.length ? `<div class="simple-section"><div class="simple-heading">Other rooms</div><div class="simple-room-grid">${roomRenderer(unassignedRooms)}</div></div>` : ""}
@@ -1063,7 +1088,7 @@ class HeatingIntelligenceCard extends HTMLElement {
           </div>
           <div class="subtle">${this._esc(attrs.solar_gains?.note || "Solar gain estimate unavailable.")} Orientation exposure is approximated from the configured global horizontal irradiance sensor.</div>
         </div>
-        <div class="section"><div class="section-title">Envelope heat-flow balance</div><div class="section-content">${this._houseBoundaryPanel(entries)}</div></div>
+        <div class="section"><div class="section-title">Envelope heat-flow balance</div><div class="section-content">${this._houseBoundaryPanel(entries, attrs.additional_building_heat_flow)}</div></div>
         <div class="section"><div class="section-title">UFH circuit flow</div><div class="subtle">Live circuit status and configured flow values, grouped by manifold.</div><div class="section-content">${this._ufhCircuitFlow(attrs.ufh_hydraulics)}</div></div>
 <div class="section"><div class="section-title">Instant power - modulation</div><div class="section-content">${this._modulationHeatFlowSankey(attrs.boiler_energy_experiment,attrs.ufh_hydraulics,rooms)}</div></div>
         <div class="section"><div class="section-title">Daily energy - modulation</div><div class="section-content">${this._modulationPeriodSankey(attrs.boiler_energy_experiment,rooms,"daily")}</div></div>

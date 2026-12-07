@@ -327,7 +327,8 @@ def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date:
     month_start = today.replace(day=1)
 
     def aggregate(start_date, end_date):
-        totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}\n        building_totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}
+        totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}
+        building_totals = {key: 0.0 for key in ("total_kwh", "outdoor_kwh", "attic_kwh", "ground_kwh")}
         days = 0
         for day_key, rooms_data in daily_history.items():
             try:
@@ -343,7 +344,10 @@ def update_daily_room_heat_loss(room_heat_loss: dict, history: dict, local_date:
             building_data = (building_history.get(day_key) or {})
             for key in totals:
                 building_totals[key] += _number(building_data.get(key)) or 0.0
-        combined = {key: round(value, 6) for key, value in totals.items()}\n        combined.update({f"building_level_{key}": round(value, 6) for key, value in building_totals.items()})\n        return combined | {"days_with_data": days}
+        combined = {key: round(totals[key] + building_totals[key], 6) for key in totals}
+        combined["room_total_kwh"] = round(totals["total_kwh"], 6)
+        combined.update({f"building_level_{key}": round(value, 6) for key, value in building_totals.items()})
+        return combined | {"days_with_data": days}
 
     periods = {
         "daily": aggregate(today, today),

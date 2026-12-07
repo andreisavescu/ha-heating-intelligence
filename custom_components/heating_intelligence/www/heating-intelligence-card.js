@@ -157,9 +157,11 @@ class HeatingIntelligenceCard extends HTMLElement {
   }
   _floorHeatFlowHeading(floor, additional = {}) {
     const flow = additional?.floors?.[floor]?.net_heat_flow_w;
-    if (flow == null || !Number.isFinite(Number(flow))) return `<span class="simple-heading-heat-flow" aria-label="Additional heat flow unavailable"></span>`;
+    if (flow == null || !Number.isFinite(Number(flow))) return `<span class="simple-heading-heat-flow" aria-label="Additional heat flow unavailable">—</span>`;
     const isLoss = Number(flow) >= 0;
-    return `<span class="simple-heading-heat-flow ${isLoss ? "simple-heat-loss" : "simple-heat-gain"}">${isLoss ? "Heat loss" : "Heat gain"}</span>`;
+    const label = isLoss ? "Heat loss" : "Heat gain";
+    const value = this._fmt(Math.abs(Number(flow)), "W", 0);
+    return `<span class="simple-heading-heat-flow ${isLoss ? "simple-heat-loss" : "simple-heat-gain"}">${label}: ${value}</span>`;
   }
   _houseBoundaryPanel(rooms, additional = {}) {
     const definitions = [["Outdoor", "Outdoor Surface Heat Flow"], ["Attic", "Attic Surface Heat Flow"], ["Ground", "Ground Surface Heat Flow"], ["Known boundary total", "Known Boundary Heat Flow"]];
@@ -816,8 +818,6 @@ class HeatingIntelligenceCard extends HTMLElement {
         .simple-heading-timer{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px}
         .simple-heading-floor-label{text-align:left}
         .simple-heading-heat-flow{text-align:center;font-size:.78rem;font-weight:750;white-space:nowrap}
-        .simple-heading-heat-flow.simple-heat-loss{color:var(--hi-amber)}
-        .simple-heading-heat-flow.simple-heat-gain{color:var(--hi-blue,var(--primary-color))}
         .pwm-countdown{justify-self:end;text-align:right;font-size:.82rem;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:var(--primary-color);white-space:nowrap}
         .simple-room{padding:7px 0;border-top:1px solid var(--divider-color)}
         .simple-room-main,.simple-pump{display:flex;align-items:center;justify-content:space-between;gap:8px}

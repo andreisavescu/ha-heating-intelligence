@@ -1924,6 +1924,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             "total_heat_loss_w": 0.0,
             "total_heat_gain_w": 0.0,
             "net_heat_flow_w": 0.0,
+            "valid_surface_count": 0,
         }
         for floor, boundary, boundary_key, boundary_temperature in building_boundary_specs:
             prefix = f"{floor}_{boundary}"
@@ -1950,14 +1951,19 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 continue
             floor_result["net_heat_flow_w"] += flow_w
             additional_building_heat_flow["net_heat_flow_w"] += flow_w
+            additional_building_heat_flow["valid_surface_count"] += 1
             if flow_w >= 0:
                 additional_building_heat_flow["total_heat_loss_w"] += flow_w
             else:
                 additional_building_heat_flow["total_heat_gain_w"] += abs(flow_w)
         for floor_data in additional_building_heat_flow["floors"].values():
             floor_data["net_heat_flow_w"] = round(floor_data["net_heat_flow_w"], 2)
-        for key in ("total_heat_loss_w", "total_heat_gain_w", "net_heat_flow_w"):
+        for key in ("total_heat_loss_w", "total_heat_gain_w"):
             additional_building_heat_flow[key] = round(additional_building_heat_flow[key], 2)
+        additional_building_heat_flow["net_heat_flow_w"] = (
+            round(additional_building_heat_flow["net_heat_flow_w"], 2)
+            if additional_building_heat_flow["valid_surface_count"] else None
+        )
         result["additional_building_heat_flow"] = additional_building_heat_flow
 
         result["room_heat_loss"] = build_room_boundary_heat_loss(

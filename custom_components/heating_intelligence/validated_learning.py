@@ -109,6 +109,7 @@ def validated_learning_from_calibrated_model(
     artifact: dict[str, Any],
     configured_room_ids: set[str] | list[str] | tuple[str, ...],
     checked_at: str | None = None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Revalidate an offline artifact before accepting normalized room parameters.
 
@@ -147,7 +148,7 @@ def validated_learning_from_calibrated_model(
 
     filtered_response = dict(response)
     filtered_response["rooms"] = room_fits
-    state = build_validated_learning_state(None, filtered_response, timestamp)
+    state = build_validated_learning_state(previous, filtered_response, timestamp)
     if not state.get("accepted"):
         raise ValueError("No configured room fit passed the holdout and coefficient-stability gates")
     state["source"] = "offline_calibrated_model_artifact"

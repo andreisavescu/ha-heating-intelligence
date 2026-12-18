@@ -952,6 +952,7 @@ def build_recorder_event_calibration_dataset(
             "window": room.get("window_entity"),
             "humidity": room.get("humidity_entity"),
             "co2": room.get("co2_entity"),
+            "presence": room.get("presence_entity"),
         } for room in rooms
     }
     timelines: dict[str, list[tuple[datetime, Any, Any]]] = {}

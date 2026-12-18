@@ -33,11 +33,27 @@ def record_temperature_sample(
             "window_state_known": bool(window_state_known),
             "demand_state_known": bool(demand_state_known),
         })
+    # Samples are append-only and timestamp-ordered. Avoid reparsing the entire
+    # 400-day history on every coordinator refresh; prune only when needed.
     cutoff = stamp - timedelta(days=RETENTION_DAYS)
-    room["temperature_samples"] = [
-        item for item in samples
-        if datetime.fromisoformat(item["time"]).astimezone(timezone.utc) >= cutoff
-    ][-MAX_SAMPLES:]
+    prune = len(samples) > MAX_SAMPLES
+    if samples and not prune:
+        try:
+            oldest = datetime.fromisoformat(samples[0]["time"]).astimezone(timezone.utc)
+            prune = oldest < cutoff
+        except (KeyError, TypeError, ValueError):
+            prune = True
+    if prune:
+        room["temperature_samples"] = [
+            item for item in samples if _sample_is_retained(item, cutoff)
+        ][-MAX_SAMPLES:]
+
+
+def _sample_is_retained(item: dict[str, Any], cutoff: datetime) -> bool:
+    try:
+        return datetime.fromisoformat(item["time"]).astimezone(timezone.utc) >= cutoff
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _samples(room: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
@@ -121,41 +137,41 @@ def thermal_statistics(room: dict[str, Any], now: datetime) -> dict[str, Any]:
     }
 
 
-def room_thermal_cache_key(
-    room: dict[str, Any],
-    now: datetime,
-    *,
-    temperature: float | None,
-    demand: bool,
-    ac_power_sensor_configured: bool,
-    external_heating_active: bool,
-    window_open: bool,
-    window_state_known: bool,
-    window_contact_configured: bool,
-    demand_state_known: bool,
-) -> tuple[Any, ...]:
-    """Return a stable key for expensive sample-derived room thermal analytics.
-
-    Temperature samples are append-only between retention pruning. The sample
-    count and boundary timestamps detect additions/pruning without serializing
-    up to 60,000 observations on every coordinator refresh. A minute bucket
-    preserves rolling-window semantics while avoiding a rebuild every 10 s.
-    """
+def _room_sample_signature(room: dict[str, Any]) -> tuple[Any, ...]:
     samples = room.get("temperature_samples", [])
     first = samples[0] if samples else {}
     last = samples[-1] if samples else {}
     return (
+        len(samples), first.get("time"), last.get("time"),
+        last.get("temperature"), last.get("demand"), last.get("window_open"),
+        last.get("external_heating"), last.get("window_state_known"),
+        last.get("demand_state_known"),
+    )
+
+
+def room_thermal_cache_key(
+    room: dict[str, Any],
+    now: datetime,
+    *,
+    ac_power_sensor_configured: bool = False,
+) -> tuple[Any, ...]:
+    """Key sample-derived trend statistics independently of live room state."""
+    return (
         now.replace(second=0, microsecond=0).isoformat(),
-        len(samples),
-        first.get("time"),
-        last.get("time"),
-        last.get("temperature"),
-        temperature,
-        bool(demand),
+        *_room_sample_signature(room),
         bool(ac_power_sensor_configured),
-        bool(external_heating_active),
-        bool(window_open),
-        bool(window_state_known),
-        bool(window_contact_configured),
-        bool(demand_state_known),
+    )
+
+
+def room_thermal_learning_cache_key(
+    room: dict[str, Any],
+    now: datetime,
+    *,
+    ac_power_sensor_configured: bool = False,
+) -> tuple[Any, ...]:
+    """Key the 30-day learned rates; their rolling cutoff changes once daily."""
+    return (
+        now.date().isoformat(),
+        *_room_sample_signature(room),
+        bool(ac_power_sensor_configured),
     )

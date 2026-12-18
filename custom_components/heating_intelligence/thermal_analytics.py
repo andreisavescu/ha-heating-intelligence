@@ -171,7 +171,7 @@ def room_thermal_learning_cache_key(
 ) -> tuple[Any, ...]:
     """Key the 30-day learned rates; their rolling cutoff changes once daily."""
     return (
-        now.date().isoformat(),
+        now.astimezone(timezone.utc).date().isoformat(),
         *_room_sample_signature(room),
         bool(ac_power_sensor_configured),
     )

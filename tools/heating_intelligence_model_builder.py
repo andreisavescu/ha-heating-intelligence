@@ -80,6 +80,7 @@ def build(export_path: Path, package_dir: Path) -> dict:
     absolute_module = __import__(package + ".absolute_thermal_identification", fromlist=["x"])
     capacity_module = __import__(package + ".stage3_thermal_capacity", fromlist=["x"])
     gain_module = __import__(package + ".stage6_gain_model", fromlist=["x"])
+    learning_module = __import__(package + ".validated_learning", fromlist=["x"])
 
     start = datetime.fromisoformat(manifest["history_start"].replace("Z", "+00:00"))
     end = datetime.fromisoformat(manifest["history_end"].replace("Z", "+00:00"))
@@ -120,6 +121,10 @@ def build(export_path: Path, package_dir: Path) -> dict:
     # Stage 6 is recalculated offline from the exported historical samples.
     # The live Stage 5 slab model is retained as its physical-prior/heat-delivery
     # context; its estimated values are not promoted to measurements.
+    created_at = datetime.now(timezone.utc).isoformat()
+    validated_learning = learning_module.build_validated_learning_state(
+        None, response, created_at
+    )
     gain = gain_module.build_stage6_gain_model(
         samples,
         anchors,
@@ -134,7 +139,7 @@ def build(export_path: Path, package_dir: Path) -> dict:
     return {
         "format": "heating_intelligence_calibrated_model",
         "format_version": 1,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": created_at,
         "source_export": {
             "format_version": manifest.get("format_version"),
             "created_at": manifest.get("created_at"),
@@ -144,6 +149,7 @@ def build(export_path: Path, package_dir: Path) -> dict:
             "entity_count": manifest.get("entity_count"),
             "sample_count": manifest.get("sample_count"),
         },
+        "validated_learning": validated_learning,
         "identification": {
             "dataset": dataset,
             "multizone_response": response,

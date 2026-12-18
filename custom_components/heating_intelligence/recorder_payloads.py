@@ -50,6 +50,28 @@ def limit_recorder_attributes(attributes: dict, max_bytes: int = OVERVIEW_ATTRIB
     return compact
 
 
+BOILER_EXPERIMENT_ATTRIBUTE_KEYS = (
+    "boiler_meter_interval_input_kwh", "boiler_meter_interval_useful_heat_kwh",
+    "boiler_meter_interval_seconds", "boiler_allocation_status",
+    "boiler_meter_sync_count", "boiler_last_meter_sync",
+    "boiler_meter_reset_detected", "boiler_meter_reset_count",
+    "boiler_efficiency_assumption", "boiler_gas_energy_factor_kwh_m3",
+    "boiler_calibration_factor", "boiler_modulation_calibration_status",
+    "boiler_calibration_daily_status", "boiler_calibration_daily_reason",
+    "boiler_heating_season", "boiler_energy_model_note",
+)
+
+
+def compact_boiler_experiment_attributes(data: dict) -> dict:
+    """Return scalar diagnostics only; retained ledgers stay in persistent storage."""
+    return {
+        key: data[key] for key in BOILER_EXPERIMENT_ATTRIBUTE_KEYS
+        if key in data and (
+            data[key] is None or isinstance(data[key], (str, int, float, bool))
+        )
+    }
+
+
 # Fixed sensor slots allow payloads to grow without silently losing later chunks.
 DIAGNOSTIC_PAYLOAD_PARTS = 16
 # The overview contains per-room temperature and demand history. The current

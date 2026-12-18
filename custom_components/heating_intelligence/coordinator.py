@@ -23,13 +23,12 @@ from .solar_gains import estimate_solar_gains
 from .floor_efficiency import build_floor_performance, weather_normalised_efficiency
 from .house_assessment import build_house_assessment, build_configured_construction_snapshot
 from .building_audits import build_house_audit, build_thermal_readiness_audit, build_measurement_audit
-from .envelope_conductance import build_envelope_conductance, build_absolute_anchor_rooms
+from .envelope_conductance import build_envelope_conductance
 from .room_heat_loss import update_ground_temperature_model, build_room_boundary_heat_loss, update_daily_room_heat_loss
 from .indoor_air_quality import build_indoor_air_analysis
 from .thermal_learning import build_room_thermal_model, build_room_thermal_modes, build_house_thermal_model
 from .attic_thermal import build_attic_thermal_analysis
-from .validated_learning import build_validated_learning_state, validated_learning_diagnostics
-from .thermal_storage import build_thermal_storage_response_analysis
+from .validated_learning import validated_learning_diagnostics
 from .ufh_hydraulics import build_ufh_hydraulic_snapshot
 from .occupancy_gains import update_presence_gain
 from .ufh_calibration import build_ufh_topology_audit, build_heat_delivery_calibration
@@ -37,11 +36,9 @@ from .boiler_energy_model import daily_room_energy_for_day, update_boiler_energy
 from .system_history import record_system_sample
 from .pump_countdown import start_deadline, timer_snapshot
 from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_water_return_temperature, update_global_return_temperature_estimate
-from .ventilation_learning import build_ventilation_learning
 from .humidity_ach import build_humidity_ach_estimates
 from .window_ventilation import build_window_ventilation_estimates
 from .ventilation_heat_loss import build_ventilation_heat_loss
-from .retrospective_ventilation import build_retrospective_ventilation_learning
 
 from .const import (
     CONF_DEMAND_ENTITY,
@@ -1286,7 +1283,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         })
         result["system_history"] = self._history.get("system_samples", [])
         finish_stage("audits_and_energy_allocation")
-        finish_stage("physical_model_experiments_offloaded")
         save_due = (
             self._last_history_save_at is None
             or (now - self._last_history_save_at).total_seconds()

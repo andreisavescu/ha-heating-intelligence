@@ -36,6 +36,7 @@ from .recorder_payloads import (
     OVERVIEW_PAYLOAD_PARTS,
     limit_recorder_attributes,
     serialize_payload_chunks,
+    compact_boiler_experiment_attributes,
 )
 
 

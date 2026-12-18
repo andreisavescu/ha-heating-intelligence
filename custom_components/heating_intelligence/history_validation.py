@@ -774,6 +774,7 @@ def build_recorder_calibration_dataset(
             "window": room.get("window_entity"),
             "humidity": room.get("humidity_entity"),
             "co2": room.get("co2_entity"),
+            "presence": room.get("presence_entity"),
         }
 
     def calibration_timeline(entity_id):
@@ -936,8 +937,8 @@ def build_recorder_event_calibration_dataset(
 ) -> dict[str, Any]:
     """Build event-timestamped observations without imposing a synthetic cadence.
 
-    Every configured room-temperature state change contributes an event. Other
-    channels are sampled at their latest genuine Recorder state at that instant
+    Every configured room-temperature, demand, window, humidity, CO2 and presence
+    state change contributes an event. Other channels are sampled at their latest genuine Recorder state at that instant
     and are accepted only within the freshness bound. Each room carries the
     timestamp of its own temperature observation, allowing independent room
     intervals even when another room has no reading.
@@ -951,6 +952,7 @@ def build_recorder_event_calibration_dataset(
             "window": room.get("window_entity"),
             "humidity": room.get("humidity_entity"),
             "co2": room.get("co2_entity"),
+            "presence": room.get("presence_entity"),
         } for room in rooms
     }
     timelines: dict[str, list[tuple[datetime, Any, Any]]] = {}
@@ -985,7 +987,7 @@ def build_recorder_event_calibration_dataset(
     event_stamps = sorted({
         stamp
         for rid in room_fields
-        for field in ("temperature", "demand", "window", "humidity", "co2")
+        for field in ("temperature", "demand", "window", "humidity", "co2", "presence")
         for stamp, raw, _ in timelines.get(f"room:{rid}:{field}", [])
         if first <= stamp <= last and raw not in (None, "unknown", "unavailable")
     })
@@ -999,7 +1001,9 @@ def build_recorder_event_calibration_dataset(
             if index >= 0:
                 source_stamp, raw, unit = points[index]
             age = (stamp - source_stamp).total_seconds() / 60 if source_stamp else None
-            is_latched_control = key.endswith(":demand") or key.endswith(":window")
+            is_latched_control = (
+                key.endswith(":demand") or key.endswith(":window") or key.endswith(":presence")
+            )
             valid = (
                 raw not in (None, "unknown", "unavailable")
                 and (is_latched_control or (age is not None and age <= max_age_minutes))
@@ -1081,7 +1085,7 @@ def build_recorder_event_calibration_dataset(
         "source": "home_assistant_recorder_native_state_change_timestamps",
         "window_start": first.isoformat(),
         "window_end": last.isoformat(),
-        "sampling_method": "union_of_room_temperature_and_demand_window_state_change_timestamps",
+        "sampling_method": "union_of_configured_room_observation_state_change_timestamps",
         "cadence_minutes": None,
         "maximum_input_age_minutes": max_age_minutes,
         "event_sample_count": len(event_stamps),

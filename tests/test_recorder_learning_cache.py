@@ -1,98 +1,32 @@
-"""Regression tests for Recorder-backed learning cache placement."""
-
+"""Regression tests for the offline-only historical identification boundary."""
 import ast
 from pathlib import Path
 
-
-COORDINATOR = (
-    Path(__file__).parents[1]
-    / "custom_components"
-    / "heating_intelligence"
-    / "coordinator.py"
-)
+ROOT = Path(__file__).parents[1]
+COORDINATOR = ROOT / "custom_components" / "heating_intelligence" / "coordinator.py"
+BUILDER = ROOT / "tools" / "heating_intelligence_model_builder.py"
 
 
-def _method(tree, class_name, method_name):
-    cls = next(
-        node for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == class_name
-    )
-    return next(
-        node for node in cls.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == method_name
-    )
-
-
-def _call_name(node):
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-        return node.func.id
-    return None
-
-
-def test_recorder_ventilation_analysis_is_built_only_inside_cache_miss_branch():
-    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
-    method = _method(
-        tree, "HeatingIntelligenceCoordinator",
-        "_apply_physical_model_experiments",
-    )
-    guarded_calls = set()
-    for node in ast.walk(method):
-        if not isinstance(node, ast.If):
-            continue
-        test_source = ast.unparse(node.test)
-        if (
-            "recorder_learning_cache_key" in test_source
-            and "_recorder_learning_cache_key" in test_source
-        ):
-            guarded_calls.update(
-                name for child in ast.walk(node)
-                if (name := _call_name(child)) is not None
-            )
-
-    assert "build_ventilation_learning" in guarded_calls
-    coordinator_source = COORDINATOR.read_text(encoding="utf-8")
-    for removed_symbol in (
-        "build_learning_questions",
-        "build_occupancy_gain_model",
-        "async_answer_learning_question",
-        "learning_answers",
-        "_learning_store",
+def test_recorder_backed_identification_is_not_cached_or_built_by_live_coordinator():
+    source = COORDINATOR.read_text(encoding="utf-8")
+    for retired_runtime_symbol in (
+        "build_ventilation_learning",
+        "build_retrospective_ventilation_learning",
+        "build_stage6_gain_model",
+        "_recorder_learning_cache_key",
+        "_retrospective_ventilation_cache_key",
+        "_stage6_gain_cache_key",
+        "_async_recorder_history_summary",
     ):
-        assert removed_symbol not in coordinator_source
+        assert retired_runtime_symbol not in source
 
 
-def test_retrospective_ventilation_rebuild_is_guarded_by_its_cache_key():
-    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
-    method = _method(
-        tree, "HeatingIntelligenceCoordinator",
-        "_apply_physical_model_experiments",
-    )
-    guarded = False
-    for node in ast.walk(method):
-        if not isinstance(node, ast.If):
-            continue
-        if "retrospective_cache_key" in ast.unparse(node.test):
-            guarded = any(
-                _call_name(child) == "build_retrospective_ventilation_learning"
-                for child in ast.walk(node)
-            )
-    assert guarded
-
-
-def test_stage6_recorder_residual_analysis_is_cached_by_its_own_input_key():
-    tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
-    method = _method(
-        tree, "HeatingIntelligenceCoordinator",
-        "_apply_physical_model_experiments",
-    )
-    guarded = False
-    for node in ast.walk(method):
-        if not isinstance(node, ast.If):
-            continue
-        if "stage6_cache_key" in ast.unparse(node.test):
-            guarded = any(
-                _call_name(child) == "build_stage6_gain_model"
-                for child in ast.walk(node)
-            )
-    assert guarded
+def test_offline_builder_keeps_multizone_and_gain_identification():
+    tree = ast.parse(BUILDER.read_text(encoding="utf-8"))
+    calls = {
+        ast.unparse(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+    }
+    assert any(name.endswith("build_multizone_response_identification") for name in calls)
+    assert any(name.endswith("build_stage6_gain_model") for name in calls)

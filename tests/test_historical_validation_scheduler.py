@@ -54,7 +54,6 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
         "boiler_energy_and_ufh_slab_model",
         
         "audits_and_energy_allocation",
-        "physical_model_experiments_offloaded",
         "dashboard_snapshot_materialization",
     }
     assert expected_stages <= set(
@@ -104,18 +103,22 @@ def test_room_analytics_runs_in_executor_and_dashboard_assembly_stays_local():
         )
 
 
-def test_physical_model_experiments_copy_config_entry_options_safely():
+def test_historical_recorder_identification_is_not_part_of_live_coordinator():
     tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
     coordinator = next(
         node for node in tree.body
         if isinstance(node, ast.ClassDef)
         and node.name == "HeatingIntelligenceCoordinator"
     )
-    method = next(
-        node for node in coordinator.body
-        if isinstance(node, ast.AsyncFunctionDef)
-        and node.name == "_async_apply_physical_model_experiments"
-    )
-    source = ast.unparse(method)
-    assert "options = dict(self.entry.options)" in source
-    assert "copy.deepcopy(self.entry.options)" not in source
+    method_names = {
+        node.name for node in coordinator.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "_async_recorder_history_summary" not in method_names
+    assert "_apply_physical_model_experiments" not in method_names
+    assert "_async_refresh_historical_validation" not in method_names
+
+    live_update = _method(tree, "_async_update_data")
+    source = ast.unparse(live_update)
+    assert "offline_identification_required" in source
+    assert "build_validated_learning_state" not in source

@@ -104,3 +104,53 @@ def validated_learning_diagnostics(state: dict[str, Any]) -> dict[str, Any]:
         "physical_simulation_eligible": False,
         "note": state.get("note"),
     }
+
+def validated_learning_from_calibrated_model(
+    artifact: dict[str, Any],
+    configured_room_ids: set[str] | list[str] | tuple[str, ...],
+    checked_at: str | None = None,
+) -> dict[str, Any]:
+    """Revalidate an offline artifact before accepting normalized room parameters.
+
+    The artifact is treated as untrusted input: only the supported format and
+    version are accepted, only currently configured rooms are considered, and
+    every coefficient is passed through the same holdout/stability gates used
+    for Recorder-derived learning. Absolute conductances, capacities and slab
+    priors are deliberately not promoted by this function.
+    """
+    if not isinstance(artifact, dict):
+        raise ValueError("Calibrated model artifact must be an object")
+    if artifact.get("format") != "heating_intelligence_calibrated_model":
+        raise ValueError("Unsupported calibrated model artifact format")
+    if artifact.get("format_version") != 1:
+        raise ValueError("Unsupported calibrated model artifact version")
+
+    identification = artifact.get("identification")
+    if not isinstance(identification, dict):
+        raise ValueError("Calibrated model artifact is missing identification data")
+    response = identification.get("multizone_response")
+    if not isinstance(response, dict) or not isinstance(response.get("rooms"), dict):
+        raise ValueError("Calibrated model artifact is missing multi-zone room fits")
+
+    allowed_rooms = {str(room_id) for room_id in configured_room_ids}
+    room_fits = {
+        str(room_id): fit
+        for room_id, fit in response["rooms"].items()
+        if str(room_id) in allowed_rooms
+    }
+    if not room_fits:
+        raise ValueError("Calibrated model artifact has no fits for configured rooms")
+
+    timestamp = checked_at or artifact.get("created_at")
+    if not isinstance(timestamp, str) or not timestamp.strip():
+        raise ValueError("Calibrated model artifact is missing its creation timestamp")
+
+    filtered_response = dict(response)
+    filtered_response["rooms"] = room_fits
+    state = build_validated_learning_state(None, filtered_response, timestamp)
+    if not state.get("accepted"):
+        raise ValueError("No configured room fit passed the holdout and coefficient-stability gates")
+    state["source"] = "offline_calibrated_model_artifact"
+    state["source_artifact_version"] = artifact["format_version"]
+    state["physical_simulation_eligible"] = False
+    return state

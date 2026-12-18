@@ -35,8 +35,8 @@ def test_heating_and_coasting_modes_are_learned_from_one_shared_sample_pass():
     )
     assert modes["heating"]["status"] == "available"
     assert modes["coasting"]["status"] == "available"
-    assert modes["heating"]["valid_intervals"] == 6
-    assert modes["coasting"]["valid_intervals"] == 6
+    assert modes["heating"]["valid_intervals"] == 12
+    assert modes["coasting"]["valid_intervals"] == 12
     assert modes["heating"]["rate_c_per_hour"] > 0
     assert modes["coasting"]["rate_c_per_hour"] < 0
 

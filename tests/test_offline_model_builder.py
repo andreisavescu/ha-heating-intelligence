@@ -57,6 +57,8 @@ def test_builder_creates_versioned_artifact_from_export(tmp_path):
         "insufficient_train_or_holdout_history",
     } or result["identification"]["multizone_response"].get("rooms") == {}
     assert "room_parameters" in result["runtime_parameters"]
+    assert result["validated_learning"]["physical_simulation_eligible"] is False
+    assert result["validated_learning"]["accepted_room_count"] == 0
 
 
 def test_builder_rejects_unrecognized_export(tmp_path):

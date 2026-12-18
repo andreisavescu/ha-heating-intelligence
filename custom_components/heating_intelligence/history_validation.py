@@ -1085,7 +1085,7 @@ def build_recorder_event_calibration_dataset(
         "source": "home_assistant_recorder_native_state_change_timestamps",
         "window_start": first.isoformat(),
         "window_end": last.isoformat(),
-        "sampling_method": "union_of_room_temperature_and_demand_window_state_change_timestamps",
+        "sampling_method": "union_of_configured_room_observation_state_change_timestamps",
         "cadence_minutes": None,
         "maximum_input_age_minutes": max_age_minutes,
         "event_sample_count": len(event_stamps),

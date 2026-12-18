@@ -2541,7 +2541,7 @@ def test_event_dataset_uses_actual_temperature_timestamps_and_keeps_rooms_indepe
         start, end, max_age_minutes=90, include_samples=True,
     )
     samples = result["samples"]
-    assert result["sampling_method"] == "union_of_room_temperature_and_demand_window_state_change_timestamps"
+    assert result["sampling_method"] == "union_of_configured_room_observation_state_change_timestamps"
     assert result["event_sample_count"] == 5
     living_rows = [row["rooms"]["living"] for row in samples]
     assert [row["temperature_timestamp"] for row in living_rows if row["temperature_timestamp"]] == [

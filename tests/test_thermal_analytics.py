@@ -101,3 +101,15 @@ def test_record_temperature_sample_prunes_expired_samples():
     MODULE.record_temperature_sample(room, now, 20.5, False, False)
     assert len(room["temperature_samples"]) == 1
     assert room["temperature_samples"][0]["time"] == now.isoformat()
+
+
+def test_room_learning_cache_key_tracks_utc_cutoff_day():
+    local_before_utc_midnight = datetime(
+        2026, 11, 12, 1, 30, tzinfo=timezone(timedelta(hours=2))
+    )
+    local_after_utc_midnight = local_before_utc_midnight + timedelta(hours=1)
+    room = {"temperature_samples": []}
+    assert local_before_utc_midnight.date() == local_after_utc_midnight.date()
+    assert MODULE.room_thermal_learning_cache_key(
+        room, local_before_utc_midnight
+    ) != MODULE.room_thermal_learning_cache_key(room, local_after_utc_midnight)

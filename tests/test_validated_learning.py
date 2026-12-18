@@ -63,3 +63,60 @@ def test_diagnostics_do_not_expose_full_parameter_snapshot():
     assert diagnostics["accepted_rooms"] == ["living"]
     assert "normalized_rates_per_hour" not in diagnostics
     assert diagnostics["physical_simulation_eligible"] is False
+
+def artifact(rooms=None):
+    return {
+        "format": "heating_intelligence_calibrated_model",
+        "format_version": 1,
+        "created_at": "2026-12-18T10:00:00+00:00",
+        "identification": {
+            "multizone_response": {
+                "status": "identified",
+                "rooms": rooms if rooms is not None else {"living": fit(), "unknown_room": fit()},
+            },
+        },
+    }
+
+
+def test_offline_artifact_import_revalidates_only_configured_rooms():
+    state = MODULE.validated_learning_from_calibrated_model(
+        artifact(), {"living"}
+    )
+    assert state["source"] == "offline_calibrated_model_artifact"
+    assert state["source_artifact_version"] == 1
+    assert list(state["accepted"]) == ["living"]
+    assert state["physical_simulation_eligible"] is False
+
+
+def test_offline_artifact_import_rejects_unknown_format_and_version():
+    wrong_format = artifact()
+    wrong_format["format"] = "other"
+    try:
+        MODULE.validated_learning_from_calibrated_model(wrong_format, {"living"})
+        assert False, "expected ValueError"
+    except ValueError as err:
+        assert "format" in str(err)
+
+    wrong_version = artifact()
+    wrong_version["format_version"] = 2
+    try:
+        MODULE.validated_learning_from_calibrated_model(wrong_version, {"living"})
+        assert False, "expected ValueError"
+    except ValueError as err:
+        assert "version" in str(err)
+
+
+def test_offline_artifact_import_rejects_unvalidated_or_unmatched_fits():
+    rejected = artifact({"living": fit(status="holdout_not_better_than_persistence")})
+    try:
+        MODULE.validated_learning_from_calibrated_model(rejected, {"living"})
+        assert False, "expected ValueError"
+    except ValueError as err:
+        assert "passed" in str(err)
+
+    unmatched = artifact({"guest_room": fit()})
+    try:
+        MODULE.validated_learning_from_calibrated_model(unmatched, {"living"})
+        assert False, "expected ValueError"
+    except ValueError as err:
+        assert "configured rooms" in str(err)

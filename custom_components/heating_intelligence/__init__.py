@@ -91,6 +91,25 @@ async def async_setup_entry(hass, entry) -> bool:
         ):
             registry.async_remove(entity.entity_id)
 
+    # Retire physical-identification entities that no longer have a live
+    # Recorder pipeline. The offline Model Builder owns those diagnostics.
+    retired_diagnostic_unique_ids = (
+        f"{DOMAIN}_physical_model_summary",
+        f"{DOMAIN}_physical_model_experiments",
+        f"{DOMAIN}_physical_model_experiments_multizone",
+        f"{DOMAIN}_physical_model_experiments_multizone_part_2",
+        f"{DOMAIN}_physical_model_experiments_diagnostics",
+        f"{DOMAIN}_physical_model_experiments_dataset",
+        f"{DOMAIN}_physical_model_experiments_exclusions",
+        f"{DOMAIN}_physical_model_simulation_audit",
+        f"{DOMAIN}_stage3_thermal_capacity",
+        f"{DOMAIN}_stage6_gain_model",
+    )
+    for unique_id in retired_diagnostic_unique_ids:
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        if entity_id:
+            registry.async_remove(entity_id)
+
     for room in entry.options.get("rooms", []):
         room_id = room.get("id")
         if not room_id:

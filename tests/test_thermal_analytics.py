@@ -43,23 +43,61 @@ def test_temperature_samples_are_sparse_and_retained():
     assert len(room["temperature_samples"]) == 1
 
 
-def test_room_thermal_cache_key_is_stable_within_minute():
+def test_room_thermal_cache_key_tracks_samples_and_minute_not_live_state():
     room = {"temperature_samples": [
         {"time": "2026-11-12T07:00:00+00:00", "temperature": 20.0},
         {"time": "2026-11-12T07:10:00+00:00", "temperature": 20.2},
     ]}
     now = datetime(2026, 11, 12, 7, 10, 5, tzinfo=timezone.utc)
-    kwargs = dict(
-        temperature=20.2, demand=False,
-        ac_power_sensor_configured=False, external_heating_active=False,
-        window_open=False, window_state_known=True,
-        window_contact_configured=True, demand_state_known=True,
-    )
-    first = MODULE.room_thermal_cache_key(room, now, **kwargs)
-    assert MODULE.room_thermal_cache_key(room, now.replace(second=45), **kwargs) == first
-    assert MODULE.room_thermal_cache_key(room, now + timedelta(minutes=1), **kwargs) != first
-    assert MODULE.room_thermal_cache_key(room, now, **{**kwargs, "window_open": True}) != first
+    first = MODULE.room_thermal_cache_key(room, now, ac_power_sensor_configured=False)
+    assert MODULE.room_thermal_cache_key(
+        room, now.replace(second=45), ac_power_sensor_configured=False
+    ) == first
+    assert MODULE.room_thermal_cache_key(
+        room, now + timedelta(minutes=1), ac_power_sensor_configured=False
+    ) != first
     room["temperature_samples"].append(
         {"time": "2026-11-12T07:11:00+00:00", "temperature": 20.4}
     )
-    assert MODULE.room_thermal_cache_key(room, now, **kwargs) != first
+    assert MODULE.room_thermal_cache_key(
+        room, now, ac_power_sensor_configured=False
+    ) != first
+
+
+def test_room_learning_cache_key_changes_only_for_new_samples_or_new_day():
+    room = {"temperature_samples": [
+        {"time": "2026-11-12T07:00:00+00:00", "temperature": 20.0},
+    ]}
+    now = datetime(2026, 11, 12, 7, 10, 5, tzinfo=timezone.utc)
+    first = MODULE.room_thermal_learning_cache_key(room, now)
+    assert MODULE.room_thermal_learning_cache_key(
+        room, now + timedelta(minutes=30)
+    ) == first
+    assert MODULE.room_thermal_learning_cache_key(
+        room, now + timedelta(days=1)
+    ) != first
+
+
+def test_record_temperature_sample_does_not_rebuild_history_when_no_pruning_is_needed():
+    room = {"temperature_samples": [
+        {"time": "2026-11-12T07:00:00+00:00", "temperature": 20.0,
+         "demand": False, "window_open": False},
+    ]}
+    samples = room["temperature_samples"]
+    MODULE.record_temperature_sample(
+        room, datetime(2026, 11, 12, 7, 1, tzinfo=timezone.utc),
+        20.0, False, False,
+    )
+    assert room["temperature_samples"] is samples
+
+
+def test_record_temperature_sample_prunes_expired_samples():
+    now = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
+    expired = now - timedelta(days=401)
+    room = {"temperature_samples": [
+        {"time": expired.isoformat(), "temperature": 20.0,
+         "demand": False, "window_open": False},
+    ]}
+    MODULE.record_temperature_sample(room, now, 20.5, False, False)
+    assert len(room["temperature_samples"]) == 1
+    assert room["temperature_samples"][0]["time"] == now.isoformat()

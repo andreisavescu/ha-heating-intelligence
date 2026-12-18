@@ -71,9 +71,13 @@ def test_import_preserves_previous_accepted_learning():
     updated_artifact["identification"]["multizone_response"]["rooms"]["living"][
         "status"
     ] = "holdout_not_better_than_persistence"
-    with pytest.raises(ValueError, match="passed"):
-        validate_calibrated_model_payload(
-            json.dumps(updated_artifact).encode(),
-            {"living"},
-            previous=previous,
-        )
+    imported = validate_calibrated_model_payload(
+        json.dumps(updated_artifact).encode(),
+        {"living"},
+        previous=previous,
+    )
+    assert imported["accepted"] == previous["accepted"]
+    assert imported["version"] == previous["version"]
+    assert imported["last_rejected_rooms"]["living"] == [
+        "chronological_holdout_not_better_than_persistence"
+    ]

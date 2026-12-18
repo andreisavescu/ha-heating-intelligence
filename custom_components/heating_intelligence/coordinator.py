@@ -120,8 +120,6 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._history: dict = {"pumps": {}, "sync_mismatch_count": 0, "last_sync_result": "unknown"}
         self.ufh_flow_rates: dict[str, float] = {}
         self.ufh_circuit_state: dict[str, dict] = {}
-        self._retrospective_ventilation_cache_key = None
-        self._retrospective_ventilation_cache = None
         self._humidity_ach_samples: list[dict] = []
         self._humidity_ach_last_sample_at = None
         self._envelope_inventory_cache = None

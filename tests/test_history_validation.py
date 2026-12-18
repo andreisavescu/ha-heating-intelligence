@@ -2640,7 +2640,7 @@ def test_event_dataset_includes_room_presence_transitions_and_new_water_side_cha
     )
     samples = dataset["samples"]
     assert len(samples) == 3
-    presence_rows = [row for row in samples if row["rooms"]["room"].get("presence_timestamp") == (start + timedelta(minutes=30)).isoformat()]
+    presence_rows = [row for row in samples if row["timestamp"] == (start + timedelta(minutes=30)).isoformat()]
     assert len(presence_rows) == 1
     assert presence_rows[0]["rooms"]["room"]["presence"] == "on"
     assert presence_rows[0]["channels"]["water_flow_rate"] == 7.5
@@ -2693,7 +2693,7 @@ def test_event_dataset_uses_native_irregular_room_timestamps_and_reaches_fitter(
     )
     samples = dataset.pop("samples")
     assert dataset["status"] == "event_dataset_available"
-    assert dataset["sampling_method"] == "union_of_room_temperature_and_demand_window_state_change_timestamps"
+    assert dataset["sampling_method"] == "union_of_configured_room_observation_state_change_timestamps"
     assert dataset["cadence_minutes"] is None
     assert dataset["event_sample_count"] == len(samples)
     assert dataset["room_temperature_event_counts"]["room_a"] == 41

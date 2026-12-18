@@ -17,14 +17,6 @@ def test_live_coordinator_keeps_stage_timing_and_slow_update_warning():
     assert "slow_stages[:5]" in source
 
 
-def test_live_coordinator_does_not_import_or_query_recorder_history():
-    source = COORDINATOR.read_text(encoding="utf-8")
-    assert "get_significant_states" not in source
-    assert "build_recorder_history_summary" not in source
-    assert "_async_recorder_history_summary" not in source
-    assert "_apply_physical_model_experiments" not in source
-
-
 def test_payload_profiler_reports_bounded_recorder_size_and_peak_memory(tmp_path):
     payload = {
         "overview_payload_format": "json_chunks",

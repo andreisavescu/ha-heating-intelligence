@@ -1,7 +1,6 @@
 """Coordinator for read-only heating state snapshots."""
 from __future__ import annotations
 
-import asyncio
 import copy
 import logging
 import math
@@ -13,7 +12,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -30,9 +28,6 @@ from .room_heat_loss import update_ground_temperature_model, build_room_boundary
 from .indoor_air_quality import build_indoor_air_analysis
 from .thermal_learning import build_room_thermal_model, build_room_thermal_modes, build_house_thermal_model
 from .attic_thermal import build_attic_thermal_analysis
-from .multizone_thermal_model import build_multizone_observation_model
-from .gain_diagnostics import build_gain_diagnostics
-from .multizone_historical_replay import build_multizone_historical_replay
 from .validated_learning import build_validated_learning_state, validated_learning_diagnostics
 from .thermal_storage import build_thermal_storage_response_analysis
 from .ufh_hydraulics import build_ufh_hydraulic_snapshot
@@ -41,29 +36,15 @@ from .ufh_calibration import build_ufh_topology_audit, build_heat_delivery_calib
 from .boiler_energy_model import daily_room_energy_for_day, update_boiler_energy_model
 from .system_history import record_system_sample
 from .pump_countdown import start_deadline, timer_snapshot
-from .absolute_thermal_identification import identify_absolute_room_parameters
-from .stage3_thermal_capacity import build_stage3_thermal_capacity
 from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_water_return_temperature, update_global_return_temperature_estimate
-from .stage6_gain_model import build_stage6_gain_model
 from .ventilation_learning import build_ventilation_learning
 from .humidity_ach import build_humidity_ach_estimates
 from .window_ventilation import build_window_ventilation_estimates
 from .ventilation_heat_loss import build_ventilation_heat_loss
 from .retrospective_ventilation import build_retrospective_ventilation_learning
-from .thermal_experiments import build_physical_model_validation, build_coupled_network_validation
-from .recorder_diagnostics import (
-    RECORDER_HISTORY_ANALYSIS_VERSION,
-    build_recorder_failure_summary,
-    audit_solar_history_metadata,
-    recorder_history_cache_ttl,
-)
-from .history_validation import build_recorder_history_summary, build_recorder_room_response, build_preliminary_room_calibration, build_held_out_room_validation, build_house_effective_rc_calibration, build_recorder_calibration_dataset, build_recorder_event_calibration_dataset, build_multizone_response_identification, build_multizone_physical_calibration_readiness, build_ufh_slab_observability, build_thermal_input_energy_observability, build_thermal_input_room_response_alignment, build_room_level_excitation_identifiability, build_water_side_thermal_output, build_floor_thermal_output_observability, build_floor_room_heat_allocation_inference, build_floor_room_demand_lag_analysis, build_solar_room_response_analysis, build_control_event_inventory
 
-from .identification_constants import MULTIZONE_MINIMUM_TRAIN_INTERVALS, MULTIZONE_MINIMUM_HOLDOUT_INTERVALS
 from .const import (
     CONF_DEMAND_ENTITY,
-    CONF_CALIBRATION_HISTORY_DAYS,
-    DEFAULT_CALIBRATION_HISTORY_DAYS,
     CONF_COMFORT_TARGET_C,
     CONF_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_SOLAR_RADIATION_ENTITY,
@@ -140,21 +121,13 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._window_events: list[dict] = []
         self._window_unsubscribe = None
         self._history: dict = {"pumps": {}, "sync_mismatch_count": 0, "last_sync_result": "unknown"}
-        self._calibration_dataset_samples: list[dict] = []
-        self._identification_dataset_samples: list[dict] = []
         self.ufh_flow_rates: dict[str, float] = {}
         self.ufh_circuit_state: dict[str, dict] = {}
         self._retrospective_ventilation_cache_key = None
         self._retrospective_ventilation_cache = None
         self._humidity_ach_samples: list[dict] = []
         self._humidity_ach_last_sample_at = None
-        self._stage6_gain_cache_key = None
-        self._stage6_gain_cache = None
         self._envelope_inventory_cache = None
-        self._stage3_thermal_capacity_cache_key = None
-        self._stage3_thermal_capacity_cache = None
-        self._coupled_validation_cache_key = None
-        self._coupled_validation_cache = None
         self._last_history_save_at = None
         self._dashboard_data_cache: dict = {}
         self._room_thermal_cache: dict = {}
@@ -290,13 +263,11 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             self._history.setdefault("pumps", {})
             self._history.setdefault("sync_mismatch_count", 0)
             self._history.setdefault("last_sync_result", "unknown")
-            cached_summary = self._history.get("recorder_history_summary")
-            if cached_summary and cached_summary.get("analysis_schema_version") != RECORDER_HISTORY_ANALYSIS_VERSION:
-                # Invalidate persisted analysis produced by older algorithms.
-                # In particular, v0.23.1 changed multizone identification from
-                # aligned samples to native Recorder event timestamps.
-                self._history.pop("recorder_history_summary", None)
-                self._history.pop("recorder_history_checked_at", None)
+            # Recorder identification is an explicit offline workflow now.
+            # Discard legacy live-history payloads instead of loading large,
+            # stale analysis snapshots into the coordinator on every startup.
+            self._history.pop("recorder_history_summary", None)
+            self._history.pop("recorder_history_checked_at", None)
 
     async def _async_update_data(self):
         """Return a snapshot and update pump cycle accounting on state transitions."""
@@ -973,25 +944,16 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         )
         result["efficiency"]["weather_normalised"] = weather_model
         result["thermal_model"] = build_house_thermal_model(learned_room_models, result["efficiency"])
-        validation = self._history.get("recorder_history_summary") or {
-            "status": "pending",
-            "source": "home_assistant_recorder",
-            "note": "Historical thermal validation is running in the background; live monitoring is available.",
+        # Historical identification is run by the offline Model Builder.
+        # The live coordinator exposes only a compact status and any imported,
+        # validation-gated normalized learning diagnostics.
+        result["thermal_model"]["historical_validation"] = {
+            "status": "offline_identification_required",
+            "source": "offline_model_builder",
+            "note": "Export Recorder data and run the offline Model Builder to refresh identification.",
         }
-        result["thermal_model"]["historical_validation"] = validation
-        identification = validation.get("multizone_response_identification", {})
-        learning_state = build_validated_learning_state(
-            self._history.get("validated_calibration_learning"),
-            identification,
-            self._history.get("recorder_history_checked_at") or now.isoformat(),
-        )
-        self._history["validated_calibration_learning"] = learning_state
+        learning_state = self._history.get("validated_calibration_learning") or {}
         result["thermal_model"]["validated_learning"] = validated_learning_diagnostics(learning_state)
-        result["thermal_model"]["historical_validation"]["validated_learning"] = result["thermal_model"]["validated_learning"]
-        house_profile = dict(self.entry.options.get("house_assessment", {}))
-        house_profile["house_effective_rc_calibration"] = (
-            result["thermal_model"]["historical_validation"].get("house_effective_rc_calibration", {})
-        )
         # The final live network is built once, after Stage 5 is available below.
         # Building it here would create an incomplete network and immediately
         # discard it during the post-Stage-5 rebuild.

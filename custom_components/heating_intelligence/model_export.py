@@ -173,13 +173,37 @@ async def async_create_model_export(hass, coordinator) -> bytes:
             "ground_temperature": options.get("ground_temperature_entity"),
             "attic_humidity": options.get("attic_humidity_entity"),
             "outdoor_humidity": options.get("outdoor_humidity_entity"),
+            "dew_point": options.get("dew_point_entity"),
+            "outdoor_pressure": options.get("outdoor_pressure_entity"),
+            "wind_speed": options.get("wind_speed_entity"),
+            "wind_direction": options.get("wind_direction_entity"),
+            "wind_gust": options.get("wind_gust_entity"),
+            "weather": options.get("weather_entity"),
+            "delta_t": options.get("delta_t_entity"),
             "gas_consumption": options.get("gas_consumption_entity"),
+            "heating_gas_consumption": options.get("heating_gas_entity"),
+            "dhw_gas_consumption": options.get("dhw_gas_entity"),
             "water_supply_temperature": options.get("water_temperature_entity"),
             "water_return_temperature": options.get("return_water_temperature_entity"),
             "water_flow_rate": options.get("water_flow_rate_entity"),
+            "ground_floor_thermal_output": options.get("ground_floor_thermal_output_entity"),
+            "upstairs_thermal_output": options.get("upstairs_thermal_output_entity"),
             "ac_power": options.get("ac_power_entity"),
+            "ac_energy": options.get("ac_energy_entity"),
+            "boiler_electricity_power": options.get("electricity_boiler_power_entity"),
+            "boiler_electricity_energy": options.get("electricity_boiler_energy_entity"),
             "boiler_burner": options.get("boiler_burner_entity"),
             "boiler_modulation": options.get("boiler_modulation_entity"),
+            **{
+                f"pump_{pump.get('id', index)}_power": pump.get("power_entity")
+                for index, pump in enumerate(options.get("pumps", []) or [])
+                if pump.get("power_entity")
+            },
+            **{
+                f"pump_{pump.get('id', index)}_energy": pump.get("energy_entity")
+                for index, pump in enumerate(options.get("pumps", []) or [])
+                if pump.get("energy_entity")
+            },
         },
     }
 

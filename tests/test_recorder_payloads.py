@@ -71,3 +71,33 @@ def test_overview_limit_preserves_compact_fields_when_optional_fields_are_remove
     assert result["room_count"] == 9
     assert result["heating_rooms"] == 2
     assert "rooms" not in result
+
+
+def test_boiler_experiment_sensor_attributes_exclude_retained_ledgers():
+    import json
+
+    history = {
+        "boiler_meter_interval_input_kwh": 0.12,
+        "boiler_meter_interval_useful_heat_kwh": 0.108,
+        "boiler_meter_interval_seconds": 60,
+        "boiler_allocation_status": "allocated",
+        "boiler_meter_sync_count": 123,
+        "boiler_last_meter_sync": "2026-12-18T10:00:00+00:00",
+        "boiler_meter_reset_detected": False,
+        "boiler_meter_reset_count": 0,
+        "boiler_efficiency_assumption": 0.9,
+        "boiler_gas_energy_factor_kwh_m3": 10.55,
+        "boiler_calibration_factor": 1.1,
+        "boiler_modulation_calibration_status": "calibrated",
+        "boiler_daily_generated_heat_kwh": {f"2026-12-{day:02d}": 10.0 for day in range(1, 19)},
+        "boiler_daily_room_energy_kwh": {f"2026-12-{day:02d}": {"room": 10.0} for day in range(1, 19)},
+        "boiler_modulation_room_interval_diagnostics": {"room": {"payload": "x" * 20000}},
+        "boiler_energy_model_note": "Compact diagnostic note.",
+    }
+    attributes = MODULE.compact_boiler_experiment_attributes(history)
+    serialized = json.dumps(attributes, ensure_ascii=True, separators=(",", ":"))
+    assert len(serialized.encode("utf-8")) < 2000
+    assert attributes["boiler_allocation_status"] == "allocated"
+    assert "boiler_daily_generated_heat_kwh" not in attributes
+    assert "boiler_daily_room_energy_kwh" not in attributes
+    assert "boiler_modulation_room_interval_diagnostics" not in attributes

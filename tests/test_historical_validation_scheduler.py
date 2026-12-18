@@ -67,7 +67,7 @@ def test_coordinator_logs_named_stage_durations_for_slow_updates():
     assert "stages=%s" in source
 
 
-def test_room_analytics_and_dashboard_materialization_run_in_executor():
+def test_room_analytics_runs_in_executor_and_dashboard_assembly_stays_local():
     tree = ast.parse(COORDINATOR.read_text(encoding="utf-8"))
     live_update = _method(tree, "_async_update_data")
     dispatches = [
@@ -80,20 +80,17 @@ def test_room_analytics_and_dashboard_materialization_run_in_executor():
         and call.args[0].id == "_build_room_analytics"
         for call in dispatches
     )
-    assert any(
+    assert not any(
         call.args and isinstance(call.args[0], ast.Name)
         and call.args[0].id == "_build_overview_attributes"
         for call in dispatches
     )
-    for function_name in (
-        "room_statistics", "thermal_statistics", "build_room_thermal_model",
-        "_build_overview_attributes",
-    ):
-        assert not any(
-            isinstance(node, ast.Call)
-            and ast.unparse(node.func).endswith(function_name)
-            for node in ast.walk(live_update)
-        ), f"{function_name} must not run synchronously in the coordinator"
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_build_overview_attributes"
+        for node in ast.walk(live_update)
+    )
 
     worker = next(
         node for node in tree.body

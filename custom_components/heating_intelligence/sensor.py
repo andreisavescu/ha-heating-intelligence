@@ -36,6 +36,7 @@ from .recorder_payloads import (
     OVERVIEW_PAYLOAD_PARTS,
     limit_recorder_attributes,
     serialize_payload_chunks,
+    compact_boiler_experiment_attributes,
 )
 
 
@@ -296,7 +297,10 @@ class BoilerExperimentSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         data = self.coordinator.data.get("boiler_energy_experiment", {})
-        return {**data, **_calculation_attributes(self.metric)}
+        return {
+            **compact_boiler_experiment_attributes(data),
+            **_calculation_attributes(self.metric),
+        }
 
 
 class BoilerExperimentDiagnosticSensor(HouseDeviceMixin, CoordinatorEntity, SensorEntity):

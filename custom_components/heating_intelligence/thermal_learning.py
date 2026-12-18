@@ -13,12 +13,13 @@ MIN_INTERVALS = 6
 MIN_SPAN_HOURS = 2.0
 
 
-def _learn_mode(
-    samples: list[dict[str, Any]], now: datetime, demand: bool,
+def build_room_thermal_modes(
+    samples: list[dict[str, Any]], now: datetime,
     require_external_flag: bool = False,
-) -> dict[str, Any]:
-    """Learn only from adjacent samples in the same mode with windows closed."""
+) -> dict[str, dict[str, Any]]:
+    """Learn heating and coasting rates from one parsed, sorted sample pass."""
     cutoff = now.astimezone(timezone.utc) - timedelta(days=LEARNING_DAYS)
+    now_utc = now.astimezone(timezone.utc)
     points = []
     for item in samples:
         try:
@@ -28,67 +29,86 @@ def _learn_mode(
             continue
         if not math.isfinite(temperature):
             continue
-        if cutoff <= stamp <= now.astimezone(timezone.utc):
-            external_heating = bool(item.get("external_heating", False)) or (require_external_flag and "external_heating" not in item)
-            points.append((stamp, temperature, bool(item.get("demand")), bool(item.get("window_open")), external_heating, bool(item.get("window_state_known", False)), bool(item.get("demand_state_known", "demand" in item))))
+        if cutoff <= stamp <= now_utc:
+            external_heating = bool(item.get("external_heating", False)) or (
+                require_external_flag and "external_heating" not in item
+            )
+            points.append((
+                stamp, temperature, bool(item.get("demand")),
+                bool(item.get("window_open")), external_heating,
+                bool(item.get("window_state_known", False)),
+                bool(item.get("demand_state_known", "demand" in item)),
+            ))
     points.sort(key=lambda point: point[0])
-
-    eligible = [point for point in points if point[2] == demand and not point[3] and not point[4] and point[5] and point[6]]
     excluded_external = sum(1 for point in points if point[4])
-    rates = []
-    index = 0
-    while index < len(points) - 1:
-        first = points[index]
-        first_valid = first[2] == demand and not first[3] and not first[4] and first[5]
-        if not first_valid:
-            index += 1
-            continue
-        paired = False
-        cursor = index + 1
-        while cursor < len(points):
-            second = points[cursor]
-            second_valid = second[2] == demand and not second[3] and not second[4] and second[5]
-            if not second_valid:
-                break
-            minutes = (second[0] - first[0]).total_seconds() / 60
-            if minutes > MAX_INTERVAL_MINUTES:
-                break
-            if minutes >= MIN_INTERVAL_MINUTES:
-                rates.append((second[1] - first[1]) / (minutes / 60))
-                index = cursor
-                paired = True
-                break
-            cursor += 1
-        if not paired:
-            index += 1
-    span = (eligible[-1][0] - eligible[0][0]).total_seconds() / 3600 if len(eligible) > 1 else 0
-    if len(rates) < MIN_INTERVALS or span < MIN_SPAN_HOURS:
+
+    def learn_mode(demand: bool) -> dict[str, Any]:
+        eligible = [
+            point for point in points
+            if point[2] == demand and not point[3] and not point[4]
+            and point[5] and point[6]
+        ]
+        rates = []
+        index = 0
+        while index < len(points) - 1:
+            first = points[index]
+            first_valid = first[2] == demand and not first[3] and not first[4] and first[5]
+            if not first_valid:
+                index += 1
+                continue
+            paired = False
+            cursor = index + 1
+            while cursor < len(points):
+                second = points[cursor]
+                second_valid = (
+                    second[2] == demand and not second[3]
+                    and not second[4] and second[5]
+                )
+                if not second_valid:
+                    break
+                minutes = (second[0] - first[0]).total_seconds() / 60
+                if minutes > MAX_INTERVAL_MINUTES:
+                    break
+                if minutes >= MIN_INTERVAL_MINUTES:
+                    rates.append((second[1] - first[1]) / (minutes / 60))
+                    index = cursor
+                    paired = True
+                    break
+                cursor += 1
+            if not paired:
+                index += 1
+        span = (
+            (eligible[-1][0] - eligible[0][0]).total_seconds() / 3600
+            if len(eligible) > 1 else 0
+        )
+        if len(rates) < MIN_INTERVALS or span < MIN_SPAN_HOURS:
+            return {
+                "status": "learning", "confidence": 0,
+                "sample_count": len(eligible), "valid_intervals": len(rates),
+                "excluded_external_heating_samples": excluded_external,
+                "span_hours": round(span, 1), "rate_c_per_hour": None,
+                "noise_c_per_hour": None,
+                "note": f"Needs at least {MIN_INTERVALS} valid non-overlapping intervals spanning {MIN_SPAN_HOURS:g} hours, with a valid demand state and a configured, available window contact confirming closed windows.",
+            }
+        rate = median(rates)
+        noise = median([abs(value - rate) for value in rates])
+        confidence = round(
+            100 * min(1, len(rates) / 36)
+            * min(1, span / 24) * max(.15, 1 - noise / .35)
+        )
         return {
-            "status": "learning",
-            "confidence": 0,
+            "status": "available",
+            "confidence": max(5, min(95, confidence)),
             "sample_count": len(eligible),
             "valid_intervals": len(rates),
             "excluded_external_heating_samples": excluded_external,
             "span_hours": round(span, 1),
-            "rate_c_per_hour": None,
-            "noise_c_per_hour": None,
-            "note": f"Needs at least {MIN_INTERVALS} valid non-overlapping intervals spanning {MIN_SPAN_HOURS:g} hours, with a valid demand state and a configured, available window contact confirming closed windows.",
+            "rate_c_per_hour": round(rate, 3),
+            "noise_c_per_hour": round(noise, 3),
+            "note": "Median temperature-change rate from consecutive observations with a configured closed-window contact and no detected or unclassified AC heating in this mode, learned over a rolling 30-day window.",
         }
-    rate = median(rates)
-    noise = median([abs(value - rate) for value in rates])
-    confidence = round(100 * min(1, len(rates) / 36) * min(1, span / 24) * max(.15, 1 - noise / .35))
-    return {
-        "status": "available",
-        "confidence": max(5, min(95, confidence)),
-        "sample_count": len(eligible),
-        "valid_intervals": len(rates),
-        "excluded_external_heating_samples": excluded_external,
-        "span_hours": round(span, 1),
-        "rate_c_per_hour": round(rate, 3),
-        "noise_c_per_hour": round(noise, 3),
-        "note": "Median temperature-change rate from consecutive observations with a configured closed-window contact and no detected or unclassified AC heating in this mode, learned over a rolling 30-day window.",
-    }
 
+    return {"heating": learn_mode(True), "coasting": learn_mode(False)}
 
 def build_room_thermal_model(
     room_history: dict[str, Any], now: datetime, current_temperature: float | None,
@@ -96,11 +116,15 @@ def build_room_thermal_model(
     external_heating_active: bool = False, window_open: bool = False,
     window_state_known: bool = True, window_contact_configured: bool = False,
     demand_state_known: bool = True,
+    learned_modes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Learn measured heating/coasting rates from persisted room observations."""
+    """Build the live room model from cached sample-derived heating/coasting rates."""
     samples = room_history.get("temperature_samples", [])
-    heating = _learn_mode(samples, now, True, ac_power_sensor_configured)
-    coasting = _learn_mode(samples, now, False, ac_power_sensor_configured)
+    modes = learned_modes or build_room_thermal_modes(
+        samples, now, ac_power_sensor_configured
+    )
+    heating = modes["heating"]
+    coasting = modes["coasting"]
     selected = heating if demand else coasting
     result: dict[str, Any] = {
         "status": "external_heat_filter_active" if external_heating_active else "demand_state_unknown" if not demand_state_known else "window_contact_not_configured" if not window_contact_configured else "window_state_unknown" if not window_state_known else "window_open" if window_open else selected["status"] if current_temperature is not None else "waiting_for_temperature",

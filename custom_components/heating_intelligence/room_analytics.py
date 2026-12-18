@@ -147,11 +147,12 @@ def room_statistics(room: dict[str, Any], now: datetime) -> dict[str, Any]:
     def sum_daily(start: date) -> tuple[float, int]:
         seconds = 0.0
         cycles = 0
-        for key, values in daily.items():
-            day = date.fromisoformat(key)
-            if start <= day <= today:
-                seconds += float(values.get("demand_seconds", 0.0))
-                cycles += int(values.get("cycles_started", 0))
+        # Look up only the dates in the requested period instead of reparsing
+        # the full 400-day ledger three times on every coordinator refresh.
+        for offset in range((today - start).days + 1):
+            values = daily.get((start + timedelta(days=offset)).isoformat(), {})
+            seconds += float(values.get("demand_seconds", 0.0))
+            cycles += int(values.get("cycles_started", 0))
         return seconds, cycles
 
     today_seconds, today_cycles = sum_daily(today)
@@ -159,12 +160,22 @@ def room_statistics(room: dict[str, Any], now: datetime) -> dict[str, Any]:
     month_seconds, month_cycles = sum_daily(month_start)
 
     def cycle_metrics(start: date) -> tuple[float | None, float | None, float | None]:
-        durations = [
-            float(item["duration_seconds"])
-            for item in room.get("cycles", [])
-            if date.fromisoformat(item["start_date"]) >= start
-            and date.fromisoformat(item["start_date"]) <= today
-        ]
+        durations = []
+        start_key = start.isoformat()
+        today_key = today.isoformat()
+        # Completed cycles are appended chronologically; stop once the weekly
+        # boundary is crossed instead of parsing up to 2,000 retained cycles.
+        for item in reversed(room.get("cycles", [])):
+            day_key = item.get("start_date")
+            if not day_key:
+                continue
+            if day_key < start_key:
+                break
+            if day_key <= today_key:
+                try:
+                    durations.append(float(item["duration_seconds"]))
+                except (KeyError, TypeError, ValueError):
+                    continue
         if not durations:
             return None, None, None
         return (

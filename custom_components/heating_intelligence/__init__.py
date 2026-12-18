@@ -298,5 +298,62 @@ def _async_register_model_export_view(hass) -> None:
                 },
             )
 
+        async def post(self, request, entry_id):
+            """Import a calibrated JSON artifact as validation-gated candidate learning."""
+            coordinator = hass.data.get(DOMAIN, {}).get(entry_id)
+            if coordinator is None:
+                return web.Response(status=404, text="Heating Intelligence entry not found")
+            if request.content_type != "application/json":
+                return web.Response(status=415, text="Upload a calibrated model as application/json")
+
+            try:
+                from .model_import import MAX_CALIBRATED_MODEL_BYTES, validate_calibrated_model_payload
+                from .validated_learning import validated_learning_diagnostics
+
+                # Read at most one byte over the hard limit; never buffer an
+                # unbounded upload into Home Assistant memory.
+                payload = await request.content.read(MAX_CALIBRATED_MODEL_BYTES + 1)
+                learning = validate_calibrated_model_payload(
+                    payload,
+                    {
+                        str(room.get("id"))
+                        for room in coordinator.entry.options.get("rooms", [])
+                        if room.get("id")
+                    },
+                    previous=coordinator._history.get("validated_calibration_learning"),
+                )
+            except ValueError as err:
+                return web.Response(status=400, text=str(err))
+            except Exception as err:
+                _LOGGER.exception(
+                    "Unable to import Heating Intelligence model (entry=%s, type=%s)",
+                    entry_id,
+                    type(err).__name__,
+                )
+                return web.Response(
+                    status=500,
+                    text=f"Unable to import model ({type(err).__name__}); check the Home Assistant log",
+                )
+
+            coordinator._history["validated_calibration_learning"] = learning
+            await coordinator._store.async_save(coordinator._history)
+
+            # Publish diagnostics only. Imported normalized G/C coefficients
+            # are retained as validated candidates and are not promoted into
+            # physical solver parameters or absolute conductances.
+            current = dict(coordinator.data or {})
+            thermal_model = dict(current.get("thermal_model") or {})
+            thermal_model["validated_learning"] = validated_learning_diagnostics(learning)
+            current["thermal_model"] = thermal_model
+            coordinator.async_set_updated_data(current)
+
+            return web.json_response({
+                "status": "imported",
+                "accepted_rooms": sorted((learning.get("accepted") or {}).keys()),
+                "model_version": learning.get("version", 0),
+                "physical_simulation_eligible": False,
+                "solver_parameter_promotion": "withheld_pending_independent_physical_validation",
+            })
+
     hass.http.register_view(HeatingIntelligenceModelExportView())
     hass.data[f"_{DOMAIN}_model_export_view_registered"] = True

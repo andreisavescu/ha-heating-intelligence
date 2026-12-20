@@ -37,6 +37,7 @@ from .recorder_payloads import (
     limit_recorder_attributes,
     serialize_payload_chunks,
     compact_boiler_experiment_attributes,
+    limit_diagnostic_attributes,
 )
 
 
@@ -618,10 +619,10 @@ class UFHHydraulicAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity)
 
     @property
     def extra_state_attributes(self):
-        return {
+        return limit_diagnostic_attributes({
             "audit": self.coordinator.data.get("ufh_topology_audit", {}),
             "heat_delivery_calibration": self.coordinator.data.get("heat_delivery_calibration", {}),
-        }
+        })
 
 
 
@@ -1990,7 +1991,9 @@ class HouseAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return self.coordinator.data.get("house_audit", {})
+        return limit_diagnostic_attributes(
+            self.coordinator.data.get("house_audit", {})
+        )
 
 
 class ThermalReadinessAuditSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):
@@ -2037,7 +2040,9 @@ class EnvelopeConductanceSensor(AuditDeviceMixin, CoordinatorEntity, SensorEntit
 
     @property
     def extra_state_attributes(self):
-        return self.coordinator.data.get("envelope_conductance", {})
+        return limit_diagnostic_attributes(
+            self.coordinator.data.get("envelope_conductance", {})
+        )
 
 
 class PhysicalModelSummarySensor(AuditDeviceMixin, CoordinatorEntity, SensorEntity):

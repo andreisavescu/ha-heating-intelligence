@@ -101,3 +101,33 @@ def test_boiler_experiment_sensor_attributes_exclude_retained_ledgers():
     assert "boiler_daily_generated_heat_kwh" not in attributes
     assert "boiler_daily_room_energy_kwh" not in attributes
     assert "boiler_modulation_room_interval_diagnostics" not in attributes
+
+
+
+def test_diagnostic_attributes_are_capped_and_report_omitted_sections():
+    import json
+
+    attributes = {
+        "status": "complete",
+        "configured_circuits": 16,
+        "configured_rooms": 10,
+        "audit": {"rooms": {f"room_{i}": {"detail": "x" * 2500} for i in range(10)}},
+        "heat_delivery_calibration": {"days": [{"detail": "y" * 3000} for _ in range(8)]},
+    }
+    result = MODULE.limit_diagnostic_attributes(attributes)
+    encoded = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    assert len(encoded) <= 15_000
+    assert result["status"] == "complete"
+    assert result["configured_circuits"] == 16
+    assert result["recorder_attributes_truncated"] is True
+    assert result["recorder_omitted_sections"]
+
+
+def test_diagnostic_attributes_preserve_full_small_audit():
+    attributes = {
+        "status": "complete",
+        "configured_circuits": 16,
+        "circuits": {"circuit_1": {"flow_l_min": 1.2}},
+    }
+    result = MODULE.limit_diagnostic_attributes(attributes)
+    assert result == attributes

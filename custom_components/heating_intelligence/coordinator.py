@@ -1296,10 +1296,12 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
         dashboard_snapshot = dict(result)
         dashboard_started = time.perf_counter()
-        # This is lightweight dictionary assembly over the completed snapshot.
-        # Sending it through HA's shared executor adds queue latency without
-        # offloading meaningful CPU work.
-        dashboard_attributes = _build_overview_attributes(dashboard_snapshot)
+        # Overview materialization can traverse large per-room histories and
+        # diagnostics. Keep that CPU work off Home Assistant's event loop so
+        # coordinator refreshes cannot block WebSocket traffic and UI updates.
+        dashboard_attributes = await self.hass.async_add_executor_job(
+            _build_overview_attributes, dashboard_snapshot
+        )
         dashboard_duration = time.perf_counter() - dashboard_started
         if dashboard_duration >= 1.0:
             _LOGGER.warning(

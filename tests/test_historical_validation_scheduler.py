@@ -74,14 +74,20 @@ def test_room_analytics_and_dashboard_materialization_run_in_executor():
         if isinstance(call, ast.Call)
         and ast.unparse(call.func).endswith("async_add_executor_job")
     ]
+    # Both jobs are wrapped so executor queue wait and worker time can
+    # be measured independently. The wrapped callable is the second argument.
     assert any(
-        call.args and isinstance(call.args[0], ast.Name)
-        and call.args[0].id == "_build_room_analytics"
+        len(call.args) >= 2 and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "_run_timed_executor_call"
+        and isinstance(call.args[1], ast.Name)
+        and call.args[1].id == "_build_room_analytics"
         for call in dispatches
     )
     assert any(
-        call.args and isinstance(call.args[0], ast.Name)
-        and call.args[0].id == "_build_overview_attributes"
+        len(call.args) >= 2 and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "_run_timed_executor_call"
+        and isinstance(call.args[1], ast.Name)
+        and call.args[1].id == "_build_overview_attributes"
         for call in dispatches
     )
 

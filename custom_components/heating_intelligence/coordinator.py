@@ -607,20 +607,32 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 "daily_demand_seconds": 0,
                 "demand_history": [{"start": item.get("start"), "end": item.get("end"), "duration_seconds": item.get("duration_seconds")} for item in room_history.get("cycles", []) if item.get("start") and item.get("end")][-150:] + ([{"start": room_history.get("cycle_start"), "end": now_local.isoformat(), "duration_seconds": max(0, (now_local - dt_util.parse_datetime(room_history["cycle_start"])).total_seconds()), "active": True}] if room_history.get("last_demand") is True and room_history.get("cycle_start") else []),
             }
-        room_analytics_started = time.perf_counter()
-        room_analytics, self._room_thermal_cache = await self.hass.async_add_executor_job(
-            _build_room_analytics, room_analytics_inputs, dict(self._room_thermal_cache)
+        room_analytics_submitted = time.perf_counter()
+        (room_analytics, next_room_cache), room_queue_wait, room_worker_time = await self.hass.async_add_executor_job(
+            _run_timed_executor_call,
+            _build_room_analytics,
+            (room_analytics_inputs, dict(self._room_thermal_cache)),
+            room_analytics_submitted,
         )
-        room_analytics_duration = time.perf_counter() - room_analytics_started
-        if room_analytics_duration >= 1.0:
+        self._room_thermal_cache = next_room_cache
+        room_analytics_duration = time.perf_counter() - room_analytics_submitted
+        if room_analytics_duration >= 1.0 or room_worker_time >= 0.75:
+            stage_totals = {}
+            for value in room_analytics.values():
+                for stage, duration in value.get("_profile", {}).items():
+                    stage_totals[stage] = stage_totals.get(stage, 0.0) + duration
             _LOGGER.warning(
-                "Room analytics executor build took %.3fs (rooms=%d, trend_cache=%d/%d hits, learning_cache=%d/%d hits)",
+                "Room analytics executor timing: total=%.3fs queue_wait=%.3fs worker=%.3fs "
+                "(rooms=%d, trend_cache=%d/%d hits, learning_cache=%d/%d hits, stages=%s)",
                 room_analytics_duration,
+                room_queue_wait,
+                room_worker_time,
                 len(room_analytics),
                 sum(1 for value in room_analytics.values() if value.get("thermal_statistics_cache_hit")),
                 len(room_analytics),
                 sum(1 for value in room_analytics.values() if value.get("thermal_learning_cache_hit")),
                 len(room_analytics),
+                ", ".join(f"{name}={duration:.3f}s" for name, duration in sorted(stage_totals.items(), key=lambda item: item[1], reverse=True)),
             )
         for room_id, analysis in room_analytics.items():
             room_snapshot = result["rooms"][room_id]
@@ -1295,18 +1307,20 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         from .sensor import _build_overview_attributes
 
         dashboard_snapshot = dict(result)
-        dashboard_started = time.perf_counter()
-        # Overview materialization can traverse large per-room histories and
-        # diagnostics. Keep that CPU work off Home Assistant's event loop so
-        # coordinator refreshes cannot block WebSocket traffic and UI updates.
-        dashboard_attributes = await self.hass.async_add_executor_job(
-            _build_overview_attributes, dashboard_snapshot
+        dashboard_submitted = time.perf_counter()
+        dashboard_attributes, dashboard_queue_wait, dashboard_worker_time = await self.hass.async_add_executor_job(
+            _run_timed_executor_call,
+            _build_overview_attributes,
+            (dashboard_snapshot,),
+            dashboard_submitted,
         )
-        dashboard_duration = time.perf_counter() - dashboard_started
-        if dashboard_duration >= 1.0:
+        dashboard_duration = time.perf_counter() - dashboard_submitted
+        if dashboard_duration >= 0.75 or dashboard_worker_time >= 0.5:
             _LOGGER.warning(
-                "Dashboard overview materialization took %.3fs (rooms=%d)",
+                "Dashboard overview timing: total=%.3fs queue_wait=%.3fs worker=%.3fs (rooms=%d)",
                 dashboard_duration,
+                dashboard_queue_wait,
+                dashboard_worker_time,
                 len(result.get("rooms", {})),
             )
         dashboard_snapshot.update(dashboard_attributes)
@@ -1331,6 +1345,14 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         return result
 
 
+def _run_timed_executor_call(function, args: tuple, submitted_at: float):
+    """Measure executor queue wait separately from the worker's execution time."""
+    worker_started = time.perf_counter()
+    result = function(*args)
+    worker_finished = time.perf_counter()
+    return result, worker_started - submitted_at, worker_finished - worker_started
+
+
 def _as_float(value):
     try:
         number = float(value)
@@ -1340,30 +1362,38 @@ def _as_float(value):
 
 
 def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) -> tuple[dict, dict]:
-    """Build live room summaries while caching expensive sample-derived work."""
+    """Build live room summaries and expose stage timings for performance diagnosis."""
     results = {}
     next_cache = {}
     thermal_cache = thermal_cache or {}
     for room_id, inputs in room_inputs.items():
+        room_started = time.perf_counter()
         room_history = inputs["history"]
         now = inputs["now"]
         ac_configured = inputs["ac_power_sensor_configured"]
         cached = thermal_cache.get(room_id) or {}
 
+        stage_started = time.perf_counter()
         statistics_key = room_thermal_cache_key(
             room_history, now, ac_power_sensor_configured=ac_configured
         )
+        statistics_key_time = time.perf_counter() - stage_started
         statistics_hit = cached.get("statistics_key") == statistics_key
+        stage_started = time.perf_counter()
         thermal = (
             cached["thermal_statistics"]
             if statistics_hit
             else thermal_statistics(room_history, now)
         )
+        statistics_time = time.perf_counter() - stage_started
 
+        stage_started = time.perf_counter()
         learning_key = room_thermal_learning_cache_key(
             room_history, now, ac_power_sensor_configured=ac_configured
         )
+        learning_key_time = time.perf_counter() - stage_started
         learning_hit = cached.get("learning_key") == learning_key
+        stage_started = time.perf_counter()
         learned_modes = (
             cached["learned_modes"]
             if learning_hit
@@ -1371,7 +1401,9 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
                 room_history.get("temperature_samples", []), now, ac_configured
             )
         )
-        # Apply live sensor values each refresh without rescanning the 30-day history.
+        learning_time = time.perf_counter() - stage_started
+
+        stage_started = time.perf_counter()
         thermal_model = build_room_thermal_model(
             room_history, now, inputs["temperature"], inputs["demand"],
             ac_configured, inputs["external_heating_active"],
@@ -1379,18 +1411,31 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
             inputs["window_contact_configured"], inputs["demand_state_known"],
             learned_modes=learned_modes,
         )
+        thermal_model_time = time.perf_counter() - stage_started
+
         next_cache[room_id] = {
             "statistics_key": statistics_key,
             "thermal_statistics": thermal,
             "learning_key": learning_key,
             "learned_modes": learned_modes,
         }
+        stage_started = time.perf_counter()
+        statistics = room_statistics(room_history, now)
+        room_statistics_time = time.perf_counter() - stage_started
         results[room_id] = {
-            "statistics": room_statistics(room_history, now),
+            "statistics": statistics,
             "thermal": thermal,
             "thermal_model": thermal_model,
             "thermal_statistics_cache_hit": statistics_hit,
             "thermal_learning_cache_hit": learning_hit,
+            "_profile": {
+                "cache_key_build": statistics_key_time + learning_key_time,
+                "thermal_statistics": statistics_time,
+                "thermal_learning": learning_time,
+                "thermal_model_build": thermal_model_time,
+                "room_statistics": room_statistics_time,
+                "room_total": time.perf_counter() - room_started,
+            },
         }
     return results, next_cache
 

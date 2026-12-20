@@ -799,6 +799,20 @@ class DiagnosticPayloadPartSensor(AuditDeviceMixin, CoordinatorEntity, SensorEnt
             "payload_json_chunk": chunk,
         }
 
+def _build_timed_heating_insights(data: dict) -> dict:
+    """Build insights and log their contribution to dashboard materialization."""
+    started = time.perf_counter()
+    insights = build_heating_insights(data)
+    duration = time.perf_counter() - started
+    if duration >= 0.1:
+        _LOGGER.warning(
+            "Heating insights build took %.3fs (rooms=%d)",
+            duration,
+            len(data.get("rooms", {})),
+        )
+    return insights
+
+
 def _build_overview_attributes(data: dict) -> dict:
     """Build the complete overview-card payload once per coordinator snapshot."""
     rooms = data.get("rooms", {})
@@ -841,7 +855,7 @@ def _build_overview_attributes(data: dict) -> dict:
         "floor_analysis": data.get("floor_analysis", {}),
         "floor_performance": data.get("floor_performance", {}),
         "efficiency": data.get("efficiency", {}),
-        "insights": build_heating_insights(data),
+        "insights": _build_timed_heating_insights(data),
         "predictions": data.get("predictions", {}),
         "energy_history": data.get("energy_history", [])[-14:],
         "system_history": data.get("system_history", [])[-14:],

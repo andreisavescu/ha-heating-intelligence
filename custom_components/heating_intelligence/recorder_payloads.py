@@ -50,6 +50,59 @@ def limit_recorder_attributes(attributes: dict, max_bytes: int = OVERVIEW_ATTRIB
     return compact
 
 
+def limit_diagnostic_attributes(
+    attributes: dict, max_bytes: int = 15_000
+) -> dict:
+    """Bound diagnostic entity attributes while retaining useful scalar summaries.
+
+    Detailed nested audit structures remain in coordinator data for live
+    dashboard/API consumers. Recorder-facing entity attributes retain the
+    compact top-level summary and explicitly report which nested sections
+    were omitted to stay below Home Assistant's 16 KiB limit.
+    """
+    result = dict(attributes)
+
+    def serialized_size(value: dict) -> int:
+        return len(json.dumps(
+            value,
+            ensure_ascii=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8"))
+
+    omitted = []
+    nested_keys = sorted(
+        (
+            key for key, value in result.items()
+            if isinstance(value, (dict, list, tuple))
+        ),
+        key=lambda key: serialized_size({key: result[key]}),
+        reverse=True,
+    )
+    for key in nested_keys:
+        if serialized_size(result) <= max_bytes:
+            break
+        result.pop(key, None)
+        omitted.append(key)
+
+    if omitted:
+        result["recorder_attributes_truncated"] = True
+        result["recorder_omitted_sections"] = omitted
+
+    if serialized_size(result) > max_bytes:
+        # Defensive fallback for unexpectedly large scalar/string attributes.
+        result = {
+            key: value for key, value in result.items()
+            if key not in {"recorder_omitted_sections"}
+            and isinstance(value, (str, int, float, bool, type(None)))
+        }
+        result["recorder_attributes_truncated"] = True
+        result["recorder_omitted_sections"] = omitted + ["oversized_scalar_fields"]
+    if serialized_size(result) > max_bytes:
+        raise ValueError("Compact diagnostic attributes exceed Recorder limit")
+    return result
+
+
 BOILER_EXPERIMENT_ATTRIBUTE_KEYS = (
     "boiler_meter_interval_input_kwh", "boiler_meter_interval_useful_heat_kwh",
     "boiler_meter_interval_seconds", "boiler_allocation_status",

@@ -43,6 +43,64 @@ def test_temperature_samples_are_sparse_and_retained():
     assert len(room["temperature_samples"]) == 1
 
 
+def test_temperature_history_is_fifty_days_and_prunes_when_sensor_is_unavailable():
+    now = datetime(2026, 12, 29, 7, 0, tzinfo=timezone.utc)
+    expired = now - timedelta(days=51)
+    retained = now - timedelta(days=49)
+    room = {"temperature_samples": [
+        {"time": expired.isoformat(), "temperature": 20.0,
+         "demand": False, "window_open": False},
+        {"time": retained.isoformat(), "temperature": 20.1,
+         "demand": False, "window_open": False},
+    ]}
+
+    assert MODULE.RETENTION_DAYS == 50
+    MODULE.record_temperature_sample(room, now, None, False, False)
+
+    assert [item["time"] for item in room["temperature_samples"]] == [
+        retained.isoformat()
+    ]
+
+
+def test_heating_response_uses_only_the_latest_twenty_responses_in_fifty_days():
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+    samples = []
+
+    def add(stamp, temperature, demand):
+        samples.append({
+            "time": stamp.isoformat(),
+            "temperature": temperature,
+            "demand": demand,
+            "window_open": False,
+            "external_heating": False,
+            "window_state_known": True,
+            "demand_state_known": True,
+        })
+
+    # This older 60-minute response must fall outside the 50-day window.
+    old_start = now - timedelta(days=51)
+    add(old_start, 20.0, False)
+    add(old_start + timedelta(minutes=1), 20.0, True)
+    add(old_start + timedelta(minutes=61), 20.5, True)
+    add(old_start + timedelta(minutes=62), 20.5, False)
+
+    # Twenty recent cycles each respond in ten minutes.
+    cursor = now - timedelta(hours=12)
+    for index in range(20):
+        baseline = 21.0 + index * 0.01
+        add(cursor, baseline, False)
+        add(cursor + timedelta(minutes=1), baseline, True)
+        add(cursor + timedelta(minutes=11), baseline + 0.5, True)
+        add(cursor + timedelta(minutes=12), baseline + 0.5, False)
+        cursor += timedelta(minutes=30)
+
+    stats = MODULE.thermal_statistics(
+        {"temperature_samples": samples}, now
+    )
+    assert stats["heating_response_minutes"] == 10.0
+    assert stats["heating_response_samples"] == 20
+
+
 def test_room_thermal_cache_key_tracks_samples_and_minute_not_live_state():
     room = {"temperature_samples": [
         {"time": "2026-11-12T07:00:00+00:00", "temperature": 20.0},
@@ -93,7 +151,7 @@ def test_record_temperature_sample_does_not_rebuild_history_when_no_pruning_is_n
 
 def test_record_temperature_sample_prunes_expired_samples():
     now = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
-    expired = now - timedelta(days=401)
+    expired = now - timedelta(days=51)
     room = {"temperature_samples": [
         {"time": expired.isoformat(), "temperature": 20.0,
          "demand": False, "window_open": False},

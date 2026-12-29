@@ -44,7 +44,11 @@ from .validated_learning import validated_learning_diagnostics
 from .ufh_hydraulics import build_ufh_hydraulic_snapshot
 from .occupancy_gains import update_presence_gain
 from .ufh_calibration import build_ufh_topology_audit, build_heat_delivery_calibration
-from .boiler_energy_model import daily_room_energy_for_day, update_boiler_energy_model
+from .boiler_energy_model import (
+    daily_room_energy_for_day,
+    modulation_output_kw,
+    update_boiler_energy_model,
+)
 from .system_history import record_system_sample
 from .pump_countdown import start_deadline, timer_snapshot
 from .stage5_ufh_slab_model import build_stage5_ufh_slab_model, build_estimated_water_return_temperature, update_global_return_temperature_estimate
@@ -289,7 +293,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
     def _configured_entity_ids(self) -> list[str]:
         """Collect configured HA entity IDs without depending on optional fields."""
         entity_ids: set[str] = set()
-        pattern = re.compile(r"[a-z_][a-z0-9_]*\\.[a-z0-9_]+")
+        pattern = re.compile(r"[a-z_][a-z0-9_]*\.[a-z0-9_]+")
 
         def visit(value):
             if isinstance(value, dict):
@@ -1267,6 +1271,13 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         result["additional_building_heat_flow"] = additional_building_heat_flow
 
         attic_boundary_temperature = result.get("attic_thermal", {}).get("attic_temperature")
+        # Capture the previous piecewise-constant heat-flow state before
+        # refreshing the current snapshot. Its values are integrated over the
+        # elapsed interval; the newly calculated state applies from now onward.
+        previous_heat_loss = self._derived_stage_cache.get("room_heat_loss_base")
+        previous_building_flow = self._derived_stage_cache.get(
+            "additional_building_heat_flow_base"
+        )
         heat_loss_input_key = (
             tuple(sorted(
                 (
@@ -1294,20 +1305,20 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             self._derived_stage_cache["room_heat_loss_base"]
         )
         heat_loss_elapsed = 0.0
-        if (
-            self._last_heat_loss_accounted_at is not None
-            and self._last_heat_loss_local_date == local_date
-        ):
+        if self._last_heat_loss_accounted_at is not None:
+            if self._last_heat_loss_local_date == local_date:
+                interval_start = self._last_heat_loss_accounted_at
+            else:
+                # A maintenance tick can straddle midnight. Integrate only
+                # the portion of the elapsed interval belonging to this day.
+                interval_start = now_local.replace(
+                    hour=0, minute=0, second=0, microsecond=0
+                )
             heat_loss_elapsed = max(
-                0.0,
-                (now_local - self._last_heat_loss_accounted_at).total_seconds(),
+                0.0, (now_local - interval_start).total_seconds()
             )
         # Integrate the previous piecewise-constant heat-flow snapshot over the
         # elapsed interval, then publish its daily ledger alongside current W.
-        previous_heat_loss = self._derived_stage_cache.get("room_heat_loss_base")
-        previous_building_flow = self._derived_stage_cache.get(
-            "additional_building_heat_flow_base"
-        )
         accounting_heat_loss = copy.deepcopy(
             previous_heat_loss if previous_heat_loss is not None else current_room_heat_loss
         )
@@ -1429,13 +1440,9 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 )
                 for circuit_id, circuit in boiler_circuits.items()
             )),
-            tuple(sorted(
-                (
-                    str(room_id), room.get("demand"), room.get("temperature"),
-                    room.get("floor"), room.get("area_m2"),
-                )
-                for room_id, room in boiler_rooms.items()
-            )),
+            # Flow-weight allocation only needs the set of known room IDs;
+            # ordinary room temperature/demand changes do not affect it.
+            tuple(sorted(str(room_id) for room_id in boiler_rooms)),
         )
         previous_boiler_at = self._derived_stage_cache.get("boiler_model_at")
         boiler_elapsed = (
@@ -1456,6 +1463,16 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         if boiler_due:
             # The estimator integrates the preceding interval (capped internally
             # at 90s), so active work is serviced by the 30-second scheduler.
+            # Cache the modulation-to-kW mapping separately; room temperature
+            # changes must not cause this calculation to run again.
+            if (
+                self._derived_stage_cache.get("modulation_input_percent")
+                != modulation_percent
+            ):
+                self._derived_stage_cache["modulation_input_percent"] = modulation_percent
+                self._derived_stage_cache["modulation_output_kw"] = modulation_output_kw(
+                    modulation_percent
+                )
             result["boiler_energy_experiment"] = update_boiler_energy_model(
                 self._history,
                 heating_gas_m3,
@@ -1468,6 +1485,7 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                 float(self.entry.options.get(CONF_GAS_ENERGY_FACTOR, 10.55)),
                 float(self.entry.options.get(CONF_BOILER_EFFICIENCY, 0.90)),
                 now_local,
+                output_kw_override=self._derived_stage_cache.get("modulation_output_kw"),
             )
             self._derived_stage_cache["boiler_input_key"] = boiler_input_key
             self._derived_stage_cache["boiler_energy_experiment"] = result["boiler_energy_experiment"]

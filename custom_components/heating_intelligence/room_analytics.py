@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 
-HISTORY_DAYS = 400
+HISTORY_DAYS = 50
 MAX_CYCLE_RECORDS = 2000
 
 
@@ -126,8 +126,8 @@ def update_room_history(
 
     room["last_demand"] = active
 
-    # Keep a little more than one year so calendar-week/month summaries work
-    # across year boundaries without unbounded daily history.
+    # Keep a rolling 50-day demand ledger. This covers the current calendar
+    # month and week; long-term identification uses separately exported Recorder data.
     cutoff = now.date() - timedelta(days=HISTORY_DAYS)
     room["daily"] = {
         key: value
@@ -148,7 +148,7 @@ def room_statistics(room: dict[str, Any], now: datetime) -> dict[str, Any]:
         seconds = 0.0
         cycles = 0
         # Look up only the dates in the requested period instead of reparsing
-        # the full 400-day ledger three times on every coordinator refresh.
+        # the retained daily ledger three times on every coordinator refresh.
         for offset in range((today - start).days + 1):
             values = daily.get((start + timedelta(days=offset)).isoformat(), {})
             seconds += float(values.get("demand_seconds", 0.0))

@@ -16,15 +16,21 @@ MIN_SPAN_HOURS = 2.0
 def build_room_thermal_modes(
     samples: list[dict[str, Any]], now: datetime,
     require_external_flag: bool = False,
+    parsed_samples: list[dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Learn heating and coasting rates from one parsed, sorted sample pass."""
     cutoff = now.astimezone(timezone.utc) - timedelta(days=LEARNING_DAYS)
     now_utc = now.astimezone(timezone.utc)
     points = []
-    for item in samples:
+    source = parsed_samples if parsed_samples is not None else samples
+    for item in source:
         try:
-            stamp = datetime.fromisoformat(item["time"]).astimezone(timezone.utc)
-            temperature = float(item["temperature"])
+            if parsed_samples is not None:
+                stamp = item["_dt"]
+                temperature = float(item["_temp"])
+            else:
+                stamp = datetime.fromisoformat(item["time"]).astimezone(timezone.utc)
+                temperature = float(item["temperature"])
         except (KeyError, TypeError, ValueError):
             continue
         if not math.isfinite(temperature):

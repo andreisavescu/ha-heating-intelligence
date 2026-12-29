@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-RETENTION_DAYS = 400
+RETENTION_DAYS = 50
 SAMPLE_INTERVAL_SECONDS = 600
 MAX_SAMPLES = 60000
 
@@ -15,26 +15,25 @@ def record_temperature_sample(
     window_state_known: bool = True, demand_state_known: bool = True,
 ) -> None:
     """Retain sparse raw observations for later thermal analysis."""
-    if temperature is None:
-        return
     samples = room.setdefault("temperature_samples", [])
     stamp = now.astimezone(timezone.utc)
-    last = samples[-1] if samples else None
-    last_time = datetime.fromisoformat(last["time"]) if last else None
-    changed_enough = last is None or abs(float(last["temperature"]) - temperature) >= 0.15
-    due = last_time is None or (stamp - last_time).total_seconds() >= SAMPLE_INTERVAL_SECONDS
-    if changed_enough or due or (last and (last["demand"] != demand or last["window_open"] != window_open or last.get("external_heating", False) != external_heating or last.get("window_state_known", True) != window_state_known or last.get("demand_state_known", True) != demand_state_known)):
-        samples.append({
-            "time": stamp.isoformat(),
-            "temperature": round(temperature, 3),
-            "demand": bool(demand),
-            "window_open": bool(window_open),
-            "external_heating": bool(external_heating),
-            "window_state_known": bool(window_state_known),
-            "demand_state_known": bool(demand_state_known),
-        })
+    if temperature is not None:
+        last = samples[-1] if samples else None
+        last_time = datetime.fromisoformat(last["time"]) if last else None
+        changed_enough = last is None or abs(float(last["temperature"]) - temperature) >= 0.15
+        due = last_time is None or (stamp - last_time).total_seconds() >= SAMPLE_INTERVAL_SECONDS
+        if changed_enough or due or (last and (last["demand"] != demand or last["window_open"] != window_open or last.get("external_heating", False) != external_heating or last.get("window_state_known", True) != window_state_known or last.get("demand_state_known", True) != demand_state_known)):
+            samples.append({
+                "time": stamp.isoformat(),
+                "temperature": round(temperature, 3),
+                "demand": bool(demand),
+                "window_open": bool(window_open),
+                "external_heating": bool(external_heating),
+                "window_state_known": bool(window_state_known),
+                "demand_state_known": bool(demand_state_known),
+            })
     # Samples are append-only and timestamp-ordered. Avoid reparsing the entire
-    # 400-day history on every coordinator refresh; prune only when needed.
+    # 50-day history on every coordinator refresh; prune only when needed.
     cutoff = stamp - timedelta(days=RETENTION_DAYS)
     prune = len(samples) > MAX_SAMPLES
     if samples and not prune:
@@ -187,7 +186,7 @@ def room_thermal_learning_cache_key(
     *,
     ac_power_sensor_configured: bool = False,
 ) -> tuple[Any, ...]:
-    """Key the 30-day learned rates; their rolling cutoff changes once daily."""
+    """Key the 50-day learned rates; their rolling cutoff changes once daily."""
     return (
         now.astimezone(timezone.utc).date().isoformat(),
         *_room_sample_signature(room),

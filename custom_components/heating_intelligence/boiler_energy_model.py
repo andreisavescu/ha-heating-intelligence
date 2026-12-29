@@ -36,6 +36,11 @@ def _modulation_output_kw(modulation_percent: float | None) -> float | None:
     )
 
 
+def modulation_output_kw(modulation_percent: float | None) -> float | None:
+    """Public helper for the live modulation-to-output conversion."""
+    return _modulation_output_kw(modulation_percent)
+
+
 
 def daily_room_energy_for_day(daily_ledger: Any, day_key: str) -> dict[str, float]:
     """Return numeric room allocations for one day, tolerating one legacy date wrapper.
@@ -88,6 +93,8 @@ def update_boiler_energy_model(
     gas_kwh_per_m3: float = DEFAULT_GAS_KWH_PER_M3,
     boiler_efficiency: float = DEFAULT_BOILER_EFFICIENCY,
     now: datetime | None = None,
+    *,
+    output_kw_override: float | None = None,
 ) -> dict[str, Any]:
     """Estimate output from modulation alone, then calibrate it against heating gas.
 
@@ -231,7 +238,11 @@ def update_boiler_energy_model(
     calibration = max(0.0, float(state.get("calibration_factor", 1.0)))
     # Modulation is the sole live firing/output signal. Burner status is deliberately
     # excluded because its state transition can lag modulation by ~30 seconds.
-    output_kw = _modulation_output_kw(modulation_percent)
+    output_kw = (
+        max(0.0, float(output_kw_override))
+        if output_kw_override is not None
+        else _modulation_output_kw(modulation_percent)
+    )
     calibrated_output_kw = output_kw * calibration if output_kw is not None else None
     modulation_energy = (
         output_kw * interval / 3600.0

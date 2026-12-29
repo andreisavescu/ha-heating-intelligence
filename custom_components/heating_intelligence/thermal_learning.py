@@ -6,7 +6,7 @@ import math
 from statistics import median
 from typing import Any
 
-LEARNING_DAYS = 30
+LEARNING_DAYS = 50
 MIN_INTERVAL_MINUTES = 5
 MAX_INTERVAL_MINUTES = 45
 MIN_INTERVALS = 6
@@ -111,7 +111,7 @@ def build_room_thermal_modes(
             "span_hours": round(span, 1),
             "rate_c_per_hour": round(rate, 3),
             "noise_c_per_hour": round(noise, 3),
-            "note": "Median temperature-change rate from consecutive observations with a configured closed-window contact and no detected or unclassified AC heating in this mode, learned over a rolling 30-day window.",
+            "note": "Median temperature-change rate from consecutive observations with a configured closed-window contact and no detected or unclassified AC heating in this mode, learned over a rolling 50-day window.",
         }
 
     return {"heating": learn_mode(True), "coasting": learn_mode(False)}

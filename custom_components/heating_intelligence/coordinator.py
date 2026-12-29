@@ -286,9 +286,19 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         # continues reading the legacy payload exactly as before.
         try:
             await self._operational_store.async_save(self._operational_history_snapshot())
+        except Exception:
+            _LOGGER.exception(
+                "Unable to flush Heating Intelligence operational state during unload"
+            )
+        # Attempt the legacy-format flush independently. Even if the additive
+        # operational store is unavailable, the previous release should still
+        # receive the latest compatible history snapshot.
+        try:
             await self._store.async_save(self._history)
         except Exception:
-            _LOGGER.exception("Unable to flush Heating Intelligence history during unload")
+            _LOGGER.exception(
+                "Unable to flush legacy Heating Intelligence history during unload"
+            )
 
     def _configured_entity_ids(self) -> list[str]:
         """Collect configured HA entity IDs without depending on optional fields."""

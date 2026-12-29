@@ -104,7 +104,7 @@ if __name__ == "__main__":
 class TestConfiguredEntityIdPattern(unittest.TestCase):
     def test_entity_id_pattern_matches_home_assistant_ids(self) -> None:
         import re
-        pattern = re.compile(r"[a-z_][a-z0-9_]*\\.[a-z0-9_]+")
+        pattern = re.compile(r"[a-z_][a-z0-9_]*\.[a-z0-9_]+")
         self.assertTrue(pattern.fullmatch("sensor.boiler_modulation"))
         self.assertTrue(pattern.fullmatch("binary_sensor.heating_demand"))
         self.assertFalse(pattern.fullmatch("not_an_entity"))

@@ -56,8 +56,8 @@ def _sample_is_retained(item: dict[str, Any], cutoff: datetime) -> bool:
         return False
 
 
-def _samples(room: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
-    cutoff = now.astimezone(timezone.utc) - timedelta(days=RETENTION_DAYS)
+def parse_temperature_samples(room: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse append-only room observations once for reuse by trend and learning code."""
     valid = []
     for item in room.get("temperature_samples", []):
         try:
@@ -65,14 +65,27 @@ def _samples(room: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
             value = float(item["temperature"])
         except (KeyError, TypeError, ValueError):
             continue
-        if stamp >= cutoff:
-            valid.append({**item, "_dt": stamp, "_temp": value})
+        valid.append({**item, "_dt": stamp, "_temp": value})
     return valid
 
 
-def thermal_statistics(room: dict[str, Any], now: datetime) -> dict[str, Any]:
+def _samples(room: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
+    cutoff = now.astimezone(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    return [
+        item for item in parse_temperature_samples(room)
+        if item["_dt"] >= cutoff
+    ]
+
+
+def thermal_statistics(
+    room: dict[str, Any],
+    now: datetime,
+    parsed_samples: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Calculate temperature trends, heating response and heat retention."""
-    samples = _samples(room, now)
+    cutoff = now.astimezone(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    source = parsed_samples if parsed_samples is not None else parse_temperature_samples(room)
+    samples = [item for item in source if item["_dt"] >= cutoff]
     now_utc = now.astimezone(timezone.utc)
     latest = samples[-1] if samples else None
 
@@ -147,6 +160,11 @@ def _room_sample_signature(room: dict[str, Any]) -> tuple[Any, ...]:
         last.get("external_heating"), last.get("window_state_known"),
         last.get("demand_state_known"),
     )
+
+
+def room_thermal_sample_cache_key(room: dict[str, Any]) -> tuple[Any, ...]:
+    """Return the append-only sample signature used by parsed-data caches."""
+    return _room_sample_signature(room)
 
 
 def room_thermal_cache_key(

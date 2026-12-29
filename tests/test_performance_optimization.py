@@ -18,6 +18,9 @@ from custom_components.heating_intelligence.thermal_analytics import (
 from custom_components.heating_intelligence.thermal_learning import (
     build_room_thermal_modes,
 )
+from custom_components.heating_intelligence.boiler_energy_model import (
+    modulation_output_kw,
+)
 
 
 class TestIncrementalThermalAnalytics(unittest.TestCase):
@@ -62,6 +65,15 @@ class TestIncrementalThermalAnalytics(unittest.TestCase):
         self.assertNotEqual(before, room_thermal_sample_cache_key(self.room))
 
 
+class TestModulationOutputCacheFunction(unittest.TestCase):
+    def test_modulation_to_output_mapping(self) -> None:
+        self.assertIsNone(modulation_output_kw(None))
+        self.assertEqual(modulation_output_kw(0), 0.0)
+        self.assertEqual(modulation_output_kw(10), 3.2)
+        self.assertEqual(modulation_output_kw(40), 10.0)
+        self.assertEqual(modulation_output_kw(120), 25.0)
+
+
 class TestBoundedSystemHistory(unittest.TestCase):
     def test_five_minute_retention_capacity(self) -> None:
         self.assertEqual(SAMPLE_INTERVAL_SECONDS, 300)
@@ -87,3 +99,12 @@ class TestBoundedSystemHistory(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestConfiguredEntityIdPattern(unittest.TestCase):
+    def test_entity_id_pattern_matches_home_assistant_ids(self) -> None:
+        import re
+        pattern = re.compile(r"[a-z_][a-z0-9_]*\\.[a-z0-9_]+")
+        self.assertTrue(pattern.fullmatch("sensor.boiler_modulation"))
+        self.assertTrue(pattern.fullmatch("binary_sensor.heating_demand"))
+        self.assertFalse(pattern.fullmatch("not_an_entity"))

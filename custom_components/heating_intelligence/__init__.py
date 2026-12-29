@@ -257,7 +257,7 @@ def _async_register_dashboard_websocket(hass, websocket_api) -> None:
             connection.send_error(msg["id"], "not_ready", "Heating Intelligence data is not ready")
             return
 
-        # The coordinator materializes this once per 10-second snapshot.
+        # The coordinator materializes this once per event-driven snapshot.
         # Avoid copying/rebuilding the large overview contract for each card
         # request on Home Assistant's event loop.
         snapshot = getattr(coordinator, "_dashboard_data_cache", None)

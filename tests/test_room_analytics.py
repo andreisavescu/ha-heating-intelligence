@@ -125,6 +125,33 @@ def test_long_observation_gap_does_not_inflate_active_cycle():
 
 
 
+def test_room_daily_demand_history_is_limited_to_fifty_days():
+    now = dt("2026-12-29T12:00:00")
+    expired_day = (now.date() - __import__("datetime").timedelta(days=51)).isoformat()
+    retained_day = (now.date() - __import__("datetime").timedelta(days=49)).isoformat()
+    history = {"rooms": {
+        "office": {
+            "last_demand": False,
+            "cycle_start": None,
+            "total_cycles": 4,
+            "daily": {
+                expired_day: {"demand_seconds": 120, "cycles_started": 1},
+                retained_day: {"demand_seconds": 240, "cycles_started": 2},
+            },
+            "cycles": [],
+        }
+    }}
+
+    room = update_room_history(
+        history, "office", False, None, now, now
+    )
+
+    assert ROOM_ANALYTICS.HISTORY_DAYS == 50
+    assert expired_day not in room["daily"]
+    assert retained_day in room["daily"]
+    assert room["total_cycles"] == 4
+
+
 def test_retained_completed_demand_cycles_are_bounded():
     history = {}
     start = dt("2026-11-12T00:00:00")

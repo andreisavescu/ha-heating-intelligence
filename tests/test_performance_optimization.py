@@ -81,7 +81,7 @@ class TestBoundedSystemHistory(unittest.TestCase):
 
     def test_append_prunes_only_oldest_samples_and_preserves_other_history(self) -> None:
         now = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
-        start = now - timedelta(seconds=(MAX_SAMPLES - 1) * SAMPLE_INTERVAL_SECONDS)
+        start = now - timedelta(seconds=MAX_SAMPLES * SAMPLE_INTERVAL_SECONDS)
         samples = [
             {"time": (start + timedelta(seconds=index * SAMPLE_INTERVAL_SECONDS)).isoformat()}
             for index in range(MAX_SAMPLES)

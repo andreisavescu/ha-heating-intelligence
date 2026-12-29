@@ -121,7 +121,9 @@ def update_efficiency_history(
     env = {key: _number((readings.get(key) or {}).get("value"))
            for key in ("outdoor_temperature", "solar_radiation", "delta_t", "indoor_temperature")}
     previous_delta_t = _number(history.get("last_delta_t"))
-    if previous_delta_t is not None and env["delta_t"] is not None and 0 < elapsed_seconds <= 90 and not continuity_gap:
+    if previous_delta_t is not None and env["delta_t"] is not None and 0 < elapsed_seconds <= 300 and not continuity_gap:
+        # State-driven updates may be separated by the five-minute idle
+        # maintenance tick. Retain the previous delta-T over that interval.
         # Split the final sampling interval at local midnight. Otherwise the
         # first refresh after midnight would assign the entire interval to
         # the new day instead of the day in which most of it occurred.

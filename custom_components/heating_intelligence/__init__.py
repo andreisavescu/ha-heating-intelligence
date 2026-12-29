@@ -63,6 +63,9 @@ async def async_setup_entry(hass, entry) -> bool:
     await coordinator.async_load_history()
     coordinator.async_start_window_tracking()
     await coordinator.async_refresh()
+    # Subscribe after the initial snapshot so startup cannot queue a duplicate
+    # event-driven refresh while the first coordinator update is running.
+    coordinator.async_start_state_tracking()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
     registry = er.async_get(hass)
@@ -254,7 +257,7 @@ def _async_register_dashboard_websocket(hass, websocket_api) -> None:
             connection.send_error(msg["id"], "not_ready", "Heating Intelligence data is not ready")
             return
 
-        # The coordinator materializes this once per 10-second snapshot.
+        # The coordinator materializes this once per event-driven snapshot.
         # Avoid copying/rebuilding the large overview contract for each card
         # request on Home Assistant's event loop.
         snapshot = getattr(coordinator, "_dashboard_data_cache", None)

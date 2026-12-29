@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import math
 SAMPLE_INTERVAL_SECONDS = 300
 RETENTION_DAYS = 30
-MAX_SAMPLES = RETENTION_DAYS * 24 * 60
+MAX_SAMPLES = RETENTION_DAYS * 24 * 60 // (SAMPLE_INTERVAL_SECONDS // 60)
 def _finite(value):
     try:
         number = float(value)
@@ -12,7 +12,7 @@ def _finite(value):
     except (TypeError, ValueError):
         return None
 def record_system_sample(history: dict, now: datetime, snapshot: dict) -> list[dict]:
-    """Store one compact system snapshot per minute and retain 30 days."""
+    """Store one compact system snapshot every five minutes and retain 30 days."""
     samples = history.setdefault("system_samples", [])
     if samples:
         try:
@@ -42,12 +42,22 @@ def record_system_sample(history: dict, now: datetime, snapshot: dict) -> list[d
     }
     samples.append(sample)
     cutoff = now - timedelta(days=RETENTION_DAYS)
-    retained = []
-    for item in samples:
+    # Samples are appended chronologically. Inspect only the oldest entries
+    # until the retention boundary is reached; avoid reparsing the whole list
+    # on every new five-minute sample.
+    first_retained = 0
+    while first_retained < len(samples):
         try:
-            if datetime.fromisoformat(item["time"]) >= cutoff:
-                retained.append(item)
+            sample_time = datetime.fromisoformat(samples[first_retained]["time"])
         except (KeyError, TypeError, ValueError):
+            first_retained += 1
             continue
-    history["system_samples"] = retained[-MAX_SAMPLES:]
-    return history["system_samples"]
+        if sample_time >= cutoff:
+            break
+        first_retained += 1
+    if first_retained:
+        del samples[:first_retained]
+    if len(samples) > MAX_SAMPLES:
+        del samples[:-MAX_SAMPLES]
+    history["system_samples"] = samples
+    return samples

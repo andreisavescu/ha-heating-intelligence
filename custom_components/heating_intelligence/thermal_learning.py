@@ -6,7 +6,7 @@ import math
 from statistics import median
 from typing import Any
 
-LEARNING_DAYS = 30
+LEARNING_DAYS = 50
 MIN_INTERVAL_MINUTES = 5
 MAX_INTERVAL_MINUTES = 45
 MIN_INTERVALS = 6
@@ -16,15 +16,21 @@ MIN_SPAN_HOURS = 2.0
 def build_room_thermal_modes(
     samples: list[dict[str, Any]], now: datetime,
     require_external_flag: bool = False,
+    parsed_samples: list[dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Learn heating and coasting rates from one parsed, sorted sample pass."""
     cutoff = now.astimezone(timezone.utc) - timedelta(days=LEARNING_DAYS)
     now_utc = now.astimezone(timezone.utc)
     points = []
-    for item in samples:
+    source = parsed_samples if parsed_samples is not None else samples
+    for item in source:
         try:
-            stamp = datetime.fromisoformat(item["time"]).astimezone(timezone.utc)
-            temperature = float(item["temperature"])
+            if parsed_samples is not None:
+                stamp = item["_dt"]
+                temperature = float(item["_temp"])
+            else:
+                stamp = datetime.fromisoformat(item["time"]).astimezone(timezone.utc)
+                temperature = float(item["temperature"])
         except (KeyError, TypeError, ValueError):
             continue
         if not math.isfinite(temperature):
@@ -105,7 +111,7 @@ def build_room_thermal_modes(
             "span_hours": round(span, 1),
             "rate_c_per_hour": round(rate, 3),
             "noise_c_per_hour": round(noise, 3),
-            "note": "Median temperature-change rate from consecutive observations with a configured closed-window contact and no detected or unclassified AC heating in this mode, learned over a rolling 30-day window.",
+            "note": "Median temperature-change rate from consecutive observations with a configured closed-window contact and no detected or unclassified AC heating in this mode, learned over a rolling 50-day window.",
         }
 
     return {"heating": learn_mode(True), "coasting": learn_mode(False)}

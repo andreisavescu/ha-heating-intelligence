@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-RETENTION_DAYS = 400
+RETENTION_DAYS = 50
 SAMPLE_INTERVAL_SECONDS = 600
 MAX_SAMPLES = 60000
 
@@ -15,26 +15,25 @@ def record_temperature_sample(
     window_state_known: bool = True, demand_state_known: bool = True,
 ) -> None:
     """Retain sparse raw observations for later thermal analysis."""
-    if temperature is None:
-        return
     samples = room.setdefault("temperature_samples", [])
     stamp = now.astimezone(timezone.utc)
-    last = samples[-1] if samples else None
-    last_time = datetime.fromisoformat(last["time"]) if last else None
-    changed_enough = last is None or abs(float(last["temperature"]) - temperature) >= 0.15
-    due = last_time is None or (stamp - last_time).total_seconds() >= SAMPLE_INTERVAL_SECONDS
-    if changed_enough or due or (last and (last["demand"] != demand or last["window_open"] != window_open or last.get("external_heating", False) != external_heating or last.get("window_state_known", True) != window_state_known or last.get("demand_state_known", True) != demand_state_known)):
-        samples.append({
-            "time": stamp.isoformat(),
-            "temperature": round(temperature, 3),
-            "demand": bool(demand),
-            "window_open": bool(window_open),
-            "external_heating": bool(external_heating),
-            "window_state_known": bool(window_state_known),
-            "demand_state_known": bool(demand_state_known),
-        })
+    if temperature is not None:
+        last = samples[-1] if samples else None
+        last_time = datetime.fromisoformat(last["time"]) if last else None
+        changed_enough = last is None or abs(float(last["temperature"]) - temperature) >= 0.15
+        due = last_time is None or (stamp - last_time).total_seconds() >= SAMPLE_INTERVAL_SECONDS
+        if changed_enough or due or (last and (last["demand"] != demand or last["window_open"] != window_open or last.get("external_heating", False) != external_heating or last.get("window_state_known", True) != window_state_known or last.get("demand_state_known", True) != demand_state_known)):
+            samples.append({
+                "time": stamp.isoformat(),
+                "temperature": round(temperature, 3),
+                "demand": bool(demand),
+                "window_open": bool(window_open),
+                "external_heating": bool(external_heating),
+                "window_state_known": bool(window_state_known),
+                "demand_state_known": bool(demand_state_known),
+            })
     # Samples are append-only and timestamp-ordered. Avoid reparsing the entire
-    # 400-day history on every coordinator refresh; prune only when needed.
+    # 50-day history on every coordinator refresh; prune only when needed.
     cutoff = stamp - timedelta(days=RETENTION_DAYS)
     prune = len(samples) > MAX_SAMPLES
     if samples and not prune:
@@ -56,8 +55,8 @@ def _sample_is_retained(item: dict[str, Any], cutoff: datetime) -> bool:
         return False
 
 
-def _samples(room: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
-    cutoff = now.astimezone(timezone.utc) - timedelta(days=RETENTION_DAYS)
+def parse_temperature_samples(room: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parse append-only room observations once for reuse by trend and learning code."""
     valid = []
     for item in room.get("temperature_samples", []):
         try:
@@ -65,14 +64,27 @@ def _samples(room: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
             value = float(item["temperature"])
         except (KeyError, TypeError, ValueError):
             continue
-        if stamp >= cutoff:
-            valid.append({**item, "_dt": stamp, "_temp": value})
+        valid.append({**item, "_dt": stamp, "_temp": value})
     return valid
 
 
-def thermal_statistics(room: dict[str, Any], now: datetime) -> dict[str, Any]:
+def _samples(room: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
+    cutoff = now.astimezone(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    return [
+        item for item in parse_temperature_samples(room)
+        if item["_dt"] >= cutoff
+    ]
+
+
+def thermal_statistics(
+    room: dict[str, Any],
+    now: datetime,
+    parsed_samples: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Calculate temperature trends, heating response and heat retention."""
-    samples = _samples(room, now)
+    cutoff = now.astimezone(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    source = parsed_samples if parsed_samples is not None else parse_temperature_samples(room)
+    samples = [item for item in source if item["_dt"] >= cutoff]
     now_utc = now.astimezone(timezone.utc)
     latest = samples[-1] if samples else None
 
@@ -149,6 +161,11 @@ def _room_sample_signature(room: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
+def room_thermal_sample_cache_key(room: dict[str, Any]) -> tuple[Any, ...]:
+    """Return the append-only sample signature used by parsed-data caches."""
+    return _room_sample_signature(room)
+
+
 def room_thermal_cache_key(
     room: dict[str, Any],
     now: datetime,
@@ -169,7 +186,7 @@ def room_thermal_learning_cache_key(
     *,
     ac_power_sensor_configured: bool = False,
 ) -> tuple[Any, ...]:
-    """Key the 30-day learned rates; their rolling cutoff changes once daily."""
+    """Key the 50-day learned rates; their rolling cutoff changes once daily."""
     return (
         now.astimezone(timezone.utc).date().isoformat(),
         *_room_sample_signature(room),

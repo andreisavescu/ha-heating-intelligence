@@ -63,6 +63,9 @@ async def async_setup_entry(hass, entry) -> bool:
     await coordinator.async_load_history()
     coordinator.async_start_window_tracking()
     await coordinator.async_refresh()
+    # Subscribe after the initial snapshot so startup cannot queue a duplicate
+    # event-driven refresh while the first coordinator update is running.
+    coordinator.async_start_state_tracking()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
     registry = er.async_get(hass)

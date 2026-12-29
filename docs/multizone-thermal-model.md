@@ -119,7 +119,7 @@ inventing precision.
 
 ## Room response evidence exposed to calibration
 
-Each room node now carries the existing rolling 30-day heating and coasting
+Each room node now carries the existing rolling 50-day heating and coasting
 response rates, their confidence scores and valid interval counts when the
 room learner has enough clean observations. These are observed temperature
 slopes in °C/h, not physical RC parameters.

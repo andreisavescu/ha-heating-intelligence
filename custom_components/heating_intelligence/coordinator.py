@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import logging
 import math
+import re
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -11,12 +12,23 @@ from types import SimpleNamespace
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .room_analytics import demand_is_active, room_statistics, update_room_history
-from .thermal_analytics import record_temperature_sample, room_thermal_cache_key, room_thermal_learning_cache_key, thermal_statistics
+from .thermal_analytics import (
+    parse_temperature_samples,
+    record_temperature_sample,
+    room_thermal_cache_key,
+    room_thermal_learning_cache_key,
+    room_thermal_sample_cache_key,
+    thermal_statistics,
+)
 from .efficiency_analytics import update_efficiency_history, efficiency_statistics
 from .advanced_diagnostics import build_advanced_diagnostics
 from .solar_gains import estimate_solar_gains
@@ -92,7 +104,14 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 RUNNING_THRESHOLD_W = 5
-HISTORY_SAVE_INTERVAL_SECONDS = 60
+# Keep the old v1 history store and schema intact for downgrade compatibility.
+# The large legacy snapshot is mirrored infrequently; operational state is saved
+# separately in a compact store.
+HISTORY_SAVE_INTERVAL_SECONDS = 3600
+OPERATIONAL_SAVE_INTERVAL_SECONDS = 60
+MIN_COORDINATOR_REFRESH_INTERVAL_SECONDS = 30
+ACTIVE_WORK_REFRESH_INTERVAL_SECONDS = 30
+IDLE_MAINTENANCE_INTERVAL_SECONDS = 300
 
 
 def _state_snapshot(hass: HomeAssistant, entity_id: str | None):
@@ -113,24 +132,41 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
+        # The original store name/schema is deliberately retained. Older
+        # integration versions can still read this exact payload on downgrade.
         self._store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_pump_history")
+        self._operational_store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_operational_state")
         self._window_event_store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_window_events")
         self._window_events: list[dict] = []
         self._window_unsubscribe = None
+        self._state_unsubscribe = None
+        self._midnight_unsubscribe = None
+        self._refresh_cancel = None
+        self._active_tick_cancel = None
+        self._active_tick_delay = None
+        self._last_refresh_monotonic = None
+        self._last_operational_save_at = None
+        self._last_history_save_at = None
+        self._first_refresh = True
+        self._last_heat_loss_accounted_at = None
+        self._last_heat_loss_local_date = None
         self._history: dict = {"pumps": {}, "sync_mismatch_count": 0, "last_sync_result": "unknown"}
         self.ufh_flow_rates: dict[str, float] = {}
         self.ufh_circuit_state: dict[str, dict] = {}
         self._humidity_ach_samples: list[dict] = []
         self._humidity_ach_last_sample_at = None
         self._envelope_inventory_cache = None
-        self._last_history_save_at = None
         self._dashboard_data_cache: dict = {}
         self._room_thermal_cache: dict = {}
+        self._derived_stage_cache: dict = {}
+        # There is no blind 10-second polling. State changes drive refreshes;
+        # only active accounting gets a 30-second tick and passive loss
+        # integration gets a five-minute maintenance tick.
         super().__init__(
             hass,
             logger=_LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(seconds=10),
+            update_interval=None,
         )
         # Keep entities safe during startup or a failed first refresh.
         self.data = {
@@ -228,10 +264,163 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         self._schedule_window_state_save()
 
     async def async_shutdown(self) -> None:
-        """Release coordinator-owned state listeners before the entry unloads."""
-        if self._window_unsubscribe is not None:
-            self._window_unsubscribe()
-            self._window_unsubscribe = None
+        """Release listeners and flush both the new mirror and legacy payload."""
+        for attribute in (
+            "_window_unsubscribe",
+            "_state_unsubscribe",
+            "_midnight_unsubscribe",
+            "_refresh_cancel",
+            "_active_tick_cancel",
+        ):
+            cancel = getattr(self, attribute, None)
+            if cancel is not None:
+                cancel()
+                setattr(self, attribute, None)
+        self._active_tick_delay = None
+        # Keep the original v1 store shape current on a clean unload. A rollback
+        # to the previous release ignores the additive operational store and
+        # continues reading the legacy payload exactly as before.
+        try:
+            await self._operational_store.async_save(self._operational_history_snapshot())
+            await self._store.async_save(self._history)
+        except Exception:
+            _LOGGER.exception("Unable to flush Heating Intelligence history during unload")
+
+    def _configured_entity_ids(self) -> list[str]:
+        """Collect configured HA entity IDs without depending on optional fields."""
+        entity_ids: set[str] = set()
+        pattern = re.compile(r"[a-z_][a-z0-9_]*\\.[a-z0-9_]+")
+
+        def visit(value):
+            if isinstance(value, dict):
+                for nested in value.values():
+                    visit(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    visit(nested)
+            elif isinstance(value, str) and pattern.fullmatch(value):
+                entity_ids.add(value)
+
+        visit(dict(self.entry.options))
+        return sorted(entity_ids)
+
+    def async_start_state_tracking(self) -> None:
+        """Start event-driven coordinator updates after the initial snapshot."""
+        if self._state_unsubscribe is not None:
+            return
+        entity_ids = self._configured_entity_ids()
+        if entity_ids:
+            self._state_unsubscribe = async_track_state_change_event(
+                self.hass, entity_ids, self._handle_tracked_state_change
+            )
+        self._midnight_unsubscribe = async_track_time_change(
+            self.hass, self._handle_midnight, hour=0, minute=0, second=5
+        )
+
+    @callback
+    def _handle_tracked_state_change(self, event) -> None:
+        """Coalesce all configured source updates into at most one refresh per 30s."""
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            return
+        if (
+            old_state is not None
+            and old_state.state == new_state.state
+            and old_state.attributes == new_state.attributes
+        ):
+            return
+        self._schedule_coordinator_refresh()
+
+    @callback
+    def _handle_midnight(self, _now) -> None:
+        """Refresh daily counters at local midnight even if no sensor changes."""
+        self._schedule_coordinator_refresh()
+
+    @callback
+    def _schedule_coordinator_refresh(self) -> None:
+        """Apply a global 30-second floor while retaining the latest source state."""
+        if self._refresh_cancel is not None:
+            return
+        if self._last_refresh_monotonic is None:
+            delay = 0.0
+        else:
+            remaining = (
+                MIN_COORDINATOR_REFRESH_INTERVAL_SECONDS
+                - (time.monotonic() - self._last_refresh_monotonic)
+            )
+            delay = max(0.0, remaining)
+        self._refresh_cancel = async_call_later(
+            self.hass, delay, self._run_scheduled_refresh
+        )
+
+    @callback
+    def _run_scheduled_refresh(self, _now) -> None:
+        self._refresh_cancel = None
+        self.hass.async_create_task(self.async_refresh())
+
+    def _active_refresh_interval(self, result: dict) -> int | None:
+        """Return the minimum maintenance cadence required by active accounting."""
+        if any(pump.get("running") for pump in (result.get("pumps") or {}).values()):
+            return ACTIVE_WORK_REFRESH_INTERVAL_SECONDS
+        burner_entity = self.entry.options.get(CONF_BOILER_BURNER_ENTITY)
+        modulation_entity = self.entry.options.get(CONF_BOILER_MODULATION_ENTITY)
+        burner_state = self.hass.states.get(burner_entity) if burner_entity else None
+        modulation_state = self.hass.states.get(modulation_entity) if modulation_entity else None
+        modulation = _as_float(modulation_state.state) if modulation_state else None
+        burner_on = bool(
+            burner_state
+            and burner_state.state.lower() in ("on", "true", "1")
+        )
+        if burner_on or (modulation is not None and modulation > 0):
+            return ACTIVE_WORK_REFRESH_INTERVAL_SECONDS
+        rooms = result.get("rooms") or {}
+        if any(
+            room.get("demand") or room.get("presence_active")
+            for room in rooms.values()
+        ):
+            return ACTIVE_WORK_REFRESH_INTERVAL_SECONDS
+        has_temperature = any(
+            room.get("temperature") is not None for room in rooms.values()
+        )
+        has_outdoor = bool(
+            (result.get("weather", {}).get("outdoor_temperature") or {}).get("value")
+            is not None
+        )
+        if has_temperature and has_outdoor:
+            return IDLE_MAINTENANCE_INTERVAL_SECONDS
+        return None
+
+    @callback
+    def _schedule_active_tick(self, result: dict) -> None:
+        """Schedule only the time-based accounting tick actually required now."""
+        delay = self._active_refresh_interval(result)
+        if delay == self._active_tick_delay and self._active_tick_cancel is not None:
+            return
+        if self._active_tick_cancel is not None:
+            self._active_tick_cancel()
+            self._active_tick_cancel = None
+        self._active_tick_delay = delay
+        if delay is not None:
+            self._active_tick_cancel = async_call_later(
+                self.hass, delay, self._handle_active_tick
+            )
+
+    @callback
+    def _handle_active_tick(self, _now) -> None:
+        self._active_tick_cancel = None
+        self._active_tick_delay = None
+        self._schedule_coordinator_refresh()
+
+    def _operational_history_snapshot(self) -> dict:
+        """Keep a compact operational mirror for fast writes and safe rollback."""
+        return {
+            "pumps": copy.deepcopy(self._history.get("pumps", {})),
+            "last_update": self._history.get("last_update"),
+            "sync_mismatch_count": self._history.get("sync_mismatch_count", 0),
+            "last_sync_result": self._history.get("last_sync_result", "unknown"),
+            "last_sync_delta_seconds": self._history.get("last_sync_delta_seconds"),
+        }
 
     def _get_envelope_inventory(self) -> dict:
         """Build static envelope/material topology once per config-entry lifetime."""
@@ -263,10 +452,24 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             # stale analysis snapshots into the coordinator on every startup.
             self._history.pop("recorder_history_summary", None)
             self._history.pop("recorder_history_checked_at", None)
+        # Overlay the compact mirror when present. This is additive and leaves
+        # all legacy analytics data and keys untouched.
+        operational = await self._operational_store.async_load()
+        if isinstance(operational, dict):
+            for key in (
+                "pumps", "last_update", "sync_mismatch_count",
+                "last_sync_result", "last_sync_delta_seconds",
+            ):
+                if key in operational:
+                    self._history[key] = operational[key]
+        # Do not rewrite the large legacy snapshot immediately at startup.
+        # It is mirrored hourly and on clean unload for downgrade support.
+        self._last_history_save_at = dt_util.utcnow()
 
     async def _async_update_data(self):
         """Return a snapshot and update pump cycle accounting on state transitions."""
         update_started = time.perf_counter()
+        self._last_refresh_monotonic = time.monotonic()
         stage_started = update_started
         stage_timings = {}
 
@@ -288,7 +491,10 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             _LOGGER.warning("Ignoring invalid stored last_update timestamp: %r", last_update)
             previous_update = None
         elapsed = (now - previous_update).total_seconds() if previous_update else 0.0
-        continuity_gap = previous_update is None or elapsed < 0 or elapsed > 90
+        # With change tracking, a long interval while the system is idle is
+        # legitimate. Only the first observation after startup is a continuity
+        # boundary; an active 30-second tick keeps runtime integration bounded.
+        continuity_gap = self._first_refresh or previous_update is None or elapsed < 0
         if continuity_gap:
             elapsed = 0.0
         now_local = dt_util.now()
@@ -623,10 +829,12 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
                     stage_totals[stage] = stage_totals.get(stage, 0.0) + duration
             _LOGGER.warning(
                 "Room analytics executor timing: total=%.3fs queue_wait=%.3fs worker=%.3fs "
-                "(rooms=%d, trend_cache=%d/%d hits, learning_cache=%d/%d hits, stages=%s)",
+                "(rooms=%d, parsed_cache=%d/%d hits, trend_cache=%d/%d hits, learning_cache=%d/%d hits, stages=%s)",
                 room_analytics_duration,
                 room_queue_wait,
                 room_worker_time,
+                len(room_analytics),
+                sum(1 for value in room_analytics.values() if value.get("parsed_samples_cache_hit")),
                 len(room_analytics),
                 sum(1 for value in room_analytics.values() if value.get("thermal_statistics_cache_hit")),
                 len(room_analytics),
@@ -1058,16 +1266,78 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         )
         result["additional_building_heat_flow"] = additional_building_heat_flow
 
-        result["room_heat_loss"] = build_room_boundary_heat_loss(
-            result.get("rooms", {}),
-            result["envelope_conductance"],
+        attic_boundary_temperature = result.get("attic_thermal", {}).get("attic_temperature")
+        heat_loss_input_key = (
+            tuple(sorted(
+                (
+                    str(room_id), room.get("temperature"), room.get("floor"),
+                    room.get("name"),
+                )
+                for room_id, room in result.get("rooms", {}).items()
+            )),
             outdoor_temperature,
-            result.get("attic_thermal", {}).get("attic_temperature"),
-            ground_model,
+            attic_boundary_temperature,
+            (ground_model or {}).get("status"),
+            (ground_model or {}).get("estimated_ground_boundary_temperature_c"),
         )
-        result["room_heat_loss"] = update_daily_room_heat_loss(
-            result["room_heat_loss"], self._history, local_date, elapsed,
-            additional_building_heat_flow,
+        if self._derived_stage_cache.get("room_heat_loss_input_key") != heat_loss_input_key:
+            self._derived_stage_cache["room_heat_loss_base"] = build_room_boundary_heat_loss(
+                result.get("rooms", {}),
+                result["envelope_conductance"],
+                outdoor_temperature,
+                attic_boundary_temperature,
+                ground_model,
+            )
+            self._derived_stage_cache["room_heat_loss_input_key"] = heat_loss_input_key
+
+        current_room_heat_loss = copy.deepcopy(
+            self._derived_stage_cache["room_heat_loss_base"]
+        )
+        heat_loss_elapsed = 0.0
+        if (
+            self._last_heat_loss_accounted_at is not None
+            and self._last_heat_loss_local_date == local_date
+        ):
+            heat_loss_elapsed = max(
+                0.0,
+                (now_local - self._last_heat_loss_accounted_at).total_seconds(),
+            )
+        # Integrate the previous piecewise-constant heat-flow snapshot over the
+        # elapsed interval, then publish its daily ledger alongside current W.
+        previous_heat_loss = self._derived_stage_cache.get("room_heat_loss_base")
+        previous_building_flow = self._derived_stage_cache.get(
+            "additional_building_heat_flow_base"
+        )
+        accounting_heat_loss = copy.deepcopy(
+            previous_heat_loss if previous_heat_loss is not None else current_room_heat_loss
+        )
+        accounting_building_flow = copy.deepcopy(
+            previous_building_flow if previous_building_flow is not None
+            else additional_building_heat_flow
+        )
+        accounted_heat_loss = update_daily_room_heat_loss(
+            accounting_heat_loss,
+            self._history,
+            local_date,
+            heat_loss_elapsed,
+            accounting_building_flow,
+        )
+        current_room_heat_loss["house_total"] = accounted_heat_loss.get("house_total", {})
+        for room_id, room_result in current_room_heat_loss.get("rooms", {}).items():
+            daily_result = (
+                accounted_heat_loss.get("rooms", {}).get(room_id, {})
+                .get("daily_envelope_heat_loss")
+            )
+            if daily_result is not None:
+                room_result["daily_envelope_heat_loss"] = daily_result
+        result["room_heat_loss"] = current_room_heat_loss
+        result["additional_building_heat_flow"]["daily_heat_loss"] = (
+            accounting_building_flow.get("daily_heat_loss", {})
+        )
+        self._last_heat_loss_accounted_at = now_local
+        self._last_heat_loss_local_date = local_date
+        self._derived_stage_cache["additional_building_heat_flow_base"] = copy.deepcopy(
+            additional_building_heat_flow
         )
         result["house_audit"] = build_house_audit(
             self.entry.options, result.get("rooms", {}),
@@ -1137,19 +1407,73 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             else None
         )
         finish_stage("advanced_diagnostics")
-        result["boiler_energy_experiment"] = update_boiler_energy_model(
-            self._history,
+        modulation_percent = _as_float(modulation_state.state) if modulation_state else None
+        boiler_circuits = result.get("ufh_hydraulics", {}).get("circuits", {})
+        boiler_rooms = result.get("rooms", {})
+        boiler_input_key = (
             heating_gas_m3,
             dhw_gas_m3,
             burner_on,
-            _as_float(modulation_state.state) if modulation_state else None,
-            result.get("ufh_hydraulics", {}).get("circuits", {}),
-            result.get("rooms", {}),
-            elapsed,
+            modulation_percent,
+            local_date,
             float(self.entry.options.get(CONF_GAS_ENERGY_FACTOR, 10.55)),
             float(self.entry.options.get(CONF_BOILER_EFFICIENCY, 0.90)),
-            now_local,
+            tuple(sorted(
+                (
+                    str(circuit_id),
+                    circuit.get("flow_active"),
+                    circuit.get("active_configured_flow_l_min"),
+                    circuit.get("estimated_thermal_power_w"),
+                    circuit.get("pump_id"),
+                    tuple(circuit.get("served_rooms") or circuit.get("demand_rooms") or []),
+                )
+                for circuit_id, circuit in boiler_circuits.items()
+            )),
+            tuple(sorted(
+                (
+                    str(room_id), room.get("demand"), room.get("temperature"),
+                    room.get("floor"), room.get("area_m2"),
+                )
+                for room_id, room in boiler_rooms.items()
+            )),
         )
+        previous_boiler_at = self._derived_stage_cache.get("boiler_model_at")
+        boiler_elapsed = (
+            max(0.0, (now_local - previous_boiler_at).total_seconds())
+            if previous_boiler_at is not None else 0.0
+        )
+        boiler_active = (
+            modulation_percent is not None and modulation_percent > 0
+        ) or burner_on is True
+        boiler_due = (
+            self._derived_stage_cache.get("boiler_input_key") != boiler_input_key
+            or "boiler_energy_experiment" not in self._derived_stage_cache
+            or (
+                boiler_active
+                and boiler_elapsed >= ACTIVE_WORK_REFRESH_INTERVAL_SECONDS
+            )
+        )
+        if boiler_due:
+            # The estimator integrates the preceding interval (capped internally
+            # at 90s), so active work is serviced by the 30-second scheduler.
+            result["boiler_energy_experiment"] = update_boiler_energy_model(
+                self._history,
+                heating_gas_m3,
+                dhw_gas_m3,
+                burner_on,
+                modulation_percent,
+                boiler_circuits,
+                boiler_rooms,
+                0.0 if self._first_refresh else boiler_elapsed,
+                float(self.entry.options.get(CONF_GAS_ENERGY_FACTOR, 10.55)),
+                float(self.entry.options.get(CONF_BOILER_EFFICIENCY, 0.90)),
+                now_local,
+            )
+            self._derived_stage_cache["boiler_input_key"] = boiler_input_key
+            self._derived_stage_cache["boiler_energy_experiment"] = result["boiler_energy_experiment"]
+            self._derived_stage_cache["boiler_model_at"] = now_local
+        else:
+            result["boiler_energy_experiment"] = self._derived_stage_cache["boiler_energy_experiment"]
         configured_rooms_with_finishes = [
             {
                 **room,
@@ -1291,16 +1615,31 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
             "circuits": result.get("ufh_hydraulics", {}).get("circuits", {}),
             "rooms": result.get("rooms", {}),
         })
-        result["system_history"] = self._history.get("system_samples", [])
+        # The overview only exposes 14 points; never hand it the full 30-day list.
+        result["system_history"] = self._history.get("system_samples", [])[-14:]
         finish_stage("audits_and_energy_allocation")
-        save_due = (
+        operational_save_due = (
+            self._last_operational_save_at is None
+            or (now - self._last_operational_save_at).total_seconds()
+            >= OPERATIONAL_SAVE_INTERVAL_SECONDS
+        )
+        if changed or operational_save_due:
+            await self._operational_store.async_save(
+                self._operational_history_snapshot()
+            )
+            self._last_operational_save_at = now
+
+        legacy_save_due = (
             self._last_history_save_at is None
             or (now - self._last_history_save_at).total_seconds()
             >= HISTORY_SAVE_INTERVAL_SECONDS
         )
-        if changed or save_due:
+        if legacy_save_due:
+            # This preserves the pre-refactor storage schema for a downgrade,
+            # without serializing the multi-megabyte legacy payload each minute.
             await self._store.async_save(self._history)
             self._last_history_save_at = now
+        finish_stage("history_persistence")
         # Materialize the dashboard contract once per coordinator snapshot. The
         # WebSocket handler only returns this cached object; it never rebuilds
         # the large room/diagnostic view on the Home Assistant event loop.
@@ -1326,6 +1665,8 @@ class HeatingIntelligenceCoordinator(DataUpdateCoordinator):
         dashboard_snapshot.update(dashboard_attributes)
         self._dashboard_data_cache = dashboard_snapshot
         finish_stage("dashboard_snapshot_materialization")
+        self._first_refresh = False
+        self._schedule_active_tick(result)
 
         update_duration = time.perf_counter() - update_started
         if update_duration >= 1.0:
@@ -1362,7 +1703,7 @@ def _as_float(value):
 
 
 def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) -> tuple[dict, dict]:
-    """Build live room summaries and expose stage timings for performance diagnosis."""
+    """Build live room summaries while reusing parsed samples and derived analytics."""
     results = {}
     next_cache = {}
     thermal_cache = thermal_cache or {}
@@ -1374,6 +1715,16 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
         cached = thermal_cache.get(room_id) or {}
 
         stage_started = time.perf_counter()
+        parsed_key = room_thermal_sample_cache_key(room_history)
+        parsed_hit = cached.get("parsed_key") == parsed_key
+        parsed_samples = (
+            cached["parsed_samples"]
+            if parsed_hit
+            else parse_temperature_samples(room_history)
+        )
+        sample_parse_time = time.perf_counter() - stage_started
+
+        stage_started = time.perf_counter()
         statistics_key = room_thermal_cache_key(
             room_history, now, ac_power_sensor_configured=ac_configured
         )
@@ -1383,7 +1734,7 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
         thermal = (
             cached["thermal_statistics"]
             if statistics_hit
-            else thermal_statistics(room_history, now)
+            else thermal_statistics(room_history, now, parsed_samples=parsed_samples)
         )
         statistics_time = time.perf_counter() - stage_started
 
@@ -1398,7 +1749,10 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
             cached["learned_modes"]
             if learning_hit
             else build_room_thermal_modes(
-                room_history.get("temperature_samples", []), now, ac_configured
+                room_history.get("temperature_samples", []),
+                now,
+                ac_configured,
+                parsed_samples=parsed_samples,
             )
         )
         learning_time = time.perf_counter() - stage_started
@@ -1414,6 +1768,8 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
         thermal_model_time = time.perf_counter() - stage_started
 
         next_cache[room_id] = {
+            "parsed_key": parsed_key,
+            "parsed_samples": parsed_samples,
             "statistics_key": statistics_key,
             "thermal_statistics": thermal,
             "learning_key": learning_key,
@@ -1428,7 +1784,9 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
             "thermal_model": thermal_model,
             "thermal_statistics_cache_hit": statistics_hit,
             "thermal_learning_cache_hit": learning_hit,
+            "parsed_samples_cache_hit": parsed_hit,
             "_profile": {
+                "sample_parse": sample_parse_time,
                 "cache_key_build": statistics_key_time + learning_key_time,
                 "thermal_statistics": statistics_time,
                 "thermal_learning": learning_time,
@@ -1438,4 +1796,3 @@ def _build_room_analytics(room_inputs: dict, thermal_cache: dict | None = None) 
             },
         }
     return results, next_cache
-
